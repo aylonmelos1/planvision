@@ -1,0 +1,10 @@
+.env
+/DOCS/
+node_modules/
+dist/
+coverage/
+src/generated/prisma/
+.claude
+.codex
+.opencode
+docs/
