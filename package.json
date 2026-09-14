@@ -1,0 +1,36 @@
+{
+  "name": "planvision",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Quantificação assistida de itens de segurança contra incêndio em plantas PPCI.",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/src/index.js",
+    "worker": "tsx src/worker.ts",
+    "analyze": "tsx src/cli.ts",
+    "db:ensure": "tsx src/ensure-database.ts",
+    "db:migrate": "tsx src/migrate.ts",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "bullmq": "^5.58.5",
+    "dotenv": "^17.2.1",
+    "express": "^5.1.0",
+    "ioredis": "^5.6.0",
+    "multer": "^2.0.2",
+    "pg": "^8.16.3",
+    "tslog": "^4.9.3",
+    "zod": "^4.0.17"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.3",
+    "@types/multer": "^2.0.0",
+    "@types/node": "^24.3.0",
+    "@types/pg": "^8.23.1",
+    "tsx": "^4.20.3",
+    "typescript": "^5.9.2",
+    "vitest": "^3.2.4"
+  }
+}

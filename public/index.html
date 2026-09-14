@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#102a43">
+    <title>PlanVision — Quantificação PPCI</title>
+    <link rel="stylesheet" href="/styles.css">
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <a class="brand" href="/" aria-label="PlanVision início">
+          <span class="brand-mark" aria-hidden="true">⌁</span>
+          <span><strong>PlanVision</strong><small>Quantificação PPCI</small></span>
+        </a>
+        <div class="topbar-note"><span class="status-dot"></span> Ambiente interno</div>
+      </header>
+
+      <main>
+        <section id="start-screen" class="start-screen">
+          <div class="start-grid">
+            <div class="intro-copy">
+              <p class="eyebrow">LEITURA ASSISTIDA DE PLANTAS</p>
+              <h1>Transforme uma planta em PDF em uma contagem que você consegue conferir.</h1>
+              <p class="lead">Envie a planta, acompanhe a leitura dos símbolos e revise somente o que precisar de atenção. No fim, baixe a planilha e o relatório da análise.</p>
+              <div class="process-strip" aria-label="Como funciona">
+                <div class="process-step"><span>1</span><div><strong>Enviar</strong><small>um PDF</small></div></div>
+                <div class="process-line" aria-hidden="true"></div>
+                <div class="process-step"><span>2</span><div><strong>Conferir</strong><small>as marcações</small></div></div>
+                <div class="process-line" aria-hidden="true"></div>
+                <div class="process-step"><span>3</span><div><strong>Baixar</strong><small>os relatórios</small></div></div>
+              </div>
+            </div>
+
+            <div class="upload-card card">
+              <div class="card-heading">
+                <div><p class="eyebrow">COMEÇAR UMA ANÁLISE</p><h2>Envie sua planta</h2></div>
+                <span class="soft-badge">PDF</span>
+              </div>
+              <form id="upload-form">
+                <label class="field-label" for="project-name">Nome do projeto <span class="optional">opcional</span></label>
+                <div class="input-wrap">
+                  <input id="project-name" name="name" type="text" maxlength="160" placeholder="Ex.: Apart Hotel da Praia">
+                  <span class="input-tip" title="Se ficar vazio, usamos o nome do arquivo.">?</span>
+                </div>
+                <p class="field-hint">Um nome curto ajuda a encontrar o resultado depois.</p>
+
+                <label id="dropzone" class="dropzone" for="pdf-file" tabindex="0">
+                  <input id="pdf-file" name="file" type="file" accept="application/pdf,.pdf" required>
+                  <span class="upload-icon" aria-hidden="true">↑</span>
+                  <strong id="file-title">Arraste o PDF aqui</strong>
+                  <span id="file-subtitle">ou clique para escolher um arquivo</span>
+                  <span class="dropzone-meta">Somente PDF · até 200 MB</span>
+                </label>
+                <p id="file-error" class="form-error" role="alert" hidden></p>
+                <button id="start-button" class="primary-button full-width" type="submit">
+                  <span class="button-label">Analisar minha planta</span><span class="button-arrow" aria-hidden="true">→</span>
+                </button>
+              </form>
+              <p class="privacy-note"><span aria-hidden="true">◌</span> O arquivo fica vinculado a esta análise e não é alterado.</p>
+            </div>
+          </div>
+          <section id="background-card" class="background-card card" hidden aria-live="polite">
+            <div class="background-heading">
+              <span class="background-icon" aria-hidden="true">↗</span>
+              <div><p class="eyebrow">ANÁLISES RECENTES</p><h2>Você pode voltar depois</h2><p>O processamento continua no servidor mesmo que você feche esta tela.</p></div>
+            </div>
+            <div id="background-list" class="background-list"></div>
+          </section>
+          <div class="trust-row">
+            <div><span class="trust-icon">✓</span><div><strong>Totais calculados pelo sistema</strong><small>O modelo sugere; o servidor soma o que foi conferido.</small></div></div>
+            <div><span class="trust-icon">⌖</span><div><strong>Marcações na própria prancha</strong><small>Veja onde cada ocorrência foi encontrada.</small></div></div>
+            <div><span class="trust-icon">!</span><div><strong>Alertas visíveis</strong><small>Itens lineares e dúvidas ficam sinalizados.</small></div></div>
+          </div>
+        </section>
+
+        <section id="work-screen" class="work-screen" hidden>
+          <div class="workspace-head">
+            <div class="workspace-title-row">
+              <button id="new-analysis-button" class="back-button" type="button" title="Começar outra análise">← <span>Nova análise</span></button>
+              <span class="title-divider" aria-hidden="true"></span>
+              <div><p class="eyebrow">ANÁLISE EM ANDAMENTO</p><h1 id="analysis-name">Sua planta</h1><p id="analysis-file" class="muted-line"></p></div>
+            </div>
+            <div class="workspace-actions"><button id="continue-later-button" class="secondary-button" type="button" hidden title="Voltar para a tela inicial sem interromper a análise">Continuar depois</button><span id="analysis-status" class="status-badge status-queued">Na fila</span><button id="approve-button" class="primary-button" type="button" hidden>Aprovar e gerar relatórios <span aria-hidden="true">→</span></button></div>
+          </div>
+
+          <div id="progress-card" class="progress-card card">
+            <div class="progress-copy"><span id="progress-kicker" class="eyebrow">PREPARANDO</span><strong id="progress-stage">Aguardando análise</strong><small id="progress-help">Estamos lendo o PDF. Você poderá conferir tudo antes de aprovar.</small></div>
+            <div class="progress-track" aria-label="Progresso da análise"><span id="progress-bar"></span></div><strong id="progress-percent" class="progress-percent">0%</strong>
+          </div>
+
+          <div id="error-card" class="error-card card" hidden><span class="alert-icon">!</span><div><strong>A análise não foi concluída</strong><p id="analysis-error"></p></div><button id="retry-button" class="secondary-button" type="button">Tentar de novo</button></div>
+          <div id="warning-panel" class="warning-panel" hidden><div class="warning-heading"><span class="alert-icon">!</span><div><strong>Antes de aprovar, confira estes pontos</strong><p>São avisos para orientar sua revisão, não configurações para você preencher.</p></div></div><ul id="warning-list"></ul></div>
+
+          <div id="workspace" class="workspace-grid" hidden>
+            <aside class="sheet-panel card">
+              <div class="panel-heading"><div><p class="eyebrow">DOCUMENTO</p><h2>Pranchas</h2></div><span id="sheet-count" class="count-badge">0</span></div>
+              <p class="panel-help">Clique em uma prancha para ver as marcações encontradas.</p>
+              <div id="sheet-list" class="sheet-list"></div>
+            </aside>
+
+            <section class="viewer-panel card" aria-label="Visualização da prancha">
+              <div class="viewer-toolbar"><div><p id="current-sheet-label" class="eyebrow">PRANCHA</p><strong id="current-sheet-name">Selecione uma prancha</strong></div><div class="viewer-tools"><span id="viewer-hint" class="viewer-hint">Clique numa marcação · Ctrl + rolagem amplia</span><div class="viewer-actions"><div class="zoom-controls" aria-label="Controles de zoom da planta"><button id="zoom-out" class="zoom-button" type="button" title="Diminuir zoom" aria-label="Diminuir zoom">−</button><span id="zoom-level" class="zoom-level" aria-live="polite">Ajustar</span><button id="zoom-in" class="zoom-button" type="button" title="Aumentar zoom" aria-label="Aumentar zoom">+</button><button id="zoom-fit" class="zoom-fit" type="button" title="Ajustar planta à janela">Ajustar</button></div><button id="add-occurrence-button" class="small-button" type="button">+ Adicionar ocorrência</button></div></div></div>
+              <div id="viewer-stage" class="viewer-stage">
+                <div id="viewer-empty" class="viewer-empty"><span class="empty-icon">⌁</span><strong>A prévia aparecerá aqui</strong><small>Escolha uma prancha ao lado.</small></div>
+                <img id="sheet-image" alt="Prévia da prancha" hidden>
+                <div id="marker-layer" class="marker-layer"></div>
+                <div id="viewer-mode" class="viewer-mode" hidden></div>
+              </div>
+              <div class="viewer-footer"><span><i class="legend-dot dot-attention"></i>Precisa conferir</span><span><i class="legend-dot dot-confirmed"></i>Aceito</span><span><i class="legend-dot dot-rejected"></i>Descartado</span></div>
+            </section>
+
+            <aside class="review-panel card">
+              <div class="panel-heading"><div><p class="eyebrow">CONFERÊNCIA</p><h2>Ocorrências</h2></div><span id="finding-count" class="count-badge">0</span></div>
+              <p id="review-help" class="panel-help">Confira as sugestões com atenção. Você pode aceitar, descartar ou reclassificar cada uma.</p>
+              <div class="review-filter-row"><button id="filter-pending" class="filter-button active" type="button">Pendentes <span id="pending-count">0</span></button><button id="filter-all" class="filter-button" type="button">Todas</button></div>
+              <div id="finding-list" class="finding-list"></div>
+              <div id="finding-empty" class="finding-empty" hidden><span class="empty-icon">✓</span><strong>Nenhuma ocorrência pendente</strong><small>Se algo estiver faltando, use “Adicionar ocorrência” e marque o ponto na planta.</small></div>
+            </aside>
+          </div>
+
+          <section id="results-section" class="results-section card" hidden>
+            <div class="results-heading"><div><p class="eyebrow">RESULTADO DA ANÁLISE</p><h2 id="results-title">Resumo para download</h2><p id="results-help">Os arquivos refletem somente as ocorrências aceitas ou corrigidas.</p></div><div class="report-actions"><a id="csv-link" class="download-button" href="#" download hidden><span class="file-badge csv-badge">CSV</span><span><strong>Planilha de quantificação</strong><small>Total e distribuição por prancha</small></span><span class="download-arrow">↓</span></a><a id="md-link" class="download-button" href="#" download hidden><span class="file-badge md-badge">MD</span><span><strong>Relatório da análise</strong><small>Método, confiança e alertas</small></span><span class="download-arrow">↓</span></a></div></div>
+            <div class="summary-cards"><div class="summary-card"><span id="summary-accepted-label" class="summary-label">Ocorrências consideradas</span><strong id="summary-accepted">0</strong><small id="summary-accepted-help">aceitas ou corrigidas</small></div><div class="summary-card"><span class="summary-label">Itens na legenda</span><strong id="summary-items">0</strong><small>escopo identificado</small></div><div class="summary-card"><span class="summary-label">Pranchas de planta</span><strong id="summary-sheets">0</strong><small>separadas para contagem</small></div><div class="summary-card"><span class="summary-label">Confirmação</span><strong id="summary-state">Revisar</strong><small id="summary-state-help">Aprovação ainda necessária</small></div></div>
+            <div class="results-table-wrap"><table><thead><tr><th>Item ativo</th><th>Categoria</th><th>Unidade</th><th>Total atual</th><th>Situação</th></tr></thead><tbody id="results-body"></tbody></table></div>
+          </section>
+        </section>
+      </main>
+    </div>
+
+    <dialog id="add-dialog" class="modal">
+      <form id="add-form" method="dialog">
+        <button id="close-dialog" class="modal-close" type="button" aria-label="Fechar">×</button>
+        <p class="eyebrow">ADICIONAR MANUALMENTE</p><h2>Qual item você quer marcar?</h2><p>Depois de escolher, clique no símbolo correspondente dentro da planta.</p>
+        <label class="field-label" for="add-item">Item da legenda</label><select id="add-item" required></select><p class="field-hint">A lista mostra os itens do catálogo IT4 usados nesta análise.</p>
+        <div class="modal-actions"><button id="cancel-add" class="secondary-button" type="button">Cancelar</button><button class="primary-button" type="submit">Escolher posição <span aria-hidden="true">→</span></button></div>
+      </form>
+    </dialog>
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  </body>
+</html>

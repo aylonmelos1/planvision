@@ -1,0 +1,287 @@
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { Pool } from "pg";
+import { catalogItemById } from "./catalog";
+import { PlanvisionError } from "./errors";
+import {
+  AddFindingInput,
+  AnalysisRecord,
+  AnalysisRepository,
+  AnalysisSummary,
+  Catalog,
+  CreateAnalysisInput,
+  Finding,
+  PipelineOutput,
+  ProgressUpdate,
+  ReviewStatus,
+  Sheet,
+  UpdateFindingInput
+} from "./types";
+
+const now = (): string => new Date().toISOString();
+
+function json<T>(value: unknown, fallback: T): T {
+  if (value === null || value === undefined) return fallback;
+  return typeof value === "string" ? JSON.parse(value) as T : value as T;
+}
+
+function rowToSheet(row: Record<string, unknown>): Sheet {
+  return {
+    id: String(row.id),
+    pageNumber: Number(row.page_number),
+    widthPt: Number(row.width_pt),
+    heightPt: Number(row.height_pt),
+    rotation: Number(row.rotation),
+    sheetType: row.sheet_type as Sheet["sheetType"],
+    name: String(row.name || ""),
+    text: String(row.text || ""),
+    previewPath: row.preview_path ? String(row.preview_path) : undefined,
+    countRegion: json<Sheet["countRegion"]>(row.count_region, undefined),
+    excludedRegions: json<Sheet["excludedRegions"]>(row.excluded_regions, [])
+  };
+}
+
+function rowToFinding(row: Record<string, unknown>): Finding {
+  return {
+    id: String(row.id),
+    analysisId: String(row.analysis_id),
+    sheetId: String(row.page_id),
+    itemId: String(row.item_id),
+    bbox: json<Finding["bbox"]>(row.bbox, { x: 0, y: 0, width: 0, height: 0, coordinateSpace: "normalized" }),
+    source: row.source as Finding["source"],
+    evidence: json<Finding["evidence"]>(row.evidence, {}),
+    confidence: row.confidence as Finding["confidence"],
+    reviewStatus: row.review_status as Finding["reviewStatus"]
+  };
+}
+
+export class PostgresRepository implements AnalysisRepository {
+  public constructor(public readonly pool: Pool, private readonly catalog: Catalog) {}
+
+  async initialize(migrationPath = "migrations/001_initial.sql"): Promise<void> {
+    await this.pool.query(await readFile(migrationPath, "utf8"));
+    for (const item of this.catalog.items) {
+      await this.pool.query(
+        `INSERT INTO catalog_items (id, catalog_version, name, category, unit, measurement_type, aliases, reference_page)
+         VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8)
+         ON CONFLICT (id) DO UPDATE SET catalog_version=EXCLUDED.catalog_version, name=EXCLUDED.name,
+           category=EXCLUDED.category, unit=EXCLUDED.unit, measurement_type=EXCLUDED.measurement_type,
+           aliases=EXCLUDED.aliases, reference_page=EXCLUDED.reference_page, active=TRUE`,
+        [item.id, this.catalog.version, item.name, item.category, item.unit, item.measurementType, JSON.stringify(item.aliases), item.referencePage]
+      );
+    }
+  }
+
+  async close(): Promise<void> {
+    await this.pool.end();
+  }
+
+  async createAnalysis(input: CreateAnalysisInput): Promise<AnalysisRecord> {
+    await this.pool.query(
+      `INSERT INTO analyses (id, name, original_filename, input_sha256, status, progress_stage, progress_percent, requires_review, catalog_version)
+       VALUES ($1,$2,$3,$4,'queued','Aguardando análise',0,TRUE,$5)`,
+      [input.id, input.name, input.originalFilename, input.inputSha256, input.catalogVersion]
+    );
+    return (await this.getAnalysis(input.id))!;
+  }
+
+  async getAnalysis(id: string): Promise<AnalysisRecord | undefined> {
+    const result = await this.pool.query(`
+      SELECT a.*,
+        (SELECT count(*)::int FROM findings f WHERE f.analysis_id=a.id AND f.review_status <> 'rejected') AS total_findings,
+        (SELECT count(*)::int FROM findings f WHERE f.analysis_id=a.id AND f.review_status IN ('accepted','corrected')) AS accepted_findings,
+        (SELECT count(*)::int FROM findings f WHERE f.analysis_id=a.id AND f.review_status='suggested' AND f.confidence <> 'alta') AS pending_review,
+        (SELECT count(*)::int FROM analysis_pages p WHERE p.analysis_id=a.id AND p.sheet_type='plan') AS counted_sheets
+      FROM analyses a WHERE a.id=$1`, [id]);
+    if (result.rowCount === 0) return undefined;
+    const row = result.rows[0] as Record<string, unknown>;
+    return {
+      id: String(row.id),
+      name: String(row.name),
+      originalFilename: String(row.original_filename),
+      inputSha256: String(row.input_sha256),
+      status: row.status as AnalysisRecord["status"],
+      progressStage: String(row.progress_stage),
+      progressPercent: Number(row.progress_percent),
+      requiresReview: Boolean(row.requires_review),
+      errorCode: row.error_code ? String(row.error_code) : undefined,
+      errorMessage: row.error_message ? String(row.error_message) : undefined,
+      catalogVersion: String(row.catalog_version),
+      provider: String(row.provider || "baseline-vector-cv"),
+      createdAt: new Date(String(row.created_at)).toISOString(),
+      updatedAt: new Date(String(row.updated_at)).toISOString(),
+      approvedAt: row.approved_at ? new Date(String(row.approved_at)).toISOString() : undefined,
+      activeItemIds: json<string[]>(row.active_item_ids, []),
+      summary: {
+        totalFindings: Number(row.total_findings || 0),
+        acceptedFindings: Number(row.accepted_findings || 0),
+        pendingReview: Number(row.pending_review || 0),
+        activeItems: json<string[]>(row.active_item_ids, []).length,
+        countedSheets: Number(row.counted_sheets || 0),
+        warnings: json<string[]>(row.warnings, [])
+      }
+    };
+  }
+
+  async updateProgress(id: string, update: ProgressUpdate): Promise<void> {
+    const result = await this.pool.query(
+      `UPDATE analyses SET status=$2, progress_stage=$3, progress_percent=$4,
+       requires_review=COALESCE($5, requires_review), updated_at=$6 WHERE id=$1`,
+      [id, update.status, update.stage, update.percent, update.requiresReview ?? null, now()]
+    );
+    if (result.rowCount === 0) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
+  }
+
+  async failAnalysis(id: string, code: string, message: string): Promise<void> {
+    await this.pool.query(
+      `UPDATE analyses SET status='failed', progress_stage='A análise não foi concluída', progress_percent=100,
+       error_code=$2, error_message=$3, updated_at=$4 WHERE id=$1`, [id, code, message, now()]
+    );
+  }
+
+  async savePipelineOutput(id: string, output: PipelineOutput): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const pageIds = new Map<number, string>();
+      await client.query("DELETE FROM findings WHERE analysis_id=$1", [id]);
+      await client.query("DELETE FROM analysis_pages WHERE analysis_id=$1", [id]);
+      for (const page of output.pages) {
+        const pageId = randomUUID();
+        pageIds.set(page.pageNumber, pageId);
+        await client.query(
+          `INSERT INTO analysis_pages (id,analysis_id,page_number,width_pt,height_pt,rotation,sheet_type,name,text,count_region,excluded_regions,preview_path)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11::jsonb,$12)`,
+          [pageId, id, page.pageNumber, page.widthPt, page.heightPt, page.rotation, page.sheetType, page.name, page.text,
+            JSON.stringify(page.countRegion ?? null), JSON.stringify(page.excludedRegions), page.previewPath ?? null]
+        );
+      }
+      for (const finding of output.findings) {
+        const pageId = pageIds.get(finding.pageNumber);
+        if (!pageId) continue;
+        catalogItemById(this.catalog, finding.itemId);
+        await client.query(
+          `INSERT INTO findings (id,analysis_id,page_id,item_id,bbox,source,evidence,confidence,review_status)
+           VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7::jsonb,$8,'suggested')`,
+          [randomUUID(), id, pageId, finding.itemId, JSON.stringify(finding.bbox), finding.source, JSON.stringify(finding.evidence), finding.confidence]
+        );
+      }
+      const requiresReview = output.warnings.length > 0 || output.findings.some((finding) => finding.confidence !== "alta");
+      await client.query(
+        `UPDATE analyses SET status='ready_for_review', progress_stage='Pronto para conferência', progress_percent=100,
+         requires_review=$2, active_item_ids=$3::jsonb, warnings=$4::jsonb, provider=$5, error_code=NULL, error_message=NULL, updated_at=$6 WHERE id=$1`,
+        [id, requiresReview, JSON.stringify([...new Set(output.activeItemIds)]), JSON.stringify([...new Set(output.warnings)]), output.provider, now()]
+      );
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async getActiveItemIds(id: string): Promise<string[]> {
+    const result = await this.pool.query("SELECT active_item_ids FROM analyses WHERE id=$1", [id]);
+    if (result.rowCount === 0) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
+    return json(result.rows[0].active_item_ids, []);
+  }
+
+  async listSheets(id: string): Promise<Sheet[]> {
+    const result = await this.pool.query("SELECT * FROM analysis_pages WHERE analysis_id=$1 ORDER BY page_number", [id]);
+    return result.rows.map((row: Record<string, unknown>) => rowToSheet(row));
+  }
+
+  async listFindings(id: string, filters?: { sheetId?: string; itemId?: string; reviewStatus?: ReviewStatus }): Promise<Finding[]> {
+    const values: unknown[] = [id];
+    const where = ["f.analysis_id=$1"];
+    if (filters?.sheetId) { values.push(filters.sheetId); where.push(`f.page_id=$${values.length}`); }
+    if (filters?.itemId) { values.push(filters.itemId); where.push(`f.item_id=$${values.length}`); }
+    if (filters?.reviewStatus) { values.push(filters.reviewStatus); where.push(`f.review_status=$${values.length}`); }
+    const result = await this.pool.query(`SELECT f.* FROM findings f WHERE ${where.join(" AND ")} ORDER BY f.created_at`, values);
+    return result.rows.map((row: Record<string, unknown>) => rowToFinding(row));
+  }
+
+  async getFinding(id: string, findingId: string): Promise<Finding | undefined> {
+    const result = await this.pool.query("SELECT * FROM findings WHERE analysis_id=$1 AND id=$2", [id, findingId]);
+    return result.rowCount === 0 ? undefined : rowToFinding(result.rows[0]);
+  }
+
+  async updateFinding(id: string, findingId: string, input: UpdateFindingInput): Promise<Finding> {
+    const current = await this.getFinding(id, findingId);
+    if (!current) throw new PlanvisionError("FINDING_NOT_FOUND", "Ocorrência não encontrada", 404);
+    let itemId = current.itemId;
+    let bbox = current.bbox;
+    let reviewStatus: Finding["reviewStatus"] = current.reviewStatus;
+    if (input.action === "accept") reviewStatus = "accepted";
+    if (input.action === "reject") reviewStatus = "rejected";
+    if (input.action === "move") {
+      if (!input.bbox) throw new PlanvisionError("BBOX_REQUIRED", "Informe a posição corrigida da ocorrência");
+      bbox = input.bbox; reviewStatus = "corrected";
+    }
+    if (input.action === "reclassify") {
+      if (!input.itemId) throw new PlanvisionError("ITEM_REQUIRED", "Escolha o item correto");
+      catalogItemById(this.catalog, input.itemId); itemId = input.itemId; reviewStatus = "corrected";
+    }
+    await this.pool.query(
+      `UPDATE findings SET item_id=$3,bbox=$4::jsonb,review_status=$5,updated_at=$6 WHERE analysis_id=$1 AND id=$2`,
+      [id, findingId, itemId, JSON.stringify(bbox), reviewStatus, now()]
+    );
+    await this.pool.query("UPDATE analyses SET status='ready_for_review',requires_review=TRUE,approved_at=NULL,updated_at=$2 WHERE id=$1 AND status='approved'", [id, now()]);
+    await this.pool.query("INSERT INTO review_events (analysis_id,finding_id,action,payload) VALUES ($1,$2,$3,$4::jsonb)", [id, findingId, input.action, JSON.stringify(input)]);
+    return (await this.getFinding(id, findingId))!;
+  }
+
+  async addFinding(id: string, input: AddFindingInput): Promise<Finding> {
+    const page = await this.pool.query("SELECT id FROM analysis_pages WHERE analysis_id=$1 AND id=$2", [id, input.sheetId]);
+    if (page.rowCount === 0) throw new PlanvisionError("SHEET_NOT_FOUND", "Prancha não encontrada", 404);
+    catalogItemById(this.catalog, input.itemId);
+    const findingId = randomUUID();
+    await this.pool.query(
+      `INSERT INTO findings (id,analysis_id,page_id,item_id,bbox,source,evidence,confidence,review_status)
+       VALUES ($1,$2,$3,$4,$5::jsonb,'manual',$6::jsonb,'alta','corrected')`,
+      [findingId, id, input.sheetId, input.itemId, JSON.stringify(input.bbox), JSON.stringify({ source: "manual", reason: "Incluído durante a conferência" })]
+    );
+    await this.pool.query("UPDATE analyses SET status='ready_for_review',requires_review=TRUE,approved_at=NULL,updated_at=$2 WHERE id=$1 AND status='approved'", [id, now()]);
+    await this.pool.query("INSERT INTO review_events (analysis_id,finding_id,action,payload) VALUES ($1,$2,'add',$3::jsonb)", [id, findingId, JSON.stringify(input)]);
+    return (await this.getFinding(id, findingId))!;
+  }
+
+  async approveAnalysis(id: string): Promise<AnalysisRecord> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const analysisResult = await client.query("SELECT active_item_ids,status FROM analyses WHERE id=$1 FOR UPDATE", [id]);
+      if (analysisResult.rowCount === 0) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
+      const active = json<string[]>(analysisResult.rows[0].active_item_ids, []);
+      if (analysisResult.rows[0].status !== "ready_for_review") throw new PlanvisionError("ANALYSIS_NOT_READY", "A análise ainda não está pronta para aprovação", 409);
+      if (active.length === 0) throw new PlanvisionError("SCOPE_UNCERTAIN", "A legenda da planta não foi associada ao catálogo. Revise antes de aprovar");
+      const pending = await client.query("SELECT count(*)::int AS count FROM findings WHERE analysis_id=$1 AND review_status='suggested' AND confidence <> 'alta'", [id]);
+      if (Number(pending.rows[0].count) > 0) throw new PlanvisionError("REVIEW_REQUIRED", "Ainda há ocorrências que precisam de conferência");
+      await client.query("UPDATE findings SET review_status='accepted',updated_at=$2 WHERE analysis_id=$1 AND review_status='suggested'", [id, now()]);
+      await client.query("UPDATE analyses SET status='approved',progress_stage='Análise aprovada',requires_review=FALSE,approved_at=$2,updated_at=$2 WHERE id=$1", [id, now()]);
+      await client.query("COMMIT");
+      return (await this.getAnalysis(id))!;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async replaceArtifacts(id: string, artifacts: { kind: "csv" | "md"; path: string; sha256: string }[]): Promise<void> {
+    for (const artifact of artifacts) {
+      await this.pool.query(
+        `INSERT INTO artifacts (id,analysis_id,kind,path,sha256) VALUES ($1,$2,$3,$4,$5)
+         ON CONFLICT (analysis_id,kind) DO UPDATE SET path=EXCLUDED.path,sha256=EXCLUDED.sha256,created_at=now()`,
+        [randomUUID(), id, artifact.kind, artifact.path, artifact.sha256]
+      );
+    }
+  }
+
+  async getArtifact(id: string, kind: "csv" | "md"): Promise<{ path: string; sha256: string } | undefined> {
+    const result = await this.pool.query("SELECT path,sha256 FROM artifacts WHERE analysis_id=$1 AND kind=$2", [id, kind]);
+    return result.rowCount === 0 ? undefined : { path: String(result.rows[0].path), sha256: String(result.rows[0].sha256) };
+  }
+}

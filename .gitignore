@@ -8,3 +8,10 @@ src/generated/prisma/
 .codex
 .opencode
 docs/
+data/jobs/
+data/runtime/
+*.log
+__pycache__/
+.pytest_cache/
+.venv/
+tmp/
