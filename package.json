@@ -9,6 +9,7 @@
     "start": "node dist/src/index.js",
     "worker": "tsx src/worker.ts",
     "analyze": "tsx src/cli.ts",
+    "muse:check": "tsx src/muse-check.ts",
     "db:ensure": "tsx src/ensure-database.ts",
     "db:migrate": "tsx src/migrate.ts",
     "test": "vitest run",

@@ -3,6 +3,12 @@ import dotenv from "dotenv";
 
 dotenv.config({ quiet: true });
 
+const configuredMuseKey = process.env.MUSE_API_KEY?.trim();
+const museApiKey = configuredMuseKey && !configuredMuseKey.toLowerCase().startsWith("cole-sua-chave")
+  ? configuredMuseKey
+  : undefined;
+const typeSafeApiKey = process.env.TYPESAFE_API_KEY?.trim() || undefined;
+
 const bool = (value: string | undefined, fallback: boolean): boolean => {
   if (value === undefined) return fallback;
   return ["1", "true", "yes", "on"].includes(value.toLowerCase());
@@ -11,6 +17,11 @@ const bool = (value: string | undefined, fallback: boolean): boolean => {
 const integer = (value: string | undefined, fallback: number): number => {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
+};
+
+const decimal = (value: string | undefined, fallback: number): number => {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : fallback;
 };
 
 const absolute = (value: string | undefined, fallback: string): string =>
@@ -37,6 +48,17 @@ export type AppConfig = {
     baseUrl: string;
     apiKey?: string;
     model: string;
+    cacheDir?: string;
+  };
+  jev?: {
+    enabled: boolean;
+    apiKey?: string;
+    endpoint: string;
+    model: string;
+    batchSize: number;
+    autoAcceptMinConfidence: number;
+    autoAcceptMinProbability: number;
+    timeoutMs: number;
   };
   runEmbeddedWorker: boolean;
 };
@@ -62,8 +84,19 @@ export const config: AppConfig = {
   muse: {
     enabled: bool(process.env.MUSE_ENABLED, false),
     baseUrl: process.env.MUSE_BASE_URL || "https://api.meta.ai/v1",
-    apiKey: process.env.MUSE_API_KEY || undefined,
-    model: process.env.MUSE_MODEL || "muse-spark-1.3"
+    apiKey: museApiKey,
+    model: process.env.MUSE_MODEL || "muse-spark-1.3",
+    cacheDir: absolute(process.env.MUSE_CACHE_DIR, "./data/cache/muse")
+  },
+  jev: {
+    enabled: bool(process.env.JEV_ENABLED, false),
+    apiKey: typeSafeApiKey,
+    endpoint: process.env.JEV_ENDPOINT || "https://api.typesafe.ai/v1/systemone",
+    model: process.env.JEV_MODEL || "jev-latest",
+    batchSize: integer(process.env.JEV_BATCH_SIZE, 32),
+    autoAcceptMinConfidence: decimal(process.env.JEV_AUTO_ACCEPT_MIN_CONFIDENCE, 0.8),
+    autoAcceptMinProbability: decimal(process.env.JEV_AUTO_ACCEPT_MIN_PROBABILITY, 0.75),
+    timeoutMs: integer(process.env.JEV_TIMEOUT_MS, 120_000)
   },
   runEmbeddedWorker: bool(process.env.RUN_EMBEDDED_WORKER, true)
 };

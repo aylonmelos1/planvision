@@ -4,6 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#102a43">
+    <link rel="icon" href="data:,">
     <title>PlanVision — Quantificação PPCI</title>
     <link rel="stylesheet" href="/styles.css">
     <script defer src="/app.js"></script>
@@ -81,50 +82,87 @@
             <div class="workspace-title-row">
               <button id="new-analysis-button" class="back-button" type="button" title="Começar outra análise">← <span>Nova análise</span></button>
               <span class="title-divider" aria-hidden="true"></span>
-              <div><p class="eyebrow">ANÁLISE EM ANDAMENTO</p><h1 id="analysis-name">Sua planta</h1><p id="analysis-file" class="muted-line"></p></div>
+              <div><p id="analysis-kicker" class="eyebrow">ANÁLISE EM ANDAMENTO</p><h1 id="analysis-name">Sua planta</h1><p id="analysis-file" class="muted-line"></p></div>
             </div>
             <div class="workspace-actions"><button id="continue-later-button" class="secondary-button" type="button" hidden title="Voltar para a tela inicial sem interromper a análise">Continuar depois</button><span id="analysis-status" class="status-badge status-queued">Na fila</span><button id="approve-button" class="primary-button" type="button" hidden>Aprovar e gerar relatórios <span aria-hidden="true">→</span></button></div>
           </div>
 
           <div id="progress-card" class="progress-card card">
-            <div class="progress-copy"><span id="progress-kicker" class="eyebrow">PREPARANDO</span><strong id="progress-stage">Aguardando análise</strong><small id="progress-help">Estamos lendo o PDF. Você poderá conferir tudo antes de aprovar.</small></div>
+            <div class="progress-copy"><span id="progress-kicker" class="eyebrow">PREPARANDO</span><strong id="progress-stage">Aguardando análise</strong><small id="progress-help">Estamos lendo o PDF. Você poderá conferir tudo antes de aprovar.</small><small id="progress-activity" class="progress-activity">Aguardando o primeiro registro do processamento.</small></div>
             <div class="progress-track" aria-label="Progresso da análise"><span id="progress-bar"></span></div><strong id="progress-percent" class="progress-percent">0%</strong>
           </div>
 
-          <div id="error-card" class="error-card card" hidden><span class="alert-icon">!</span><div><strong>A análise não foi concluída</strong><p id="analysis-error"></p></div><button id="retry-button" class="secondary-button" type="button">Tentar de novo</button></div>
+          <details id="trace-panel" class="trace-panel card">
+            <summary><span><span class="trace-icon" aria-hidden="true">›_</span><strong>Ver o processo da análise</strong><small id="trace-summary">Acompanhe as etapas, chamadas ao Jev e alertas.</small></span><span id="trace-count" class="trace-count">0 eventos</span></summary>
+            <div id="trace-list" class="trace-list"><p class="trace-empty">O processo aparecerá aqui conforme a análise avançar.</p></div>
+          </details>
+
+          <div id="error-card" class="error-card card" role="alert" aria-live="polite" hidden><span class="alert-icon">!</span><div><strong id="analysis-error-title">A análise foi interrompida</strong><p id="analysis-error"></p><small id="analysis-error-help">O PDF original foi preservado. Você pode iniciar uma nova análise.</small><small id="analysis-error-code" class="error-code"></small></div><button id="retry-button" class="secondary-button" type="button">Atualizar situação</button></div>
           <div id="warning-panel" class="warning-panel" hidden><div class="warning-heading"><span class="alert-icon">!</span><div><strong>Antes de aprovar, confira estes pontos</strong><p>São avisos para orientar sua revisão, não configurações para você preencher.</p></div></div><ul id="warning-list"></ul></div>
 
+          <div id="sidebar-dock" class="sidebar-dock" hidden aria-label="Abrir painéis">
+            <button type="button" class="sidebar-dock-button" data-sidebar-open="document"><span aria-hidden="true">▤</span> Abrir pranchas</button>
+            <button type="button" class="sidebar-dock-button" data-sidebar-open="review"><span aria-hidden="true">☷</span> Abrir conferência</button>
+          </div>
+
           <div id="workspace" class="workspace-grid" hidden>
-            <aside class="sheet-panel card">
-              <div class="panel-heading"><div><p class="eyebrow">DOCUMENTO</p><h2>Pranchas</h2></div><span id="sheet-count" class="count-badge">0</span></div>
-              <p class="panel-help">Clique em uma prancha para ver as marcações encontradas.</p>
-              <div id="sheet-list" class="sheet-list"></div>
+            <aside id="document-sidebar" class="sheet-panel card sidebar-panel" data-sidebar="document">
+              <div class="panel-heading sidebar-heading">
+                <div class="sidebar-heading-main"><div><p class="eyebrow">DOCUMENTO</p><h2>Pranchas</h2></div><span id="sheet-count" class="count-badge">0</span></div>
+                <button id="toggle-document-sidebar" class="sidebar-toggle" type="button" aria-expanded="true" aria-controls="document-sidebar" title="Recolher pranchas"><span class="sidebar-toggle-icon" aria-hidden="true">‹</span><span class="sidebar-toggle-text">Recolher</span></button>
+              </div>
+              <div class="sidebar-body">
+                <p class="panel-help">Clique em uma prancha para ver as marcações encontradas.</p>
+                <div id="sheet-list" class="sheet-list"></div>
+              </div>
             </aside>
 
             <section class="viewer-panel card" aria-label="Visualização da prancha">
-              <div class="viewer-toolbar"><div><p id="current-sheet-label" class="eyebrow">PRANCHA</p><strong id="current-sheet-name">Selecione uma prancha</strong></div><div class="viewer-tools"><span id="viewer-hint" class="viewer-hint">Clique numa marcação · Ctrl + rolagem amplia</span><div class="viewer-actions"><div class="zoom-controls" aria-label="Controles de zoom da planta"><button id="zoom-out" class="zoom-button" type="button" title="Diminuir zoom" aria-label="Diminuir zoom">−</button><span id="zoom-level" class="zoom-level" aria-live="polite">Ajustar</span><button id="zoom-in" class="zoom-button" type="button" title="Aumentar zoom" aria-label="Aumentar zoom">+</button><button id="zoom-fit" class="zoom-fit" type="button" title="Ajustar planta à janela">Ajustar</button></div><button id="add-occurrence-button" class="small-button" type="button">+ Adicionar ocorrência</button></div></div></div>
+              <div class="viewer-toolbar"><div><p id="current-sheet-label" class="eyebrow">PRANCHA</p><strong id="current-sheet-name">Selecione uma prancha</strong></div><div class="viewer-tools"><span id="viewer-hint" class="viewer-hint">Clique numa marcação para ajustar a área · arraste para navegar · Ctrl + rolagem amplia</span><div class="viewer-actions"><div class="history-controls" aria-label="Histórico da conferência"><button id="undo-button" class="history-button" type="button" title="Desfazer (Ctrl+Z)" aria-label="Desfazer" disabled>↶ <span>Desfazer</span></button><button id="redo-button" class="history-button" type="button" title="Refazer (Ctrl+Y)" aria-label="Refazer" disabled>↷ <span>Refazer</span></button></div><div class="zoom-controls" aria-label="Controles de zoom da planta"><button id="zoom-out" class="zoom-button" type="button" title="Diminuir zoom" aria-label="Diminuir zoom">−</button><span id="zoom-level" class="zoom-level" aria-live="polite">Ajustar</span><button id="zoom-in" class="zoom-button" type="button" title="Aumentar zoom" aria-label="Aumentar zoom">+</button><button id="zoom-fit" class="zoom-fit" type="button" title="Ajustar planta à janela">Ajustar</button></div><button id="add-occurrence-button" class="small-button" type="button">+ Adicionar ocorrência</button></div></div></div>
               <div id="viewer-stage" class="viewer-stage">
                 <div id="viewer-empty" class="viewer-empty"><span class="empty-icon">⌁</span><strong>A prévia aparecerá aqui</strong><small>Escolha uma prancha ao lado.</small></div>
-                <img id="sheet-image" alt="Prévia da prancha" hidden>
-                <div id="marker-layer" class="marker-layer"></div>
-                <div id="viewer-mode" class="viewer-mode" hidden></div>
+                <div id="viewer-canvas" class="viewer-canvas">
+                  <img id="sheet-image" alt="Prévia da prancha" hidden>
+                  <div id="marker-layer" class="marker-layer"></div>
+                </div>
+                <div id="viewer-mode" class="viewer-mode" hidden>
+                  <span id="viewer-mode-text"></span>
+                  <div id="viewer-mode-actions" class="viewer-mode-actions" hidden>
+                    <button id="save-resize-button" class="viewer-mode-button primary" type="button">Salvar área</button>
+                    <button id="cancel-resize-button" class="viewer-mode-button" type="button">Cancelar</button>
+                  </div>
+                </div>
               </div>
               <div class="viewer-footer"><span><i class="legend-dot dot-attention"></i>Precisa conferir</span><span><i class="legend-dot dot-confirmed"></i>Aceito</span><span><i class="legend-dot dot-rejected"></i>Descartado</span></div>
             </section>
 
-            <aside class="review-panel card">
-              <div class="panel-heading"><div><p class="eyebrow">CONFERÊNCIA</p><h2>Ocorrências</h2></div><span id="finding-count" class="count-badge">0</span></div>
-              <p id="review-help" class="panel-help">Confira as sugestões com atenção. Você pode aceitar, descartar ou reclassificar cada uma.</p>
-              <div class="review-filter-row"><button id="filter-pending" class="filter-button active" type="button">Pendentes <span id="pending-count">0</span></button><button id="filter-all" class="filter-button" type="button">Todas</button></div>
-              <div id="finding-list" class="finding-list"></div>
-              <div id="finding-empty" class="finding-empty" hidden><span class="empty-icon">✓</span><strong>Nenhuma ocorrência pendente</strong><small>Se algo estiver faltando, use “Adicionar ocorrência” e marque o ponto na planta.</small></div>
+            <aside id="review-sidebar" class="review-panel card sidebar-panel" data-sidebar="review">
+              <div class="panel-heading sidebar-heading">
+                <div class="sidebar-heading-main"><div><p class="eyebrow">CONFERÊNCIA</p><h2>Ocorrências</h2></div><span id="finding-count" class="count-badge">0</span></div>
+                <button id="toggle-review-sidebar" class="sidebar-toggle" type="button" aria-expanded="true" aria-controls="review-sidebar" title="Recolher conferência"><span class="sidebar-toggle-icon" aria-hidden="true">›</span><span class="sidebar-toggle-text">Recolher</span></button>
+              </div>
+              <div class="sidebar-body">
+                <p id="review-help" class="panel-help">Confira as sugestões com atenção. As de alta confiança aparecem separadas abaixo; aprove a análise para liberar os relatórios.</p>
+                <p id="review-breakdown" class="review-breakdown" role="status" hidden></p>
+                <div class="review-filter-row"><button id="filter-pending" class="filter-button active" type="button">Pendentes <span id="pending-count">0</span></button><button id="filter-all" class="filter-button" type="button">Todas</button></div>
+                <section id="high-confidence-review" class="high-confidence-review" hidden>
+                  <div class="high-confidence-heading"><div><strong>Itens de alta confiança</strong><small>Notas a partir de 7/10 são aceitas automaticamente; as demais aguardam a aprovação da análise.</small></div><span id="high-confidence-count" class="confirmed-count">0</span></div>
+                  <div id="high-confidence-list" class="finding-list"></div>
+                </section>
+                <div id="finding-list" class="finding-list"></div>
+                <div id="finding-empty" class="finding-empty" hidden><span class="empty-icon">✓</span><strong>Nenhuma ocorrência pendente</strong><small>Se algo estiver faltando, use “Adicionar ocorrência” e marque o ponto na planta.</small></div>
+                <section id="candidate-review" class="candidate-review" hidden>
+                  <div class="candidate-review-heading"><div><strong>Também encontramos pontos para conferir</strong><small>Não entraram no total porque ainda não foi possível associá-los a um item IT4.</small></div><span id="candidate-pending-count" class="attention-count">0</span></div>
+                  <div id="candidate-list" class="candidate-list"></div>
+                </section>
+              </div>
             </aside>
           </div>
 
           <section id="results-section" class="results-section card" hidden>
             <div class="results-heading"><div><p class="eyebrow">RESULTADO DA ANÁLISE</p><h2 id="results-title">Resumo para download</h2><p id="results-help">Os arquivos refletem somente as ocorrências aceitas ou corrigidas.</p></div><div class="report-actions"><a id="csv-link" class="download-button" href="#" download hidden><span class="file-badge csv-badge">CSV</span><span><strong>Planilha de quantificação</strong><small>Total e distribuição por prancha</small></span><span class="download-arrow">↓</span></a><a id="md-link" class="download-button" href="#" download hidden><span class="file-badge md-badge">MD</span><span><strong>Relatório da análise</strong><small>Método, confiança e alertas</small></span><span class="download-arrow">↓</span></a></div></div>
-            <div class="summary-cards"><div class="summary-card"><span id="summary-accepted-label" class="summary-label">Ocorrências consideradas</span><strong id="summary-accepted">0</strong><small id="summary-accepted-help">aceitas ou corrigidas</small></div><div class="summary-card"><span class="summary-label">Itens na legenda</span><strong id="summary-items">0</strong><small>escopo identificado</small></div><div class="summary-card"><span class="summary-label">Pranchas de planta</span><strong id="summary-sheets">0</strong><small>separadas para contagem</small></div><div class="summary-card"><span class="summary-label">Confirmação</span><strong id="summary-state">Revisar</strong><small id="summary-state-help">Aprovação ainda necessária</small></div></div>
-            <div class="results-table-wrap"><table><thead><tr><th>Item ativo</th><th>Categoria</th><th>Unidade</th><th>Total atual</th><th>Situação</th></tr></thead><tbody id="results-body"></tbody></table></div>
+            <div class="summary-cards"><div class="summary-card"><span id="summary-accepted-label" class="summary-label">Ocorrências consideradas</span><strong id="summary-accepted">0</strong><small id="summary-accepted-help">aceitas ou corrigidas</small></div><div class="summary-card"><span class="summary-label">Itens no escopo</span><strong id="summary-items">0</strong><small>legenda + conferência</small></div><div class="summary-card"><span class="summary-label">Pranchas de planta</span><strong id="summary-sheets">0</strong><small>separadas para contagem</small></div><div class="summary-card"><span class="summary-label">Confirmação</span><strong id="summary-state">Revisar</strong><small id="summary-state-help">Aprovação ainda necessária</small></div></div>
+            <div class="results-table-wrap"><table><thead><tr><th>Item no escopo</th><th>Categoria</th><th>Unidade</th><th>Total atual</th><th>Situação</th></tr></thead><tbody id="results-body"></tbody></table></div>
           </section>
         </section>
       </main>
@@ -134,7 +172,7 @@
       <form id="add-form" method="dialog">
         <button id="close-dialog" class="modal-close" type="button" aria-label="Fechar">×</button>
         <p class="eyebrow">ADICIONAR MANUALMENTE</p><h2>Qual item você quer marcar?</h2><p>Depois de escolher, clique no símbolo correspondente dentro da planta.</p>
-        <label class="field-label" for="add-item">Item da legenda</label><select id="add-item" required></select><p class="field-hint">A lista mostra os itens do catálogo IT4 usados nesta análise.</p>
+        <label class="field-label" for="add-item">Item da legenda</label><select id="add-item" required></select><p class="field-hint">Os itens reconhecidos aparecem primeiro. As sinalizações codificadas da planta também ficam disponíveis, mesmo quando a legenda não as informa.</p>
         <div class="modal-actions"><button id="cancel-add" class="secondary-button" type="button">Cancelar</button><button class="primary-button" type="submit">Escolher posição <span aria-hidden="true">→</span></button></div>
       </form>
     </dialog>

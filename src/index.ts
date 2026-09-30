@@ -1,6 +1,5 @@
 import path from "node:path";
 import { Pool } from "pg";
-import { Logger } from "tslog";
 import { loadCatalog } from "./catalog";
 import { config } from "./config";
 import { MemoryRepository } from "./memory-repository";
@@ -10,9 +9,10 @@ import { createDispatcher } from "./queue";
 import { createApp } from "./server";
 import { Storage } from "./storage";
 import { AnalysisRepository, Catalog } from "./types";
+import { createLogger } from "./logger";
 
 async function main(): Promise<void> {
-  const logger = new Logger({ name: "planvision" });
+  const logger = createLogger("planvision");
   const catalog: Catalog = await loadCatalog(config.catalogPath);
   const storage = new Storage(config.storageRoot);
   await storage.init();

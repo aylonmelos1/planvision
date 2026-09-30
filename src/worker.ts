@@ -1,16 +1,16 @@
 import path from "node:path";
 import { Pool } from "pg";
-import { Logger } from "tslog";
 import { loadCatalog } from "./catalog";
 import { config } from "./config";
 import { ensurePostgresDatabase } from "./postgres-database";
 import { PostgresRepository } from "./postgres-repository";
 import { createDispatcher } from "./queue";
 import { Storage } from "./storage";
+import { createLogger } from "./logger";
 
 async function main(): Promise<void> {
   if (!config.databaseUrl || !config.redisUrl) throw new Error("O worker separado precisa de DATABASE_URL e REDIS_URL");
-  const logger = new Logger({ name: "planvision-worker" });
+  const logger = createLogger("planvision-worker");
   const catalog = await loadCatalog(config.catalogPath);
   const storage = new Storage(config.storageRoot);
   await storage.init();

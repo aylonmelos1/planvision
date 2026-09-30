@@ -1,11 +1,12 @@
 import { catalogItemById } from "./catalog";
-import { AnalysisRecord, Catalog, Finding, Sheet } from "./types";
+import { AnalysisCandidate, AnalysisRecord, Catalog, Finding, Sheet } from "./types";
 
 type ReportInput = {
   analysis: AnalysisRecord;
   activeItemIds: string[];
   sheets: Sheet[];
   findings: Finding[];
+  candidates?: AnalysisCandidate[];
   catalog: Catalog;
   provider: string;
 };
@@ -27,15 +28,23 @@ function currentFindings(findings: Finding[], itemId: string, sheetId?: string):
   return findings.filter((finding) => finding.itemId === itemId && finding.reviewStatus !== "rejected" && (!sheetId || finding.sheetId === sheetId));
 }
 
+function reportItemIds(input: ReportInput): string[] {
+  const manuallyConfirmed = input.findings
+    .filter((finding) => finding.reviewStatus !== "rejected")
+    .map((finding) => finding.itemId);
+  return [...new Set([...input.activeItemIds, ...manuallyConfirmed])];
+}
+
 export function buildCsv(input: ReportInput): string {
   const planSheets = input.sheets.filter((sheet) => sheet.sheetType === "plan");
+  const itemIds = reportItemIds(input);
   const rows: Array<Array<string | number | undefined>> = [[
     "tipo_linha", "item_id", "item", "categoria", "unidade", "tipo_medicao", "prancha", "quantidade", "ocorrencias", "status", "confianca", "observacao"
   ]];
   const reportStatus = input.analysis.status === "approved" ? "APROVADO" : "RASCUNHO_REVISAR";
   const isApproved = input.analysis.status === "approved";
 
-  for (const itemId of input.activeItemIds) {
+  for (const itemId of itemIds) {
     const item = catalogItemById(input.catalog, itemId);
     const all = currentFindings(input.findings, itemId);
     const total = item.measurementType === "point" ? all.filter((finding) => finding.reviewStatus !== "rejected").length : "";
@@ -45,7 +54,7 @@ export function buildCsv(input: ReportInput): string {
         ? "Nenhuma ocorrência sugerida no conjunto revisado."
         : isApproved
           ? "Quantidade baseada nas ocorrências aceitas/corrigidas."
-          : "Pré-contagem baseada nas ocorrências sugeridas e não rejeitadas; revise antes de aprovar.";
+        : "Pré-contagem inclui ocorrências aceitas automaticamente e sugestões não rejeitadas; revise as pendências antes de aprovar.";
     rows.push(["TOTAL", item.id, item.name, item.category, item.unit, item.measurementType, "", total, all.length, reportStatus, confidenceFor(all), observation]);
     for (const sheet of planSheets) {
       const sheetFindings = currentFindings(input.findings, itemId, sheet.id);
@@ -57,11 +66,16 @@ export function buildCsv(input: ReportInput): string {
   if (input.activeItemIds.length === 0) {
     rows.push(["ALERTA", "", "Escopo não identificado", "", "", "", "", "", "", "REVISAR", "baixa", "A legenda da planta não foi associada ao catálogo IT4."]);
   }
+  const pendingCandidates = (input.candidates || []).filter((candidate) => candidate.status === "unclassified" || candidate.status === "ambiguous");
+  if (pendingCandidates.length > 0) {
+    rows.push(["ALERTA", "", "Candidatos visuais não contabilizados", "", "", "", "", "", pendingCandidates.length, "REVISAR", "baixa", "Há símbolos encontrados na planta que ainda precisam de classificação ou descarte manual."]);
+  }
   return `\ufeff${rows.map((row) => row.map(csvCell).join(";")).join("\r\n")}\r\n`;
 }
 
 export function buildMarkdown(input: ReportInput): string {
   const planSheets = input.sheets.filter((sheet) => sheet.sheetType === "plan");
+  const itemIds = reportItemIds(input);
   const current = input.findings.filter((finding) => finding.reviewStatus !== "rejected");
   const accepted = current.filter((finding) => finding.reviewStatus === "accepted" || finding.reviewStatus === "corrected");
   const pending = current.filter((finding) => finding.reviewStatus === "suggested" && finding.confidence !== "alta");
@@ -77,20 +91,27 @@ export function buildMarkdown(input: ReportInput): string {
     "## Resumo",
     "",
     `- Pranchas classificadas como planta: **${planSheets.length}**`,
-    `- Itens ativos na legenda: **${input.activeItemIds.length}**`,
+    `- Itens no escopo (legenda + conferência manual): **${itemIds.length}**`,
+    `- Itens identificados diretamente na legenda: **${input.activeItemIds.length}**`,
     `- Ocorrências atuais: **${current.length}**`,
     `- Ocorrências aceitas/corrigidas: **${accepted.length}**`,
     `- Ocorrências pendentes de conferência: **${pending.length}**`,
+    `- Candidatos visuais sem classificação: **${input.analysis.summary.unclassifiedCandidates}**`,
+    `- Candidatos com classificação ambígua: **${input.analysis.summary.ambiguousCandidates}**`,
     "",
     "## Como a análise foi feita",
     "",
     "1. O PDF foi validado e separado por prancha.",
     "2. A legenda da própria planta foi comparada com o catálogo de símbolos da IT4; rótulos vetoriais são priorizados e, quando disponível, o OCR examina a página e uma camada vermelha ampliada para recuperar códigos pequenos.",
     "3. A cor vermelha foi usada como pista principal e o verde saturado como pista secundária da camada de segurança contra incêndio, nunca como identificação isolada do item.",
-    "4. A camada colorida da planta foi separada em candidatos individuais em alta resolução; partes próximas do mesmo símbolo foram agrupadas, cada candidato recebeu contexto e detalhe ampliado, a posição ficou presa ao detector local e, quando habilitado, o Muse Spark 1.3 classificou cada candidato usando a legenda do projeto.",
+    input.provider.includes("+jev")
+      ? "4. A camada colorida foi separada em candidatos individuais. Vetores visuais locais ranquearam os itens ativos pela legenda da própria planta; Jev recebeu os códigos, metadados e similaridades em estado estruturado, sem imagens, e classificou cada candidato."
+      : input.provider.includes("muse")
+        ? "4. A camada colorida da planta foi separada em candidatos individuais em alta resolução; cada rótulo codificado recebe sua própria ficha mesmo quando compartilha uma região com outro símbolo. Cada candidato recebeu contexto e detalhe ampliado, a posição ficou presa ao detector local e Muse Spark 1.3 classificou cada candidato usando a legenda do projeto."
+        : "4. A camada colorida da planta foi separada em candidatos individuais e mantida para conferência; posições vêm do detector local e os candidatos sem classificador permanecem fora da quantificação automática.",
     input.analysis.status === "approved"
       ? "5. O total aprovado foi calculado no servidor a partir das ocorrências aceitas ou corrigidas; o modelo não informa o total diretamente."
-      : "5. A pré-contagem foi calculada no servidor a partir das ocorrências sugeridas e não rejeitadas; ela ainda não é um total aprovado e o modelo não informa o total diretamente.",
+      : "5. A pré-contagem foi calculada no servidor a partir das ocorrências aceitas automaticamente e das sugestões não rejeitadas; ela ainda não é um total final aprovado e o modelo não informa o total diretamente.",
     input.analysis.status === "approved"
       ? "6. O resultado foi aprovado pelo responsável e pode ser usado como quantificação interna."
       : "6. O resultado permanece em rascunho até a conferência/aprovação do responsável.",
@@ -102,7 +123,7 @@ export function buildMarkdown(input: ReportInput): string {
     "|---|---|---:|---|---:|---|---|---|"
   ];
 
-  for (const itemId of input.activeItemIds) {
+  for (const itemId of itemIds) {
     const item = catalogItemById(input.catalog, itemId);
     const itemFindings = currentFindings(input.findings, itemId);
     const total = item.measurementType === "point" ? String(itemFindings.length) : "—";
@@ -119,10 +140,25 @@ export function buildMarkdown(input: ReportInput): string {
   } else {
     for (const warning of input.analysis.summary.warnings) lines.push(`- ${warning}`);
   }
+  const pendingCandidates = (input.candidates || []).filter((candidate) => candidate.status === "unclassified" || candidate.status === "ambiguous");
+  if (pendingCandidates.length > 0) {
+    lines.push("", "### Candidatos que não entraram no total", "", "Estes pontos foram preservados para revisão e não foram contabilizados automaticamente:", "");
+    for (const candidate of pendingCandidates.slice(0, 40)) {
+      const sheet = input.sheets.find((entry) => entry.id === candidate.sheetId);
+      const alternatives = candidate.alternatives.map((alternative) => {
+        try { return catalogItemById(input.catalog, alternative.itemId).name; } catch { return alternative.itemId; }
+      }).join(", ");
+      lines.push(`- ${sheet?.name || `Prancha ${sheet?.pageNumber || "?"}`} — ${candidate.evidence.anchorText || candidate.candidateId} — ${candidate.status === "ambiguous" ? `opções: ${alternatives || "conflitantes"}` : "sem correspondência segura"}.`);
+    }
+    if (pendingCandidates.length > 40) lines.push(`- … e mais ${pendingCandidates.length - 40} candidato(s) preservado(s) na revisão da análise.`);
+  }
   lines.push(
     "- Itens lineares ou de área não são convertidos automaticamente em metros ou m² nesta versão.",
     "- Elementos de legenda, detalhes construtivos e carimbo são excluídos da contagem sempre que identificados.",
-    "- Uma sugestão exclusiva do Muse não recebe confiança alta antes da conferência humana ou de uma segunda evidência.",
+    input.findings.some((finding) => finding.source === "jev")
+      ? "- Mesmo após até duas avaliações, Jev só libera uma sugestão para contagem automática quando confiança e probabilidade superam os limiares configurados; esses limiares ainda precisam de calibração com pranchas revisadas."
+      : "- Uma sugestão exclusiva do Muse não recebe confiança alta antes da conferência humana ou de uma segunda evidência.",
+    "- Classificações conflitantes para o mesmo candidato físico são mantidas como ambíguas e não entram na contagem até a decisão do responsável.",
     "- A confiança é uma indicação operacional da evidência encontrada, não uma garantia de conformidade do projeto.",
     "",
     "## Rastreabilidade",

@@ -1,8 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { catalogItemById } from "./catalog";
+import { qualifiesForAutomaticApproval } from "./confidence";
 import { PlanvisionError } from "./errors";
+import { currentReviewWarnings } from "./review-warnings";
 import {
   AddFindingInput,
+  AnalysisCandidate,
   AnalysisRecord,
   AnalysisRepository,
   AnalysisSummary,
@@ -11,8 +14,11 @@ import {
   Finding,
   PipelineOutput,
   ProgressUpdate,
+  ReviewHistoryState,
+  ReviewSnapshot,
   ReviewStatus,
   Sheet,
+  UpdateCandidateInput,
   UpdateFindingInput
 } from "./types";
 
@@ -22,14 +28,33 @@ type MemoryAnalysis = {
   warnings: string[];
   sheets: Sheet[];
   findings: Finding[];
+  candidates: AnalysisCandidate[];
+  history: MemoryHistoryEntry[];
   artifacts: Map<"csv" | "md", { path: string; sha256: string }>;
+};
+
+type MemoryHistoryEntry = {
+  id: number;
+  label: string;
+  before: ReviewSnapshot;
+  after: ReviewSnapshot;
+  undone: boolean;
 };
 
 const now = (): string => new Date().toISOString();
 
+function cloneSnapshot(snapshot: ReviewSnapshot): ReviewSnapshot {
+  return JSON.parse(JSON.stringify(snapshot)) as ReviewSnapshot;
+}
+
+function snapshotSignature(snapshot: ReviewSnapshot): string {
+  return JSON.stringify(snapshot);
+}
+
 export class MemoryRepository implements AnalysisRepository {
   private readonly analyses = new Map<string, MemoryAnalysis>();
   private readonly catalog: Catalog;
+  private historySequence = 0;
 
   public constructor(catalog: Catalog) {
     this.catalog = catalog;
@@ -57,6 +82,8 @@ export class MemoryRepository implements AnalysisRepository {
       warnings: [],
       sheets: [],
       findings: [],
+      candidates: [],
+      history: [],
       artifacts: new Map()
     });
     return this.require(input.id);
@@ -80,7 +107,9 @@ export class MemoryRepository implements AnalysisRepository {
     const state = this.requireState(id);
     state.record.status = "failed";
     state.record.progressStage = "A análise não foi concluída";
-    state.record.progressPercent = 100;
+    // Falha não é conclusão: preserve o último percentual observado para o
+    // front mostrar onde o worker parou, sem uma barra enganosa em 100%.
+    state.record.progressPercent = Math.min(99, state.record.progressPercent);
     state.record.errorCode = code;
     state.record.errorMessage = message;
     state.record.updatedAt = now();
@@ -88,6 +117,7 @@ export class MemoryRepository implements AnalysisRepository {
 
   async savePipelineOutput(id: string, output: PipelineOutput): Promise<void> {
     const state = this.requireState(id);
+    state.history = [];
     const sheetIds = new Map<number, string>();
     state.sheets = output.pages.map((page) => {
       const sheetId = randomUUID();
@@ -111,13 +141,25 @@ export class MemoryRepository implements AnalysisRepository {
       if (!sheetId) return [];
       catalogItemById(this.catalog, finding.itemId);
       const { pageNumber: _pageNumber, ...rest } = finding;
+      const autoApproved = qualifiesForAutomaticApproval(finding);
       return [{
         ...rest,
         id: randomUUID(),
         analysisId: id,
         sheetId,
-        reviewStatus: "suggested"
+        evidence: { ...finding.evidence, ...(autoApproved ? { autoApproved: true } : {}) },
+        reviewStatus: autoApproved ? "accepted" : "suggested"
       }];
+    });
+    state.candidates = (output.candidates || []).flatMap((candidate) => {
+      const sheetId = sheetIds.get(candidate.pageNumber);
+      if (!sheetId) return [];
+      const validAlternatives = candidate.alternatives.filter((alternative) => {
+        try { catalogItemById(this.catalog, alternative.itemId); return true; } catch { return false; }
+      });
+      if (candidate.selectedItemId) catalogItemById(this.catalog, candidate.selectedItemId);
+      const { pageNumber: _pageNumber, ...rest } = candidate;
+      return [{ ...rest, id: randomUUID(), analysisId: id, sheetId, alternatives: validAlternatives }];
     });
     state.activeItemIds = [...new Set(output.activeItemIds)].filter((itemId) => {
       try {
@@ -129,7 +171,9 @@ export class MemoryRepository implements AnalysisRepository {
     });
     state.warnings = [...new Set(output.warnings)];
     state.record.provider = output.provider;
-    state.record.requiresReview = state.warnings.length > 0 || this.pendingReview(state) > 0;
+    state.record.requiresReview = state.warnings.length > 0
+      || state.findings.some((finding) => finding.reviewStatus === "suggested")
+      || this.pendingCandidates(state) > 0;
     state.record.status = "ready_for_review";
     state.record.progressStage = "Pronto para conferência";
     state.record.progressPercent = 100;
@@ -152,6 +196,19 @@ export class MemoryRepository implements AnalysisRepository {
       .map((finding) => ({ ...finding, bbox: { ...finding.bbox }, evidence: { ...finding.evidence } }));
   }
 
+  async listCandidates(id: string, filters?: { sheetId?: string; status?: AnalysisCandidate["status"] }): Promise<AnalysisCandidate[]> {
+    return this.requireState(id).candidates
+      .filter((candidate) => !filters?.sheetId || candidate.sheetId === filters.sheetId)
+      .filter((candidate) => !filters?.status || candidate.status === filters.status)
+      .map((candidate) => ({
+        ...candidate,
+        bbox: { ...candidate.bbox },
+        contextBbox: candidate.contextBbox ? { ...candidate.contextBbox } : undefined,
+        evidence: { ...candidate.evidence },
+        alternatives: candidate.alternatives.map((alternative) => ({ ...alternative }))
+      }));
+  }
+
   async getFinding(id: string, findingId: string): Promise<Finding | undefined> {
     return this.requireState(id).findings.find((finding) => finding.id === findingId);
   }
@@ -163,8 +220,8 @@ export class MemoryRepository implements AnalysisRepository {
     if (!finding) throw new PlanvisionError("FINDING_NOT_FOUND", "Ocorrência não encontrada", 404);
     if (input.action === "accept") finding.reviewStatus = "accepted";
     if (input.action === "reject") finding.reviewStatus = "rejected";
-    if (input.action === "move") {
-      if (!input.bbox) throw new PlanvisionError("BBOX_REQUIRED", "Informe a posição corrigida da ocorrência");
+    if (input.action === "move" || input.action === "resize") {
+      if (!input.bbox) throw new PlanvisionError("BBOX_REQUIRED", input.action === "resize" ? "Informe a área corrigida da ocorrência" : "Informe a posição corrigida da ocorrência");
       finding.bbox = input.bbox;
       finding.reviewStatus = "corrected";
     }
@@ -174,9 +231,54 @@ export class MemoryRepository implements AnalysisRepository {
       finding.itemId = input.itemId;
       finding.reviewStatus = "corrected";
     }
-    state.record.requiresReview = this.pendingReview(state) > 0 || state.warnings.length > 0;
+    state.record.requiresReview = this.pendingReview(state) > 0 || this.pendingCandidates(state) > 0 || state.warnings.length > 0;
     state.record.updatedAt = now();
     return { ...finding, bbox: { ...finding.bbox }, evidence: { ...finding.evidence } };
+  }
+
+  async updateCandidate(id: string, candidateId: string, input: UpdateCandidateInput): Promise<AnalysisCandidate> {
+    const state = this.requireState(id);
+    this.reopenIfApproved(state);
+    const candidate = state.candidates.find((entry) => entry.candidateId === candidateId);
+    if (!candidate) throw new PlanvisionError("CANDIDATE_NOT_FOUND", "Candidato visual não encontrado", 404);
+    const linkedFinding = state.findings.find((finding) => finding.sheetId === candidate.sheetId && finding.evidence.candidateId === candidate.candidateId);
+    if (input.action === "reject") {
+      candidate.status = "rejected";
+      candidate.selectedItemId = undefined;
+      if (linkedFinding) linkedFinding.reviewStatus = "rejected";
+    } else {
+      if (!input.itemId) throw new PlanvisionError("ITEM_REQUIRED", "Escolha o item que corresponde ao candidato");
+      catalogItemById(this.catalog, input.itemId);
+      candidate.status = "classified";
+      candidate.selectedItemId = input.itemId;
+      candidate.alternatives = [{ itemId: input.itemId, confidence: "alta", reason: "Classificado durante a conferência" }];
+      if (linkedFinding) {
+        linkedFinding.itemId = input.itemId;
+        linkedFinding.reviewStatus = "corrected";
+        linkedFinding.confidence = "alta";
+      } else {
+        state.findings.push({
+          id: randomUUID(),
+          analysisId: id,
+          sheetId: candidate.sheetId,
+          itemId: input.itemId,
+          bbox: { ...candidate.bbox },
+          source: "manual",
+          evidence: { ...candidate.evidence, source: "manual", reason: "Classificado durante a conferência" },
+          confidence: "alta",
+          reviewStatus: "corrected"
+        });
+      }
+    }
+    state.record.requiresReview = this.pendingReview(state) > 0 || this.pendingCandidates(state) > 0 || state.warnings.length > 0;
+    state.record.updatedAt = now();
+    return {
+      ...candidate,
+      bbox: { ...candidate.bbox },
+      contextBbox: candidate.contextBbox ? { ...candidate.contextBbox } : undefined,
+      evidence: { ...candidate.evidence },
+      alternatives: candidate.alternatives.map((alternative) => ({ ...alternative }))
+    };
   }
 
   async addFinding(id: string, input: AddFindingInput): Promise<Finding> {
@@ -198,9 +300,66 @@ export class MemoryRepository implements AnalysisRepository {
       reviewStatus: "corrected"
     };
     state.findings.push(finding);
-    state.record.requiresReview = state.warnings.length > 0;
+    state.record.requiresReview = state.warnings.length > 0 || this.pendingReview(state) > 0 || this.pendingCandidates(state) > 0;
     state.record.updatedAt = now();
     return { ...finding, bbox: { ...finding.bbox }, evidence: { ...finding.evidence } };
+  }
+
+  async getReviewSnapshot(id: string): Promise<ReviewSnapshot> {
+    const state = this.requireState(id);
+    return cloneSnapshot({
+      findings: state.findings,
+      candidates: state.candidates,
+      status: state.record.status,
+      progressStage: state.record.progressStage,
+      progressPercent: state.record.progressPercent,
+      requiresReview: state.record.requiresReview,
+      approvedAt: state.record.approvedAt
+    });
+  }
+
+  async recordReviewHistory(id: string, label: string, before: ReviewSnapshot, after: ReviewSnapshot): Promise<void> {
+    const state = this.requireState(id);
+    if (snapshotSignature(before) === snapshotSignature(after)) return;
+    state.history = state.history.filter((entry) => !entry.undone);
+    state.history.push({
+      id: ++this.historySequence,
+      label,
+      before: cloneSnapshot(before),
+      after: cloneSnapshot(after),
+      undone: false
+    });
+    if (state.history.length > 100) state.history.splice(0, state.history.length - 100);
+  }
+
+  async getReviewHistory(id: string): Promise<ReviewHistoryState> {
+    const state = this.requireState(id);
+    const undo = [...state.history].reverse().find((entry) => !entry.undone);
+    const redo = state.history.find((entry) => entry.undone);
+    return {
+      canUndo: Boolean(undo),
+      canRedo: Boolean(redo),
+      undoLabel: undo?.label,
+      redoLabel: redo?.label
+    };
+  }
+
+  async undoReviewHistory(id: string): Promise<ReviewHistoryState> {
+    const state = this.requireState(id);
+    const entry = [...state.history].reverse().find((candidate) => !candidate.undone);
+    if (!entry) throw new PlanvisionError("HISTORY_EMPTY", "Não há ação para desfazer", 409);
+    this.restoreReviewSnapshot(state, entry.before);
+    entry.undone = true;
+    return this.getReviewHistory(id);
+  }
+
+  async redoReviewHistory(id: string): Promise<ReviewHistoryState> {
+    const state = this.requireState(id);
+    const entry = state.history.find((candidate) => candidate.undone);
+    if (!entry) throw new PlanvisionError("HISTORY_EMPTY", "Não há ação para refazer", 409);
+    this.restoreReviewSnapshot(state, entry.after);
+    entry.undone = false;
+    return this.getReviewHistory(id);
   }
 
   async approveAnalysis(id: string): Promise<AnalysisRecord> {
@@ -208,11 +367,15 @@ export class MemoryRepository implements AnalysisRepository {
     if (state.record.status !== "ready_for_review") {
       throw new PlanvisionError("ANALYSIS_NOT_READY", "A análise ainda não está pronta para aprovação", 409);
     }
-    if (state.activeItemIds.length === 0) {
+    const hasConfirmedItems = state.activeItemIds.length > 0 || state.findings.some((finding) => finding.reviewStatus !== "rejected");
+    if (!hasConfirmedItems) {
       throw new PlanvisionError("SCOPE_UNCERTAIN", "A legenda da planta não foi associada ao catálogo. Revise antes de aprovar");
     }
     if (this.pendingReview(state) > 0) {
       throw new PlanvisionError("REVIEW_REQUIRED", "Ainda há ocorrências que precisam de conferência");
+    }
+    if (this.pendingCandidates(state) > 0) {
+      throw new PlanvisionError("CANDIDATE_REVIEW_REQUIRED", "Ainda há candidatos visuais sem classificação ou com conflito");
     }
     for (const finding of state.findings) {
       if (finding.reviewStatus === "suggested") finding.reviewStatus = "accepted";
@@ -253,6 +416,10 @@ export class MemoryRepository implements AnalysisRepository {
     return state.findings.filter((finding) => finding.reviewStatus === "suggested" && finding.confidence !== "alta").length;
   }
 
+  private pendingCandidates(state: MemoryAnalysis): number {
+    return state.candidates.filter((candidate) => candidate.status === "unclassified" || candidate.status === "ambiguous").length;
+  }
+
   private reopenIfApproved(state: MemoryAnalysis): void {
     if (state.record.status !== "approved") return;
     state.record.status = "ready_for_review";
@@ -261,15 +428,31 @@ export class MemoryRepository implements AnalysisRepository {
     state.record.approvedAt = undefined;
   }
 
+  private restoreReviewSnapshot(state: MemoryAnalysis, snapshot: ReviewSnapshot): void {
+    const restored = cloneSnapshot(snapshot);
+    state.findings = restored.findings;
+    state.candidates = restored.candidates;
+    state.record.status = restored.status;
+    state.record.progressStage = restored.progressStage;
+    state.record.progressPercent = restored.progressPercent;
+    state.record.requiresReview = restored.requiresReview;
+    state.record.approvedAt = restored.approvedAt;
+    state.record.updatedAt = now();
+  }
+
   private summary(state: MemoryAnalysis): AnalysisSummary {
     const current = state.findings.filter((finding) => finding.reviewStatus !== "rejected");
+    const unclassifiedCandidates = state.candidates.filter((candidate) => candidate.status === "unclassified").length;
+    const ambiguousCandidates = state.candidates.filter((candidate) => candidate.status === "ambiguous").length;
     return {
       totalFindings: current.length,
       acceptedFindings: current.filter((finding) => finding.reviewStatus === "accepted" || finding.reviewStatus === "corrected").length,
       pendingReview: this.pendingReview(state),
       activeItems: state.activeItemIds.length,
       countedSheets: state.sheets.filter((sheet) => sheet.sheetType === "plan").length,
-      warnings: [...state.warnings]
+      unclassifiedCandidates,
+      ambiguousCandidates,
+      warnings: currentReviewWarnings(state.warnings, unclassifiedCandidates, ambiguousCandidates)
     };
   }
 }

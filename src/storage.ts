@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 export class Storage {
@@ -58,6 +58,14 @@ export class Storage {
     return destination;
   }
 
+  async appendText(analysisId: string, filename: string, content: string): Promise<string> {
+    const dir = await this.createJobDir(analysisId);
+    const destination = this.jobPath(dir, filename);
+    await mkdir(path.dirname(destination), { recursive: true });
+    await appendFile(destination, content, "utf8");
+    return destination;
+  }
+
   private jobPath(dir: string, filename: string): string {
     const destination = path.resolve(dir, filename);
     const resolvedDir = path.resolve(dir);
@@ -69,6 +77,11 @@ export class Storage {
 
   async readFile(filename: string): Promise<Buffer> {
     return readFile(filename);
+  }
+
+  async readJobText(analysisId: string, filename: string): Promise<string> {
+    const dir = this.jobDir(analysisId);
+    return readFile(this.jobPath(dir, filename), "utf8");
   }
 
   async exists(filename: string): Promise<boolean> {

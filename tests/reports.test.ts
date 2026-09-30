@@ -16,7 +16,7 @@ describe("relatórios", () => {
     expect(csv).toContain("TOTAL;hidrante_simples;");
     expect(csv).toContain("PRANCHA;hidrante_simples;");
     expect(csv).toContain("TOTAL;direcao_fluxo_rota;");
-    expect(csv).toContain("Pré-contagem baseada nas ocorrências sugeridas e não rejeitadas");
+    expect(csv).toContain("Pré-contagem inclui ocorrências aceitas automaticamente e sugestões não rejeitadas");
   });
 
   it("explica no markdown método, confiança e limitações lineares", async () => {
@@ -28,6 +28,21 @@ describe("relatórios", () => {
     expect(markdown).toContain("linear/área");
     expect(markdown).toContain("confiança");
     expect(markdown).toContain("pré-contagem");
+  });
+
+  it("inclui item confirmado manualmente mesmo fora da legenda ativa", async () => {
+    const extendedCatalog = {
+      ...catalog,
+      items: [...catalog.items, { id: "sinalizacao_s1", name: "Sinalização S1", category: "Sinalizações do projeto", unit: "un", measurementType: "point" as const, aliases: [] }]
+    };
+    const id = randomUUID(); const repository = new MemoryRepository(extendedCatalog);
+    await repository.createAnalysis({ id, name: "Sinalização", originalFilename: "planta.pdf", inputSha256: "hash", catalogVersion: extendedCatalog.version });
+    await repository.savePipelineOutput(id, output);
+    const sheet = (await repository.listSheets(id))[0];
+    await repository.addFinding(id, { sheetId: sheet.id, itemId: "sinalizacao_s1", bbox: { x: .4, y: .4, width: .02, height: .02, coordinateSpace: "normalized" } });
+    const input = { analysis: (await repository.getAnalysis(id))!, activeItemIds: await repository.getActiveItemIds(id), sheets: await repository.listSheets(id), findings: await repository.listFindings(id), catalog: extendedCatalog, provider: "test" };
+    expect(buildCsv(input)).toContain("sinalizacao_s1");
+    expect(buildMarkdown(input)).toContain("Sinalização S1");
   });
 
   it("separa o relatório aprovado da pré-contagem", async () => {

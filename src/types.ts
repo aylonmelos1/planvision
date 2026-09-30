@@ -10,8 +10,9 @@ export type AnalysisStatus =
 export type SheetType = "plan" | "detail" | "legend" | "schedule" | "unknown";
 export type Confidence = "alta" | "media" | "baixa";
 export type ReviewStatus = "suggested" | "accepted" | "corrected" | "rejected";
-export type DetectionSource = "vector" | "ocr" | "cv" | "muse" | "manual";
+export type DetectionSource = "vector" | "ocr" | "cv" | "muse" | "jev" | "manual";
 export type MeasurementType = "point" | "line_area";
+export type CandidateStatus = "classified" | "ambiguous" | "unclassified" | "rejected";
 
 export type BBox = {
   x: number;
@@ -19,6 +20,12 @@ export type BBox = {
   width: number;
   height: number;
   coordinateSpace: "normalized";
+};
+
+export type SpatialTextRelation = {
+  text: string;
+  position: "above" | "below" | "left" | "right";
+  source: "vector" | "ocr";
 };
 
 export type Evidence = {
@@ -32,12 +39,42 @@ export type Evidence = {
   candidateFamily?: "E" | "HID" | "S";
   anchorText?: string;
   nearbyCodeTexts?: string[];
+  shapeDescription?: string;
+  spatialTextRelations?: SpatialTextRelation[];
+  expandedShapeDescription?: string;
+  retrySpatialTextRelations?: SpatialTextRelation[];
+  jevAttempts?: Array<{
+    attempt: 1 | 2;
+    choice: string;
+    suggestedItemId?: string;
+    modelConfidence: number;
+    probability: number;
+    choiceProbability: number;
+    score: number;
+    autoAccepted: boolean;
+  }>;
+  jevSelectedAttempt?: 1 | 2;
   rawScore?: number;
+  modelConfidence?: number;
+  /** Operational confidence score from 0 to 1; display as a score out of ten. */
+  confidenceScore?: number;
+  autoApproved?: boolean;
+  visualSimilarity?: number;
   colorSignal?: "red" | "green" | "red+green";
   redRatio?: number;
   greenRatio?: number;
   cropScale?: number;
   detailScale?: number;
+  visualEmbeddingMethod?: string;
+  visualScoreType?: string;
+  visualMatches?: VisualMatch[];
+  visualMatchMargin?: number;
+};
+
+export type VisualMatch = {
+  itemId: string;
+  similarity: number;
+  legendText?: string;
 };
 
 export type CatalogItem = {
@@ -48,6 +85,8 @@ export type CatalogItem = {
   measurementType: MeasurementType;
   aliases: string[];
   referencePage?: number;
+  /** Plain-language visual description transcribed from the IT4 symbol row. */
+  visualDescription?: string;
 };
 
 export type Catalog = {
@@ -70,17 +109,28 @@ export type VisionTile = {
   candidateFamily?: "E" | "HID" | "S";
   anchorText?: string;
   nearbyCodeTexts?: string[];
+  shapeDescription?: string;
+  spatialTextRelations?: SpatialTextRelation[];
+  expandedShapeDescription?: string;
+  retrySpatialTextRelations?: SpatialTextRelation[];
   colorSignal?: "red" | "green" | "red+green";
   redRatio?: number;
   greenRatio?: number;
   cropScale?: number;
   detailPath?: string;
   detailScale?: number;
+  /** Local vector similarity against matched rows in the plan's own legend. */
+  visualEmbeddingMethod?: string;
+  /** Cosine similarity is a ranking signal, not calibrated confidence. */
+  visualScoreType?: string;
+  visualMatches?: VisualMatch[];
+  visualMatchMargin?: number;
 };
 
 export type ProjectLegendReference = {
   itemId: string;
   path: string;
+  labelText?: string;
 };
 
 export type Sheet = {
@@ -110,12 +160,39 @@ export type Finding = {
   reviewStatus: ReviewStatus;
 };
 
+export type CandidateAlternative = {
+  itemId: string;
+  confidence: Confidence;
+  reason?: string;
+};
+
+/**
+ * Um candidato representa uma ocorrência física possível antes da
+ * classificação. Ele existe mesmo quando o modelo não consegue dizer qual
+ * item IT4 é, porque perder esse caso impede a revisão e mascara falsos
+ * negativos.
+ */
+export type AnalysisCandidate = {
+  id: string;
+  analysisId: string;
+  sheetId: string;
+  candidateId: string;
+  bbox: BBox;
+  contextBbox?: BBox;
+  status: CandidateStatus;
+  evidence: Evidence;
+  alternatives: CandidateAlternative[];
+  selectedItemId?: string;
+};
+
 export type AnalysisSummary = {
   totalFindings: number;
   acceptedFindings: number;
   pendingReview: number;
   activeItems: number;
   countedSheets: number;
+  unclassifiedCandidates: number;
+  ambiguousCandidates: number;
   warnings: string[];
 };
 
@@ -148,15 +225,38 @@ export type CreateAnalysisInput = {
 };
 
 export type UpdateFindingInput = {
-  action: "accept" | "reject" | "move" | "reclassify";
+  action: "accept" | "reject" | "move" | "resize" | "reclassify";
   itemId?: string;
   bbox?: BBox;
+};
+
+export type UpdateCandidateInput = {
+  action: "classify" | "reject";
+  itemId?: string;
 };
 
 export type AddFindingInput = {
   sheetId: string;
   itemId: string;
   bbox: BBox;
+};
+
+/** Estado completo da conferência necessário para desfazer uma alteração. */
+export type ReviewSnapshot = {
+  findings: Finding[];
+  candidates: AnalysisCandidate[];
+  status: AnalysisStatus;
+  progressStage: string;
+  progressPercent: number;
+  requiresReview: boolean;
+  approvedAt?: string;
+};
+
+export type ReviewHistoryState = {
+  canUndo: boolean;
+  canRedo: boolean;
+  undoLabel?: string;
+  redoLabel?: string;
 };
 
 export type PipelinePage = {
@@ -181,6 +281,16 @@ export type PipelinePage = {
 export type PipelineOutput = {
   pages: PipelinePage[];
   findings: Array<Omit<Finding, "id" | "analysisId" | "sheetId" | "reviewStatus"> & { pageNumber: number }>;
+  candidates?: Array<{
+    pageNumber: number;
+    candidateId: string;
+    bbox: BBox;
+    contextBbox?: BBox;
+    status: CandidateStatus;
+    evidence: Evidence;
+    alternatives: CandidateAlternative[];
+    selectedItemId?: string;
+  }>;
   activeItemIds: string[];
   warnings: string[];
   provider: string;
@@ -202,9 +312,16 @@ export interface AnalysisRepository {
   getActiveItemIds(id: string): Promise<string[]>;
   listSheets(id: string): Promise<Sheet[]>;
   listFindings(id: string, filters?: { sheetId?: string; itemId?: string; reviewStatus?: ReviewStatus }): Promise<Finding[]>;
+  listCandidates(id: string, filters?: { sheetId?: string; status?: CandidateStatus }): Promise<AnalysisCandidate[]>;
   getFinding(id: string, findingId: string): Promise<Finding | undefined>;
   updateFinding(id: string, findingId: string, input: UpdateFindingInput): Promise<Finding>;
+  updateCandidate(id: string, candidateId: string, input: UpdateCandidateInput): Promise<AnalysisCandidate>;
   addFinding(id: string, input: AddFindingInput): Promise<Finding>;
+  getReviewSnapshot(id: string): Promise<ReviewSnapshot>;
+  recordReviewHistory(id: string, label: string, before: ReviewSnapshot, after: ReviewSnapshot): Promise<void>;
+  getReviewHistory(id: string): Promise<ReviewHistoryState>;
+  undoReviewHistory(id: string): Promise<ReviewHistoryState>;
+  redoReviewHistory(id: string): Promise<ReviewHistoryState>;
   approveAnalysis(id: string): Promise<AnalysisRecord>;
   replaceArtifacts(id: string, artifacts: { kind: "csv" | "md"; path: string; sha256: string }[]): Promise<void>;
   getArtifact(id: string, kind: "csv" | "md"): Promise<{ path: string; sha256: string } | undefined>;

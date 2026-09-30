@@ -10,8 +10,10 @@ src/generated/prisma/
 docs/
 data/jobs/
 data/runtime/
+data/cache/
 *.log
 __pycache__/
 .pytest_cache/
 .venv/
 tmp/
+real-client/

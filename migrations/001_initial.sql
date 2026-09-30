@@ -60,12 +60,44 @@ CREATE TABLE IF NOT EXISTS findings (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Candidatos são mantidos separados das ocorrências classificadas. Assim,
+-- um símbolo visualmente encontrado mas ainda não associado ao catálogo não
+-- desaparece do resultado e pode ser resolvido durante a conferência.
+CREATE TABLE IF NOT EXISTS analysis_candidates (
+  id UUID PRIMARY KEY,
+  analysis_id UUID NOT NULL REFERENCES analyses(id) ON DELETE CASCADE,
+  page_id UUID NOT NULL REFERENCES analysis_pages(id) ON DELETE CASCADE,
+  candidate_id TEXT NOT NULL,
+  bbox JSONB NOT NULL,
+  context_bbox JSONB,
+  status TEXT NOT NULL,
+  evidence JSONB NOT NULL DEFAULT '{}'::jsonb,
+  alternatives JSONB NOT NULL DEFAULT '[]'::jsonb,
+  selected_item_id TEXT REFERENCES catalog_items(id),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (analysis_id, candidate_id)
+);
+
 CREATE TABLE IF NOT EXISTS review_events (
   id BIGSERIAL PRIMARY KEY,
   analysis_id UUID NOT NULL REFERENCES analyses(id) ON DELETE CASCADE,
   finding_id UUID,
   action TEXT NOT NULL,
   payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Histórico transacional da conferência. Cada entrada guarda o estado antes
+-- e depois da ação para que a revisão possa ser desfeita sem depender do
+-- navegador que realizou a alteração.
+CREATE TABLE IF NOT EXISTS review_history (
+  id BIGSERIAL PRIMARY KEY,
+  analysis_id UUID NOT NULL REFERENCES analyses(id) ON DELETE CASCADE,
+  label TEXT NOT NULL,
+  before_state JSONB NOT NULL,
+  after_state JSONB NOT NULL,
+  undone BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -81,6 +113,8 @@ CREATE TABLE IF NOT EXISTS artifacts (
 
 CREATE INDEX IF NOT EXISTS findings_analysis_page_idx ON findings(analysis_id, page_id);
 CREATE INDEX IF NOT EXISTS findings_review_status_idx ON findings(analysis_id, review_status);
+CREATE INDEX IF NOT EXISTS analysis_candidates_review_idx ON analysis_candidates(analysis_id, status);
+CREATE INDEX IF NOT EXISTS review_history_analysis_idx ON review_history(analysis_id, id);
 
 ALTER TABLE analyses ADD COLUMN IF NOT EXISTS active_item_ids JSONB NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE analyses ADD COLUMN IF NOT EXISTS warnings JSONB NOT NULL DEFAULT '[]'::jsonb;
