@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { Job, Queue, Worker } from "bullmq";
 import IORedis from "ioredis";
-import { AppConfig } from "./config";
+import { AppConfig } from "../config/index";
 import { appendAnalysisTraceEvent } from "./logger";
-import { runAnalysis } from "./pipeline";
-import { AnalysisRecord, AnalysisRepository, Catalog } from "./types";
+import { runAnalysis } from "../application/analysis/pipeline";
+import { AnalysisRecord, AnalysisRepository, Catalog } from "../domain/types";
 import { Storage } from "./storage";
 
 type LoggerLike = {
@@ -91,7 +91,14 @@ async function runAnalysisWithHeartbeat(
   }
 }
 
-export async function createDispatcher(repo: AnalysisRepository, storage: Storage, catalog: Catalog, config: AppConfig, logger: LoggerLike): Promise<AnalysisDispatcher> {
+export async function createDispatcher(
+  repo: AnalysisRepository,
+  storage: Storage,
+  catalog: Catalog,
+  config: AppConfig,
+  logger: LoggerLike,
+  getRuntimeConfig: () => Promise<AppConfig> = async () => config
+): Promise<AnalysisDispatcher> {
   if (!config.redisUrl || !config.databaseUrl) {
     logger.info("queue_disabled", {
       reason: !config.redisUrl ? "REDIS_URL não configurada" : "DATABASE_URL não configurada",
@@ -104,7 +111,9 @@ export async function createDispatcher(repo: AnalysisRepository, storage: Storag
       enqueue: async (analysisId) => {
         logger.info("analysis_dispatched_direct", { analysisId, processId: process.pid });
         await persistQueueEvent(storage, analysisId, "info", "analysis_dispatched_direct", { processId: process.pid, execution: "direct" }, logger);
-        setImmediate(() => void runAnalysisWithHeartbeat(analysisId, repo, storage, catalog, config, logger, { processId: process.pid, execution: "direct" }));
+        setImmediate(() => void getRuntimeConfig()
+          .then((activeConfig) => runAnalysisWithHeartbeat(analysisId, repo, storage, catalog, activeConfig, logger, { processId: process.pid, execution: "direct" }))
+          .catch((error) => logger.error("analysis_runtime_settings_load_failed", { analysisId, message: safeQueueMessage(error) })));
       },
       close: async () => undefined
     };
@@ -122,7 +131,8 @@ export async function createDispatcher(repo: AnalysisRepository, storage: Storag
       analysisId
     });
     if (analysisId) await persistQueueEvent(storage, analysisId, "info", "queue_processor_started", { workerInstanceId, processId: process.pid, jobId: job.id }, logger);
-    await runAnalysisWithHeartbeat(String(job.data.analysisId), repo, storage, catalog, config, logger, { workerInstanceId, processId: process.pid, jobId: job.id });
+    const activeConfig = await getRuntimeConfig();
+    await runAnalysisWithHeartbeat(String(job.data.analysisId), repo, storage, catalog, activeConfig, logger, { workerInstanceId, processId: process.pid, jobId: job.id });
   }, { connection, concurrency: 1 }) : undefined;
 
   logger.info("queue_dispatcher_ready", {

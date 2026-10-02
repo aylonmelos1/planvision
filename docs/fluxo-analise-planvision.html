@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Fluxo de análise · PlanVision</title>
+  <style>
+    :root {
+      --ink:#142d3d; --muted:#617787; --line:#d6e4e8; --paper:#f3f8f9; --white:#fff;
+      --teal:#087f83; --teal-soft:#e6f6f3; --blue:#315fa8; --blue-soft:#edf3ff;
+      --purple:#6d41b6; --purple-soft:#f3edff; --orange:#a95a0a; --orange-soft:#fff4e6;
+      --green:#177244; --green-soft:#e9f7ee; --red:#a43f46; --red-soft:#fff0f0;
+      --shadow:0 10px 30px rgba(24,58,77,.07);
+    }
+    *{box-sizing:border-box} body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.55 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+    main{width:min(1120px,calc(100% - 32px));margin:0 auto;padding:40px 0 68px}
+    h1{max-width:820px;margin:0;font-size:clamp(30px,5vw,48px);line-height:1.08;letter-spacing:-.035em}
+    h2{margin:0 0 7px;font-size:20px;line-height:1.3} p{margin:7px 0;color:var(--muted)}
+    .eyebrow{margin:0 0 8px;color:var(--teal);font-size:12px;font-weight:850;letter-spacing:.13em;text-transform:uppercase}
+    .lead{max-width:830px;margin:16px 0 22px;font-size:17px}
+    .topline{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 22px}
+    .tag,.pill{display:inline-flex;align-items:center;border-radius:999px;padding:5px 10px;font-size:12px;font-weight:800}
+    .tag.local{color:var(--blue);background:var(--blue-soft)}.tag.jev{color:var(--purple);background:var(--purple-soft)}
+    .tag.gate{color:var(--orange);background:var(--orange-soft)}.tag.human{color:var(--teal);background:var(--teal-soft)}
+    .pill{border:1px solid var(--line);background:var(--white);color:var(--muted)}
+    .callout{display:grid;grid-template-columns:42px 1fr;gap:14px;padding:18px 20px;border:1px solid #c9e5e2;border-radius:16px;background:var(--teal-soft)}
+    .callout .icon{display:grid;width:38px;height:38px;place-items:center;border-radius:12px;background:var(--white);color:var(--teal);font-weight:900}
+    .callout strong{display:block;margin-bottom:3px}.callout p{margin:0;color:#315c63}
+    .section-title{margin:34px 0 14px}.section-title p{margin:4px 0}
+    .flow{display:grid;grid-template-columns:1fr;gap:12px}
+    .step{display:grid;grid-template-columns:48px minmax(0,1fr);gap:12px;align-items:stretch}
+    .number{display:grid;align-self:start;width:40px;height:40px;place-items:center;border:1px solid var(--line);border-radius:13px;background:var(--white);color:var(--teal);font-weight:900;box-shadow:0 3px 10px rgba(20,50,70,.04)}
+    .card{padding:18px 21px;border:1px solid var(--line);border-radius:16px;background:var(--white);box-shadow:var(--shadow)}
+    .card.local-card{border-left:4px solid var(--blue)}.card.jev-card{border-left:4px solid var(--purple)}
+    .card.gate-card{border-left:4px solid var(--orange)}.card.human-card{border-left:4px solid var(--teal)}
+    .card ul{margin:9px 0 0;padding-left:20px;color:var(--muted)}.card li+li{margin-top:4px}
+    .contract{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}
+    .mini{padding:13px;border:1px solid var(--line);border-radius:12px;background:#fbfdfe}.mini strong{display:block;margin-bottom:4px}.mini p{margin:0;font-size:14px}
+    .arrow{text-align:center;color:#8da7b0;font-size:20px;font-weight:800;line-height:1}
+    code{border-radius:5px;padding:2px 5px;background:#edf3f5;color:#284653;font:.91em ui-monospace,SFMono-Regular,Menlo,monospace}
+    .neutral{margin-top:12px;padding:14px 16px;border:1px solid #c7d8f3;border-radius:12px;background:var(--blue-soft);color:#344f78}
+    .neutral strong{color:var(--ink)}
+    .two-lanes{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:14px 0}
+    .lane{padding:16px;border:1px solid var(--line);border-radius:14px;background:#fff}.lane h3{margin:0 0 6px;font-size:16px}.lane.info{border-top:4px solid #8998a2}.lane.plan{border-top:4px solid var(--blue)}
+    .lane p{margin:4px 0;font-size:14px}
+    .comparison{overflow-x:auto;margin-top:14px;border:1px solid var(--line);border-radius:14px;background:#fff}
+    table{width:100%;border-collapse:collapse;min-width:620px}.comparison table{min-width:880px}th,td{padding:11px 13px;text-align:left;border-bottom:1px solid #e7eef0}th{background:#f7fafb;color:#405b69;font-size:13px}td{font-variant-numeric:tabular-nums}tr:last-child td{border-bottom:0}
+    .up{color:var(--green);font-weight:850}.same{color:var(--orange);font-weight:800}
+    .note{margin-top:13px;padding:14px 16px;border:1px solid #f1d5ab;border-radius:13px;background:var(--orange-soft)}.note strong{color:#75400c}.note p{margin:4px 0 0;color:#6d553b}
+    .next{margin-top:18px;padding:18px 20px;border:1px solid #edc3c5;border-radius:15px;background:var(--red-soft)}.next h2{font-size:18px}.next p{margin:5px 0;color:#70484a}
+    footer{margin:26px 0 0 60px;color:var(--muted);font-size:13px}
+    @media(max-width:680px){main{width:min(100% - 20px,600px);padding-top:26px}.step{grid-template-columns:36px minmax(0,1fr);gap:8px}.number{width:32px;height:32px;border-radius:10px}.card{padding:15px}.contract,.two-lanes{grid-template-columns:1fr}.callout{grid-template-columns:32px 1fr;gap:10px;padding:14px}.callout .icon{width:30px;height:30px}footer{margin-left:44px}}
+    @media print{body{background:#fff}main{width:100%;padding:10px}.card{box-shadow:none;break-inside:avoid}}
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <p class="eyebrow">PlanVision · fluxo em implementação</p>
+    <h1>Encontrar. Descrever. Decidir.</h1>
+    <p class="lead">A planta da edificação é a fonte principal da busca. O sistema localiza candidatos, descreve somente o que observa e pede ao Jev que compare cada ficha com a biblioteca versionada de símbolos: IT4 é uma das fontes, não o limite.</p>
+    <div class="topline" aria-label="Responsabilidades">
+      <span class="tag local">Etapas locais</span><span class="tag jev">Decisão do Jev</span>
+      <span class="tag gate">Validação</span><span class="tag human">Revisão humana</span>
+      <span class="pill">Fluxo aplicado em etapas · dados e pendências abaixo</span>
+    </div>
+    <div class="callout">
+      <span class="icon">3×</span>
+      <div><strong>Três responsabilidades independentes</strong>
+        <p><b>Detecção:</b> “existe um elemento aqui”. <b>Descrição:</b> “estas são as características observadas”. <b>Classificação:</b> “este elemento corresponde a este item da biblioteca”. A saída de uma etapa não deve fingir que a próxima já foi resolvida.</p>
+      </div>
+    </div>
+  </header>
+
+  <section class="section-title"><p class="eyebrow">Configuração antes da análise</p><h2>Biblioteca de símbolos no PostgreSQL</h2><p>Os itens curados da IT4 são a base inicial. A sessão administrativa permite corrigir significados, revisar a descrição visual em camadas, criar itens próprios, anexar fotos, criar versões e desativar opções para análises futuras.</p></section>
+  <div class="contract">
+    <div class="mini"><strong>Dados que definem a classe</strong><p>ID estável do banco, nome, significado em texto, descrição visual, categoria, aliases e tipo de medição.</p></div>
+    <div class="mini"><strong>Retrato por análise</strong><p>A análise guarda a versão da biblioteca usada. Editar ou desativar um item não altera decisões e relatórios antigos.</p></div>
+    <div class="mini"><strong>Imagens e descrições</strong><p>Imagens de referência ficam no PostgreSQL. No fluxo Jev+Muse, recortes de candidatos podem ser enviados ao Muse para descrição neutra; o Jev recebe somente o texto estruturado.</p></div>
+  </div>
+  <p><a href="../public/admin.html">Abrir a sessão administrativa da biblioteca</a> · Requer <code>ADMIN_PASSWORD</code> e PostgreSQL para salvar alterações.</p>
+  <div class="neutral">A norma encontrada em Downloads tem nome de arquivo “NBR 14110”, mas a capa identifica ABNT NBR 14100:2022. Está documentada como referência complementar; códigos e desenhos não são automaticamente tratados como equivalentes aos da IT4. <a href="REFERENCIA_VISUAL_IT4_NBR_14100.md">Ver regra de curadoria e origem</a>.</div>
+  <section class="section-title"><p class="eyebrow">Fluxo de análise</p><h2>Da entrada do PDF à ocorrência revisável</h2><p>A legenda do projeto continua útil como evidência auxiliar, mas não controla quais símbolos o Jev pode considerar.</p></section>
+
+  <section class="flow" aria-label="Etapas propostas">
+    <article class="step"><span class="number">1</span><div class="card">
+      <h2>Receber o PDF e fixar a biblioteca</h2><p>A API valida e preserva o arquivo, registra a versão ativa da biblioteca no novo trabalho e envia a análise à fila configurada.</p>
+      <div class="contract"><div class="mini"><strong>Entrada</strong><p>PDF original e retrato atual dos itens ativos.</p></div><div class="mini"><strong>Saída</strong><p>Job rastreável, arquivo preservado e versão fixa para decisão, revisão e relatórios.</p></div></div>
+    </div></article>
+    <div class="arrow" aria-hidden="true">↓</div>
+    <article class="step"><span class="number">2</span><div class="card local-card">
+      <h2>Separar páginas e regiões da planta</h2><p>O primeiro passe extrai texto e geometria local e gera uma prévia leve da página inteira. Com Muse habilitado, ele recebe a folha antes da detecção de candidatos e identifica, pelo conteúdo visual, as áreas da planta, legendas, detalhes e informações, onde quer que estejam. As caixas delimitadoras e a confiança ficam registradas para a etapa seguinte.</p>
+      <div class="two-lanes">
+        <div class="lane info"><h3>Informação da prancha</h3><p>Título, carimbo, notas e legenda. Não vira ocorrência; pode ficar disponível como contexto ou referência.</p></div>
+        <div class="lane plan"><h3>Desenho da edificação</h3><p>Área de busca: ambientes, paredes, portas, circulação e mecanismos de segurança.</p></div>
+      </div>
+      <div class="neutral"><strong>Sem posições presumidas:</strong> uma legenda pode aparecer em qualquer ponto da folha. Texto como “LEGENDA”, sozinho, não define sua área nem exclui a planta.</div>
+      <div class="neutral"><strong>Sem legenda não significa sem análise.</strong> A lista de itens mostrados na legenda do projeto não pode limitar a busca da planta.</div>
+      <div class="neutral"><strong>Quando a área não estiver clara:</strong> o fallback local continua disponível para revisão; regiões incertas não são tratadas como identificação confirmada.</div>
+      <div class="neutral"><strong>Resolução por tarefa:</strong> a página inteira pode ser lida em resolução moderada, calculada pelo tamanho real da folha e pelo limite de memória. A escala impressa ajuda a interpretar medidas, mas pode variar entre viewports e não determina sozinha o DPI. Geometrias vetoriais são lidas diretamente; recortes locais podem ser renderizados em resolução maior conforme o tamanho dos traços e textos.</div>
+    </div></article>
+    <div class="arrow" aria-hidden="true">↓</div>
+    <article class="step"><span class="number">3</span><div class="card local-card">
+      <h2>Detectar candidatos, sem classificá-los</h2><p>Depois da separação das áreas, o detector local combina três pistas independentes: códigos encontrados no texto do PDF, componentes vermelho/verde no raster e formas compactas lidas dos caminhos vetoriais pelo PyMuPDF. Nas páginas que o Muse identifica como planta, o worker procura candidatos e conserva apenas os que caem nas áreas de planta confiáveis. Se a separação ficar incerta, a detecção local permanece disponível para revisão sem exclusão baseada em posição. A pista vetorial começou por contornos circulares, quadriláteros e grupos próximos de polígonos, sem exigir cor ou rótulo. Isso identifica uma área candidata; ainda não diz qual item é. Detecção e descrição continuam calculadas juntas no worker Python.</p>
+      <div class="contract"><div class="mini"><strong>Saída mínima</strong><p>ID do candidato, prancha, caixa/posição, detector de origem e sinal técnico.</p></div><div class="mini"><strong>Não decide</strong><p>Não associa o candidato a uma classe da biblioteca e não inventa a descrição semântica.</p></div></div>
+      <p>O critério é admitir símbolos com e sem texto, inclusive luminárias de emergência. Código, cor e legenda podem ajudar a encontrar ou associar evidências, mas a ausência deles não encerra a busca. A primeira pista vetorial ainda é limitada a algumas formas compactas; falta ampliar os padrões, revisar falsos positivos e medir a cobertura contra marcações humanas em outras plantas.</p>
+    </div></article>
+    <div class="arrow" aria-hidden="true">↓</div>
+    <article class="step"><span class="number">4</span><div class="card local-card">
+      <h2>Descrever cada candidato com evidências observadas</h2><p>O worker local preserva forma, cor, geometria e textos próximos. Quando Jev e Muse estão habilitados, o Muse recebe recortes de contexto/detalhe em lotes limitados e devolve uma descrição textual neutra. A detecção ainda não foi separada internamente do cálculo de evidências no worker Python.</p>
+      <div class="contract"><div class="mini"><strong>Grandes formas</strong><p>Silhueta externa, orientação e composição do símbolo.</p></div><div class="mini"><strong>Aparência</strong><p>Cores observadas, preenchimentos, hachuras, textura e estilo dos traços.</p></div><div class="mini"><strong>Formas específicas</strong><p>Marcas internas, setas, relações espaciais e textos que estejam dentro do símbolo.</p></div></div>
+      <div class="neutral"><strong>Regra de leitura:</strong> campo vazio ou “não observado” quer dizer que o recorte não permite avaliar. Não quer dizer que a característica esteja ausente. A confiança do Muse mede a observação visual, nunca a classe do item.</div>
+      <div class="contract"><div class="mini"><strong>Se não houver texto</strong><p>A ficha continua válida com forma, cor, traços e contexto espacial observáveis.</p></div><div class="mini"><strong>Se Muse falhar ou a geometria não estiver clara</strong><p>Seguir com a evidência local, registrar a incerteza e deixar o Jev pedir revisão se faltar suporte.</p></div></div>
+    </div></article>
+    <div class="arrow" aria-hidden="true">↓</div>
+    <article class="step"><span class="number">5</span><div class="card jev-card">
+      <h2>Jev compara perfil com a biblioteca ativa</h2><p>O Jev recebe estado estruturado sem imagens. Para cada candidato, compara as camadas da observação com o perfil visual e o significado das opções ativas da biblioteca, do global para o detalhe. Cada opção pode incluir até dois exemplos textuais de revisões humanas. A biblioteca inclui IT4 e pode incluir itens próprios. O pipeline não exige associação à legenda nem vetor visual local para consultar; só a decisão do Jev classifica o candidato.</p>
+      <p>Um código vetorial exato associado a um círculo vermelho e a uma dimensão próxima pode restringir as opções à sinalização correspondente. O Jev ainda precisa escolher o item; se o detector perder o traço central no recorte pequeno, esse código continua disponível como evidência.</p>
+      <div class="contract"><div class="mini"><strong>Entrada por candidato</strong><p>Ficha textual, evidências posicionais, significados textuais, até quatro descrições humanas relevantes e IDs permitidos do retrato da análise.</p></div><div class="mini"><strong>Resposta</strong><p>ID escolhido, probabilidade por opção, confiança na decisão, justificativa e pedido de revisão quando necessário.</p></div></div>
+      <p>Para reduzir latência, candidatos podem ser enviados em lotes com uma pergunta independente por elemento. Se a primeira resposta não decidir, uma segunda avaliação pode receber descrição refinada; no máximo duas tentativas.</p>
+      <p>Se o Jev escolher <code>manual_review</code>, a confiança dele se refere à decisão de pedir revisão, não a uma classe da biblioteca. O apoio a cada classe vem da probabilidade daquela opção. Fotos não são enviadas ao Jev; se o Muse for usado como provedor visual, fotos de referência relacionadas podem acompanhar a ficha. Similaridade e probabilidades não são taxa de acerto sem calibração contra plantas revisadas.</p>
+    </div></article>
+    <div class="arrow" aria-hidden="true">↓</div>
+    <article class="step"><span class="number">6</span><div class="card gate-card">
+      <h2>Validar, deduplicar e decidir o que contar</h2><p>O PlanVision confirma que a decisão pertence ao candidato, remove duplicatas, preserva conflitos para revisão e aplica dois limiares de aprovação: confiança da decisão e probabilidade da classe precisam chegar a 75% (7,5/10). Isso é uma regra operacional, não uma medida de acerto.</p>
+      <div class="contract"><div class="mini"><strong>Passa pelos dois limiares</strong><p>Registrar classe, evidências, nota e tentativa selecionada; aceitar automaticamente só quando os dois sinais cruzarem o limite.</p></div><div class="mini"><strong>Não passa ou há conflito</strong><p>Manter como pendente, mostrar as evidências e permitir correção humana na planta.</p></div></div>
+    </div></article>
+    <div class="arrow" aria-hidden="true">↓</div>
+    <article class="step"><span class="number">7</span><div class="card human-card">
+      <h2>Conferir e liberar relatórios</h2><p>As pendências ficam visíveis na planta ampliada. Aceitar, descartar, reclassificar, mover, redimensionar, classificar um candidato ou incluir ocorrência registra também um rótulo humano ligado ao histórico.</p>
+    </div></article>
+  </section>
+
+  <section class="section-title"><p class="eyebrow">Feedback supervisionado</p><h2>As conferências formam exemplos para aprendizado</h2><p>O PlanVision guarda a descrição neutra da ocorrência junto do rótulo humano, classe proposta/corrigida, nota e tentativas do Jev, caixa anterior e nova, página, hash do PDF e versão do catálogo. Os eventos efetivos podem ser exportados por <code>GET /api/v1/learning/feedback</code>.</p></section>
+  <div class="note"><strong>O que isso faz hoje</strong><p>Na análise seguinte, recupera até dois exemplos humanos recentes por item, priorizando as classes com código, geometria vetorial ou descrição textual mais parecidos. O Jev recebe no máximo quatro descrições curtas por candidato, sem as notas históricas. Isso muda o contexto da decisão, não os pesos do modelo nem os limiares de aprovação. A nota fica guardada para comparar depois a previsão do Jev com a decisão humana. Para afirmar ganho, precisamos medir o acerto contra uma referência humana e separar as plantas por documento.</p></div>
+
+  <section class="section-title"><p class="eyebrow">Como provar melhora</p><h2>Medir cada etapa sem misturar os erros</h2><p>Precisamos de plantas marcadas por uma pessoa como referência. Sem isso, uma nota alta ou mais aprovações não provam maior precisão.</p></section>
+  <div class="contract">
+    <div class="mini"><strong>Separação de pranchas</strong><p>Precisão ao incluir plantas e excluir detalhes, legendas e carimbos da contagem.</p></div>
+    <div class="mini"><strong>Detecção</strong><p>Precisão e revocação por classe; medir especialmente luminárias de emergência e símbolos sem rótulo.</p></div>
+    <div class="mini"><strong>Descrição</strong><p>Acerto dos atributos observados: forma, cor, traços, texto e posição relativa.</p></div>
+    <div class="mini"><strong>Jev e operação</strong><p>Acerto por classe, confiança versus acerto, casos enviados à revisão, latência por etapa e tempo total.</p></div>
+  </div>
+  <div class="note"><strong>Marco de qualidade definido para o projeto</strong><p>Na <code>PLANTA_EXEMPLO.pdf</code>, o sistema deve encontrar e classificar corretamente com confiança alta mais de 75% das ocorrências reais anotadas por uma pessoa. O percentual é sobre o total verdadeiro da planta; não é um número fixo de marcações nem uma taxa de aceitação do Jev.</p><p>Cada ocorrência real pode corresponder a uma previsão. Duplicatas, itens da classe errada, abstenções e falsos positivos não contam como acerto. A precisão e os resultados por classe serão reportados junto da revocação. Outras plantas independentes também precisam ser avaliadas para confirmar que a melhoria se generaliza.</p></div>
+  <div class="note"><strong>Primeira leitura da pista vetorial · mesma planta</strong><p>Na inspeção local de <code>PLANTA_EXEMPLO.pdf</code> a 180 DPI, a base encontrou 53 candidatos: 48 associados a códigos textuais e cinco pela camada de cor. A nova pista geométrica acrescentou oito, totalizando 61. Um dos novos grupos representa uma sequência vertical de contornos quadrilaterais e um contorno poligonal próximos, delimitados como uma única área. Esses oito são candidatos adicionais, ainda sem validação humana: podem incluir falsos positivos e não contam como acertos até serem conferidos e classificados corretamente. A próxima avaliação precisa registrar quais correspondem a ocorrências reais, inclusive luminárias.</p></div>
+  <div class="note"><strong>Teste de resolução anterior · sem pista vetorial</strong><p>A 180 DPI, o fluxo anterior criou 53 candidatos, incluindo cinco sem rótulo; a 108 DPI, criou 48 e perdeu esses cinco. A memória máxima caiu de aproximadamente 944 MB para 571 MB, mas o tempo ficou semelhante: 25,8 s contra 27,4 s. Esses recortes tinham blocos coloridos e setas. Reduzir o DPI da prancha inteira sozinho sacrificou candidatos sem demonstrar ganho de tempo; a estratégia atual acrescenta geometria vetorial e mantém recortes locais em alta resolução.</p></div>
+
+  <section class="section-title"><p class="eyebrow">Histórico operacional</p><h2>PLANTA_EXEMPLO.pdf: execuções anteriores</h2><p>As quatro análises abaixo usaram o mesmo PDF e hash, antes do fluxo atual. Os números mostram apenas o efeito operacional daquelas execuções e não medem acerto.</p></section>
+  <div class="comparison"><table><thead><tr><th>Métrica</th><th>Anterior · 78f9fc93</th><th>Regra ativa · 0b2281f0</th><th>Nota separada · 8ed9ce04</th><th>2ª tentativa · e6ca13af</th></tr></thead><tbody>
+    <tr><td>Ocorrências</td><td>42</td><td>42</td><td>42</td><td>42</td></tr>
+    <tr><td>Aceitas automaticamente</td><td>5</td><td>23</td><td>23</td><td>24</td></tr>
+    <tr><td>Sugestões classificadas pendentes</td><td>37</td><td>19</td><td>19</td><td>18</td></tr>
+    <tr><td>Candidatos conflitantes</td><td>14</td><td>14</td><td>14</td><td>14</td></tr>
+    <tr><td>Sem classificação</td><td>1</td><td>1</td><td>1</td><td>1</td></tr>
+  </tbody></table></div>
+  <p>IDs completos: <code>78f9fc93-ce3b-4571-88a1-2b3e26cae50e</code> → <code>0b2281f0-79da-40a7-8427-c0be486377bc</code> → <code>8ed9ce04-cf40-4f06-876a-73c3b6852479</code> → <code>e6ca13af-1b18-4a94-9807-d4769b44a923</code>. A contagem de sugestões pendentes não inclui os candidatos conflitantes ou sem classe, exibidos em linhas separadas nesta tabela; a aba Pendentes reúne ambos para revisão.</p>
+  <div class="note"><strong>O que esses números não provam</strong><p>As regras mudaram a distribuição entre aceitos automaticamente e pendentes nessas execuções; isso é uma mudança operacional, não uma prova de melhora na análise. Separar a confiança em <code>manual_review</code> do apoio à classe tornou a nota exibida mais fiel, mas não mudou as decisões. A aceitação adicional no segundo passe também não tem acerto confirmado. Para medir precisão ou revocação, ainda falta comparar cada ocorrência com uma referência humana.</p></div>
+
+  <div class="note"><strong>Nova execução com consulta sem gate de legenda · bf9a82e4</strong><p>Em 30/09/2026, o sistema encontrou 53 candidatos e enviou os 53 ao Jev; 26 passaram pela segunda avaliação. A saída teve 42 ocorrências, 29 aceitas automaticamente, 13 pendentes, 15 conflitantes e nenhuma sem classificação. Comparada à execução anterior (24 aceitas, 14 conflitos e uma sem classificação), houve cinco aceitações a mais e um conflito a mais. Não temos referência humana para saber se as aceitações extras estão certas. A inspeção local levou 36,2 s; as chamadas do Jev, juntas, 3,1 s; total aproximado: 39,5 s. Custo em tokens ainda não está medido.</p></div>
+
+  <section class="section-title"><p class="eyebrow">Diagnóstico das notas</p><h2>Confiança em revisar não é confiança na classe</h2><p>Na execução <code>0b2281f0</code>, houve respostas em que o Jev estava confiante em pedir revisão, mas tinha pouco apoio para qualquer opção da biblioteca disponível naquela execução.</p></section>
+  <div class="comparison"><table><thead><tr><th>Evidência observada</th><th>Confiança na decisão do Jev</th><th>Apoio da melhor opção da biblioteca</th><th>Leitura correta</th></tr></thead><tbody>
+    <tr><td>Candidato com rótulo E5 · p001-c024</td><td>0,91 em <code>manual_review</code></td><td>0,05 · 0,5/10</td><td>Pouco apoio para classificar; revisão faz sentido</td></tr>
+    <tr><td>Candidato com rótulo S8 · p001-c029</td><td>0,94 em <code>manual_review</code></td><td>0,05 · 0,5/10</td><td>Baixa confiança na classe, apesar da decisão firme de abstenção</td></tr>
+    <tr><td>Dois candidatos descritos como círculo vermelho e traço central · p001-c001/c002</td><td>1,00 na escolha</td><td>1,00 para a opção selecionada</td><td>Quando a evidência e a opção coincidem, o Jev consegue pontuar alto</td></tr>
+  </tbody></table></div>
+  <p>O catálogo curado inicial tem descrições visuais estruturadas para 72 dos 79 itens da IT4. Os sete rótulos S/E registrados ali são códigos daquele projeto e não recebem significado normativo inventado. A biblioteca ativa pode ser enriquecida e ampliada pela tela administrativa. Naquele conjunto histórico, E5/S8 não tinham opção equivalente; o filtro evitava trocá-los silenciosamente por outro código conhecido.</p>
+  <div class="note"><strong>Correção de interpretação aplicada</strong><p>A ocorrência pendente agora mostra a nota de apoio à melhor classe, e não a confiança em <code>manual_review</code>. Notas abaixo de 5/10 aparecem como baixas; notas médias mostram o valor numérico. Isso corrige a leitura da interface, mas não muda por si só a decisão de classificação.</p></div>
+
+  <section class="section-title"><p class="eyebrow">Execução atual</p><h2>O Jev decide a classe, com os candidatos rastreáveis</h2><p>Na análise <code>928f4262-13b1-4930-91a0-3a56faefc038</code>, a planta gerou 53 candidatos; os 53 chegaram ao Jev e 22 receberam uma segunda avaliação, em três lotes que concluíram. Com os gates em 75%, a saída teve 34 ocorrências autoaceitas, 19 candidatos conflitantes e nenhum sem classificação. A leitura local levou 35,6 s, o Jev 3,6 s e o processamento todo aproximadamente 39,3 s. A execução anterior, com gate de confiança 80%, teve 32 autoaceitações e 21 conflitos; essa diferença não prova acerto nem isola o efeito do limiar.</p></section>
+  <div class="note"><strong>Exemplo pontual: código explícito e nota baixa</strong><p>Na ficha isolada <code>p001-c006</code>, o detector havia descrito só “círculo vermelho”, embora a ficha trouxesse S2 acima e 252/126 abaixo. Código, forma e dimensão agora restringem as opções a S2; o Jev retornou 0,99 de confiança e 0,99 de probabilidade da classe (9,9/10). Isso confirma o comportamento para este exemplo e mostra como contexto textual bem associado pode resolver a divergência; não prova a precisão geral nem generaliza para outros símbolos.</p></div>
+  <div class="note"><strong>Retry mais robusto</strong><p>Um lote único de 29 retries havia falhado com HTTP 400. Dividir em lotes de até oito fez todos os retries concluírem, preservando no máximo uma segunda avaliação por candidato e a primeira resposta em caso de falha futura.</p></div>
+  <div class="note"><strong>Reteste com lotes iniciais limitados a 16 · <code>61cb518f</code></strong><p>Na repetição de <code>PLANTA_EXEMPLO.pdf</code>, os 53 candidatos foram processados em quatro lotes iniciais sem HTTP 400; 20 receberam a segunda avaliação. A validação terminou com 36 candidatos classificados, 17 ambíguos para revisão e nenhum sem classificação. A primeira execução da mesma rodada, com lote de 32, tinha deixado 32 candidatos sem resposta depois de um HTTP 400 e produzido 13 ocorrências classificadas. O ajuste recuperou respostas para esses candidatos, mas não demonstra que as classes estejam certas: ainda falta ground truth. O worker local levou 41,3 s, a chamada Jev e os retries 5,3 s, e o fluxo total cerca de 46,7 s. Este teste CLI usou o catálogo curado em memória; ele não exercitou cadastro nem leitura da biblioteca no PostgreSQL.</p></div>
+
+  <div class="next"><h2>O que falta aplicar e medir</h2><p>A segmentação visual da página agora antecede a detecção quando o Muse está habilitado: ele separa planta, legenda e detalhes sem usar posições predefinidas; o worker então procura candidatos nas páginas reconhecidas e mantém fallback revisável nas incertas. A biblioteca administrável e seus retratos versionados também estão implementados. A busca vetorial independente de cor começou por formas compactas, mas precisa ser ampliada e avaliada com correções humanas. Ainda falta separar internamente detecção física e descrição neutra, construir um conjunto de referência por planta e medir precisão/revocação, fidelidade da descrição, decisão por classe, aprovações, custo e latência. O total de 61 candidatos na planta exemplo é um resultado de cobertura operacional, não uma taxa de acerto.</p><p>A conferência já fica ligada ao histórico e exportável como dado supervisionado. Ela não retreina Jev nem muda decisões automaticamente.</p><p>A aba <b>Pendentes</b> reúne os itens que precisam de ação; ocorrências aceitas aparecem em <b>Todas</b>.</p><p><a href="ARQUITETURA.md">Ver arquitetura atual e próximos passos</a> · <a href="BIBLIOTECA_SIMBOLOS.md">Abrir documentação da biblioteca</a> · <a href="ESPECIFICACAO_FLUXO_ANALISE_PLANVISION.md">Abrir a especificação detalhada</a></p></div>
+  <footer>O pipeline atual incorpora parte do fluxo conversado. As notas do Jev são sinais da decisão, não medidas de acerto; só uma referência humana permite avaliar precisão e revocação.</footer>
+</main>
+</body>
+</html>

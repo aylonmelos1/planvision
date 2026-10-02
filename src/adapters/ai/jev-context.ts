@@ -1,4 +1,6 @@
-import { CatalogItem, PipelinePage, SpatialTextRelation, VisionTile } from "./types";
+import { describeCandidateObservation } from "../../domain/candidate-observation";
+import { CatalogItem, HumanReviewedOccurrenceExample, PipelinePage, SpatialTextRelation, VisualDescriptionProfile, VisionTile } from "../../domain/types";
+import { visualProfileFromCuratedText } from "../../domain/visual-description";
 
 export type ProjectCodeMatch = {
   code: string;
@@ -15,7 +17,7 @@ export type ProjectCodeMatch = {
 
 /** JSON-only handoff for a Jev decision; image files and paths are excluded. */
 export type JevCandidateState = {
-  schemaVersion: "planvision.jev-candidate.v5";
+  schemaVersion: "planvision.jev-candidate.v8";
   task: "classify_plan_symbol";
   candidate: {
     id: string;
@@ -26,6 +28,7 @@ export type JevCandidateState = {
     nearbyCodeTexts: string[];
     shapeDescription?: string;
     observedFormat?: string;
+    visualProfile?: VisualDescriptionProfile;
     projectCodeMatch?: ProjectCodeMatch;
     spatialTextRelations: NonNullable<VisionTile["spatialTextRelations"]>;
     expandedEvidence?: {
@@ -45,13 +48,18 @@ export type JevCandidateState = {
   options: Array<{
     itemId: string;
     name: string;
+    description?: string;
     category: string;
+    origin?: CatalogItem["origin"];
+    itemVersion?: number;
     aliases: string[];
     measurementType: CatalogItem["measurementType"];
     similarity?: number;
     projectLegendLabel?: string;
     visualDescription?: string;
+    visualProfile?: VisualDescriptionProfile;
     referencePage?: number;
+    reviewedExamples?: string[];
   }>;
   decisionRules: {
     allowedItemIds: string[];
@@ -98,9 +106,8 @@ function isDimensionLabel(value: string): boolean {
 
 function hasRecognizableSignShape(tile: VisionTile): boolean {
   const shape = (tile.shapeDescription || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-  const redCircle = shape.includes("circulo") && (shape.includes("vermelho") || tile.colorSignal === "red" || tile.colorSignal === "red+green");
-  const centerStroke = /traco (horizontal|vertical) no centro/.test(shape);
-  return redCircle && centerStroke;
+  return shape.includes("circulo")
+    && (shape.includes("vermelho") || tile.colorSignal === "red" || tile.colorSignal === "red+green");
 }
 
 function projectCodeItem(code: string, items: CatalogItem[]): CatalogItem | undefined {
@@ -112,18 +119,23 @@ function projectCodeItem(code: string, items: CatalogItem[]): CatalogItem | unde
 
 /**
  * Connect a code printed in the PDF to its explicit project-catalog entry.
- * A direct match requires the same vector code, a recognized red sign mark,
- * and a vector dimension label spatially associated with that mark.
+ * A direct match requires the same vector code, a recognized red circular
+ * marker, and a vector dimension label spatially associated with that mark.
+ * The divider is useful evidence when detected, but local raster geometry can
+ * miss it on a small crop; the exact embedded code remains the class label.
  */
-export function matchProjectCode(tile: VisionTile, items: CatalogItem[]): ProjectCodeMatch | undefined {
+export function matchProjectCode(tile: VisionTile, items: CatalogItem[], includeRetryEvidence = false): ProjectCodeMatch | undefined {
   const code = normalizeProjectCode(tile.anchorText);
   if (!code) return undefined;
   const item = projectCodeItem(code, items);
   if (!item) return undefined;
 
   const relations = tile.spatialTextRelations || [];
+  const supportingRelations = includeRetryEvidence
+    ? [...relations, ...(tile.retrySpatialTextRelations || [])]
+    : relations;
   const codeRelation = relations.find((relation) => normalizeProjectCode(relation.text) === code);
-  const supportingDimension = relations.find((relation) => relation.source === "vector" && isDimensionLabel(relation.text));
+  const supportingDimension = supportingRelations.find((relation) => relation.source === "vector" && isDimensionLabel(relation.text));
   const familyMatches = tile.candidateFamily === code[0];
   const anchorMatches = normalizeProjectCode(tile.anchorText) === code;
   const nearbyCodeMatches = (tile.nearbyCodeTexts || []).some((text) => normalizeProjectCode(text) === code);
@@ -149,21 +161,83 @@ export function matchProjectCode(tile: VisionTile, items: CatalogItem[]): Projec
 }
 
 export function describeObservedFormat(tile: VisionTile): string | undefined {
-  const shape = tile.shapeDescription && !tile.shapeDescription.startsWith("geometria não confirmada")
-    ? tile.shapeDescription
-    : undefined;
-  const relations = (tile.spatialTextRelations || []).map((relation) => `${relation.position}: ${relation.text}`);
-  const parts = [shape, relations.length ? `textos extraídos: ${relations.join("; ")}` : undefined].filter(Boolean);
-  return parts.length ? parts.join(". ") : undefined;
+  return describeCandidateObservation(tile);
 }
 
-export function eligibleItemsForCandidate(tile: VisionTile, activeItems: CatalogItem[]): CatalogItem[] {
+const descriptionStopWords = new Set([
+  "forma", "formato", "observado", "geometria", "ampliada", "textos", "recorte", "detectada", "localmente",
+  "vetorial", "pdf", "ocr", "cor", "um", "uma", "com", "sem", "para", "entre", "sobre", "possui", "item", "simbolo"
+]);
+
+function descriptionTokens(value: string | undefined): Set<string> {
+  const normalized = value?.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase() || "";
+  return new Set(normalized.split(/[^a-z0-9]+/).filter((token) => token.length > 2 && !descriptionStopWords.has(token)));
+}
+
+function tokenOverlap(left: Set<string>, right: Set<string>): number {
+  if (!left.size || !right.size) return 0;
+  let shared = 0;
+  for (const token of left) if (right.has(token)) shared += 1;
+  return shared / (left.size + right.size - shared);
+}
+
+function reviewedExampleRelevance(
+  tile: VisionTile,
+  description: string | undefined,
+  itemId: string,
+  example: HumanReviewedOccurrenceExample,
+  visualSimilarity: number | undefined
+): number {
+  let score = tokenOverlap(descriptionTokens(description), descriptionTokens(example.description)) * 2;
+  if (visualSimilarity !== undefined) score += Math.max(0, Math.min(1, visualSimilarity)) * 1.5;
+  if (normalizeProjectCode(tile.anchorText) && normalizeProjectCode(tile.anchorText) === normalizeProjectCode(example.anchorText)) score += 3;
+  if (tile.candidateFamily && tile.candidateFamily === example.candidateFamily) score += 0.08;
+  if (tile.candidateKind && tile.candidateKind === example.candidateKind) score += 0.08;
+  if (example.itemId !== itemId) return 0;
+  return score;
+}
+
+function reviewedExamplesForCandidate(
+  tile: VisionTile,
+  options: Array<{ itemId: string }>,
+  rankedMatches: Array<{ itemId: string; similarity: number }>,
+  examples: HumanReviewedOccurrenceExample[],
+  observedFormat: string | undefined
+): Map<string, string[]> {
+  if (!examples.length || !options.length) return new Map();
+  const optionIds = new Set(options.map((option) => option.itemId));
+  const visualById = new Map(rankedMatches.map((match) => [match.itemId, match.similarity] as const));
+  const directCode = normalizeProjectCode(tile.anchorText);
+  const ranked = options.flatMap((option) => {
+    const rows = examples.filter((example) => example.itemId === option.itemId)
+      .map((example) => ({
+        example,
+        score: reviewedExampleRelevance(tile, observedFormat, option.itemId, example, visualById.get(option.itemId))
+      }))
+      .filter((entry) => entry.score >= 0.2)
+      .sort((left, right) => right.score - left.score || right.example.createdAt.localeCompare(left.example.createdAt));
+    return rows.length ? [{ itemId: option.itemId, rows, bestScore: rows[0].score }] : [];
+  }).filter((entry) => optionIds.has(entry.itemId));
+
+  ranked.sort((left, right) => {
+    const leftExactCode = directCode && examples.some((example) => example.itemId === left.itemId && normalizeProjectCode(example.anchorText) === directCode) ? 1 : 0;
+    const rightExactCode = directCode && examples.some((example) => example.itemId === right.itemId && normalizeProjectCode(example.anchorText) === directCode) ? 1 : 0;
+    return rightExactCode - leftExactCode || right.bestScore - left.bestScore || left.itemId.localeCompare(right.itemId);
+  });
+
+  return new Map(ranked.slice(0, 2).map(({ itemId, rows }) => [
+    itemId,
+    rows.slice(0, 2).map(({ example }) => example.description.slice(0, 280))
+  ]));
+}
+
+export function eligibleItemsForCandidate(tile: VisionTile, catalogItems: CatalogItem[], includeRetryEvidence = false): CatalogItem[] {
   let eligible = tile.candidateKind === "point"
-    ? activeItems.filter((item) => item.measurementType === "point")
+    ? catalogItems.filter((item) => item.measurementType === "point")
     : tile.candidateKind === "line_area"
-      ? activeItems.filter((item) => item.measurementType === "line_area")
-      : activeItems;
-  const projectCodeMatch = matchProjectCode(tile, eligible);
+      ? catalogItems.filter((item) => item.measurementType === "line_area")
+      : catalogItems;
+  const projectCodeMatch = matchProjectCode(tile, eligible, includeRetryEvidence);
   if (projectCodeMatch) {
     const projectSigns = eligible.filter((item) =>
       item.category === "Sinalizações do projeto" && itemProjectCodeFamily(item) === projectCodeMatch.code[0]
@@ -180,7 +254,7 @@ export function eligibleItemsForCandidate(tile: VisionTile, activeItems: Catalog
   );
 
   // An unmapped code such as E5/S8 must not be silently substituted with a
-  // different known project code such as E1 or S2. Keep ordinary IT4 items
+  // different known project code such as E1 or S2. Keep ordinary library items
   // available for visual classification, but remove unrelated code entries.
   return eligible.filter((item) => item.category !== "Sinalizações do projeto");
 }
@@ -192,11 +266,12 @@ export function eligibleItemsForCandidate(tile: VisionTile, activeItems: Catalog
 export function buildJevCandidateState(
   page: Pick<PipelinePage, "pageNumber" | "projectLegendItems">,
   tile: VisionTile,
-  activeItems: CatalogItem[],
-  retry?: JevRetryContext
+  catalogItems: CatalogItem[],
+  retry?: JevRetryContext,
+  reviewedExamples: HumanReviewedOccurrenceExample[] = []
 ): JevCandidateState {
-  const candidateItems = eligibleItemsForCandidate(tile, activeItems);
-  const projectCodeMatch = matchProjectCode(tile, activeItems);
+  const candidateItems = eligibleItemsForCandidate(tile, catalogItems, Boolean(retry));
+  const projectCodeMatch = matchProjectCode(tile, catalogItems, Boolean(retry));
   const itemsById = new Map<string, CatalogItem>(candidateItems.map((item) => [item.id, item] as const));
   const rankedMatches = (tile.visualMatches || [])
     .filter((match) => itemsById.has(match.itemId))
@@ -213,20 +288,30 @@ export function buildJevCandidateState(
   for (const match of rankedMatches) {
     if (match.legendText) legendLabelById.set(match.itemId, match.legendText);
   }
-  const options = candidateItems.map((item) => ({
+  const observedFormat = describeObservedFormat(tile);
+  const optionsBase = candidateItems.map((item) => ({
       itemId: item.id,
       name: item.name,
+      description: item.description,
       category: item.category,
+      origin: item.origin,
+      itemVersion: item.itemVersion,
       aliases: item.aliases,
       measurementType: item.measurementType,
       similarity: similarityById.get(item.id),
       projectLegendLabel: legendLabelById.get(item.id),
       visualDescription: item.visualDescription,
+      visualProfile: item.visualProfile || visualProfileFromCuratedText(item.visualDescription),
       referencePage: item.referencePage
+    }));
+  const reviewedExamplesByItem = reviewedExamplesForCandidate(tile, optionsBase, rankedMatches, reviewedExamples, observedFormat);
+  const options = optionsBase.map((option) => ({
+      ...option,
+      reviewedExamples: reviewedExamplesByItem.get(option.itemId)
     }));
 
   return {
-    schemaVersion: "planvision.jev-candidate.v5",
+    schemaVersion: "planvision.jev-candidate.v8",
     task: "classify_plan_symbol",
     candidate: {
       id: tile.id,
@@ -236,7 +321,8 @@ export function buildJevCandidateState(
       anchorText: tile.anchorText,
       nearbyCodeTexts: tile.nearbyCodeTexts || [],
       shapeDescription: tile.shapeDescription,
-      observedFormat: describeObservedFormat(tile),
+      observedFormat,
+      visualProfile: tile.visualProfile,
       projectCodeMatch,
       spatialTextRelations: tile.spatialTextRelations || [],
       expandedEvidence: retry ? {
@@ -258,7 +344,7 @@ export function buildJevCandidateState(
       allowedItemIds: [...options.map((option) => option.itemId), "manual_review"],
       mayAbstain: true,
       similarityIsConfidence: false,
-      instruction: "Escolha somente entre os IDs listados; use a similaridade como evidência auxiliar, não como probabilidade. Trate a descrição de forma e os textos acima/abaixo/laterais como evidência extraída do candidato, sem inventar detalhes. Se os indícios não sustentarem uma classe ou nenhuma se aplicar, escolha manual_review."
+      instruction: "Escolha somente entre os IDs ativos listados na biblioteca de símbolos; IT4 é uma das fontes e não limita as opções. Compare o significado cadastrado e as descrições visuais com as evidências extraídas do candidato. Use a similaridade como evidência auxiliar, não como probabilidade. Trate a descrição de forma e os textos acima/abaixo/laterais como observações do candidato, sem inventar detalhes. Se os indícios não sustentarem uma classe ou nenhuma se aplicar, escolha manual_review."
     },
     retry
   };

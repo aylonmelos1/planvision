@@ -23,3 +23,4 @@ real-client/
 docs/*
 !docs/fluxo-analise-planvision.html
 !docs/ESPECIFICACAO_FLUXO_ANALISE_PLANVISION.md
+!docs/ARQUITETURA.md

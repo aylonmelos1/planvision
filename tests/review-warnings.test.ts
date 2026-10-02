@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { currentReviewWarnings } from "../src/review-warnings";
+import { currentReviewWarnings } from "../src/application/review-warnings";
 
 describe("currentReviewWarnings", () => {
   it("substitui a contagem gerada pelo pipeline pela contagem atual da revisão", () => {

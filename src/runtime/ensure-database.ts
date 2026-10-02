@@ -1,5 +1,5 @@
-import { config } from "./config";
-import { ensurePostgresDatabase } from "./postgres-database";
+import { config } from "../config/index";
+import { ensurePostgresDatabase } from "../infrastructure/persistence/postgres-database";
 
 async function main(): Promise<void> {
   if (!config.databaseUrl) throw new Error("Defina DATABASE_URL antes de verificar o banco");

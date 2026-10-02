@@ -1,5 +1,5 @@
-import { config } from "./config";
-import { museConfigurationError } from "./muse";
+import { config } from "../config/index";
+import { museConfigurationError } from "../adapters/ai/muse";
 
 const NETWORK_TIMEOUT_MS = 15_000;
 

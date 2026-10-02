@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { catalogItemById } from "./catalog";
-import { qualifiesForAutomaticApproval } from "./confidence";
-import { PlanvisionError } from "./errors";
-import { currentReviewWarnings } from "./review-warnings";
+import { catalogItemById } from "../catalog";
+import { qualifiesForAutomaticApproval } from "../../domain/confidence";
+import { PlanvisionError } from "../../domain/errors";
+import { currentReviewWarnings } from "../../application/review-warnings";
+import { toHumanReviewedOccurrenceExample } from "../../domain/review-learning";
 import {
   AddFindingInput,
   AnalysisCandidate,
@@ -15,12 +16,23 @@ import {
   PipelineOutput,
   ProgressUpdate,
   ReviewHistoryState,
+  ReviewFeedbackDraft,
+  ReviewFeedbackEvent,
+  ReviewFeedbackFilter,
+  HumanReviewedOccurrenceExample,
+  HumanReviewedOccurrenceExampleQuery,
   ReviewSnapshot,
+  SymbolImageUpload,
+  SymbolLibraryInput,
+  SymbolLibraryRecord,
+  SymbolLibraryVersion,
+  SymbolReferenceImage,
   ReviewStatus,
+  RuntimeSettingRecord,
   Sheet,
   UpdateCandidateInput,
   UpdateFindingInput
-} from "./types";
+} from "../../domain/types";
 
 type MemoryAnalysis = {
   record: Omit<AnalysisRecord, "summary" | "activeItemIds">;
@@ -30,6 +42,7 @@ type MemoryAnalysis = {
   findings: Finding[];
   candidates: AnalysisCandidate[];
   history: MemoryHistoryEntry[];
+  feedback: ReviewFeedbackEvent[];
   artifacts: Map<"csv" | "md", { path: string; sha256: string }>;
 };
 
@@ -39,6 +52,7 @@ type MemoryHistoryEntry = {
   before: ReviewSnapshot;
   after: ReviewSnapshot;
   undone: boolean;
+  discarded: boolean;
 };
 
 const now = (): string => new Date().toISOString();
@@ -59,6 +73,76 @@ export class MemoryRepository implements AnalysisRepository {
   public constructor(catalog: Catalog) {
     this.catalog = catalog;
   }
+
+  async listRuntimeSettings(): Promise<RuntimeSettingRecord[]> { return []; }
+
+  async saveRuntimeSettings(_settings: RuntimeSettingRecord[], _resetKeys: string[] = []): Promise<void> {
+    throw new PlanvisionError("DATABASE_REQUIRED", "As configurações administrativas persistentes precisam de DATABASE_URL e PostgreSQL", 503);
+  }
+
+  async getCurrentCatalog(): Promise<Catalog> { return this.catalog; }
+
+  async getCatalogForAnalysis(id: string): Promise<Catalog> {
+    this.requireState(id);
+    return this.catalog;
+  }
+
+  async getSymbolLibrary(includeInactive = false): Promise<SymbolLibraryRecord[]> {
+    void includeInactive;
+    const timestamp = now();
+    return this.catalog.items.map((item) => {
+      const origin = item.origin || "it4";
+      const itemVersion = item.itemVersion || 1;
+      return {
+        ...item,
+        origin,
+        itemVersion,
+        provenance: origin === "it4"
+          ? itemVersion > 1 ? "it4_seed_edited" as const : "it4_seed_original" as const
+          : itemVersion > 1 ? "custom_edited" as const : "custom_original" as const,
+        active: true,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        referenceImages: item.referenceImages || []
+      };
+    });
+  }
+
+  async getSymbolLibraryVersions(itemId: string): Promise<SymbolLibraryVersion[]> {
+    const item = this.catalog.items.find((candidate) => candidate.id === itemId);
+    if (!item) throw new PlanvisionError("SYMBOL_NOT_FOUND", "Símbolo não encontrado", 404);
+    return [{
+      itemId, version: item.itemVersion || 1, name: item.name, description: item.description || "",
+      visualDescription: item.visualDescription, visualProfile: item.visualProfile, category: item.category, unit: item.unit,
+      measurementType: item.measurementType, aliases: [...item.aliases], referencePage: item.referencePage,
+      referenceImageIds: [], changeNote: "Catálogo somente leitura; configure PostgreSQL para editar a biblioteca.", createdAt: now()
+    }];
+  }
+
+  async createSymbolLibraryItem(_input: SymbolLibraryInput, _images: SymbolImageUpload[]): Promise<SymbolLibraryRecord> {
+    throw new PlanvisionError("DATABASE_REQUIRED", "A biblioteca editável precisa de DATABASE_URL e PostgreSQL", 503);
+  }
+
+  async addSymbolToAnalysisCatalog(analysisId: string, itemId: string): Promise<void> {
+    this.requireState(analysisId);
+    if (!this.catalog.items.some((item) => item.id === itemId)) {
+      throw new PlanvisionError("DATABASE_REQUIRED", "A biblioteca editável precisa de DATABASE_URL e PostgreSQL", 503);
+    }
+  }
+
+  async updateSymbolLibraryItem(_itemId: string, _input: SymbolLibraryInput, _images: SymbolImageUpload[]): Promise<SymbolLibraryRecord> {
+    throw new PlanvisionError("DATABASE_REQUIRED", "A biblioteca editável precisa de DATABASE_URL e PostgreSQL", 503);
+  }
+
+  async setSymbolLibraryItemActive(_itemId: string, _active: boolean): Promise<SymbolLibraryRecord> {
+    throw new PlanvisionError("DATABASE_REQUIRED", "A biblioteca editável precisa de DATABASE_URL e PostgreSQL", 503);
+  }
+
+  async getSymbolLibraryImage(_imageId: string): Promise<SymbolReferenceImage & { bytes: Uint8Array }> {
+    throw new PlanvisionError("SYMBOL_IMAGE_NOT_FOUND", "Imagem de referência não encontrada", 404);
+  }
+
+  async getSymbolReferenceImages(_imageIds: string[]): Promise<SymbolReferenceImage[]> { return []; }
 
   async createAnalysis(input: CreateAnalysisInput): Promise<AnalysisRecord> {
     if (this.analyses.has(input.id)) throw new PlanvisionError("ANALYSIS_EXISTS", "Esta análise já existe", 409);
@@ -84,6 +168,7 @@ export class MemoryRepository implements AnalysisRepository {
       findings: [],
       candidates: [],
       history: [],
+      feedback: [],
       artifacts: new Map()
     });
     return this.require(input.id);
@@ -249,11 +334,14 @@ export class MemoryRepository implements AnalysisRepository {
     } else {
       if (!input.itemId) throw new PlanvisionError("ITEM_REQUIRED", "Escolha o item que corresponde ao candidato");
       catalogItemById(this.catalog, input.itemId);
+      const bbox = input.bbox || candidate.bbox;
       candidate.status = "classified";
       candidate.selectedItemId = input.itemId;
+      candidate.bbox = { ...bbox };
       candidate.alternatives = [{ itemId: input.itemId, confidence: "alta", reason: "Classificado durante a conferência" }];
       if (linkedFinding) {
         linkedFinding.itemId = input.itemId;
+        linkedFinding.bbox = { ...bbox };
         linkedFinding.reviewStatus = "corrected";
         linkedFinding.confidence = "alta";
       } else {
@@ -262,7 +350,7 @@ export class MemoryRepository implements AnalysisRepository {
           analysisId: id,
           sheetId: candidate.sheetId,
           itemId: input.itemId,
-          bbox: { ...candidate.bbox },
+          bbox: { ...bbox },
           source: "manual",
           evidence: { ...candidate.evidence, source: "manual", reason: "Classificado durante a conferência" },
           confidence: "alta",
@@ -318,24 +406,83 @@ export class MemoryRepository implements AnalysisRepository {
     });
   }
 
-  async recordReviewHistory(id: string, label: string, before: ReviewSnapshot, after: ReviewSnapshot): Promise<void> {
+  async recordReviewHistory(id: string, label: string, before: ReviewSnapshot, after: ReviewSnapshot, feedback?: ReviewFeedbackDraft): Promise<void> {
     const state = this.requireState(id);
     if (snapshotSignature(before) === snapshotSignature(after)) return;
-    state.history = state.history.filter((entry) => !entry.undone);
+    for (const entry of state.history) {
+      if (!entry.undone || entry.discarded) continue;
+      entry.discarded = true;
+      for (const event of state.feedback) {
+        if (event.historyId === entry.id) { event.effective = false; event.discarded = true; }
+      }
+    }
+    state.history = state.history.filter((entry) => !entry.discarded);
+    const historyId = ++this.historySequence;
     state.history.push({
-      id: ++this.historySequence,
+      id: historyId,
       label,
       before: cloneSnapshot(before),
       after: cloneSnapshot(after),
-      undone: false
+      undone: false,
+      discarded: false
     });
+    if (feedback) {
+      for (const event of state.feedback) {
+        if (event.targetType === feedback.targetType && event.targetId === feedback.targetId && event.effective) event.effective = false;
+      }
+      state.feedback.push({
+        ...feedback,
+        id: randomUUID(),
+        analysisId: id,
+        historyId,
+        catalogVersion: state.record.catalogVersion,
+        inputSha256: state.record.inputSha256,
+        provider: state.record.provider,
+        modelChoice: feedback.features.jevChoice,
+        modelConfidence: feedback.features.modelConfidence,
+        classSupport: feedback.features.confidenceScore,
+        effective: true,
+        discarded: false,
+        createdAt: now()
+      });
+    }
     if (state.history.length > 100) state.history.splice(0, state.history.length - 100);
+  }
+
+  async listReviewFeedback(filters: ReviewFeedbackFilter = {}): Promise<{ events: ReviewFeedbackEvent[]; total: number }> {
+    let events = [...this.analyses.values()].flatMap((state) => state.feedback);
+    if (filters.analysisId) events = events.filter((event) => event.analysisId === filters.analysisId);
+    if (filters.effectiveOnly) events = events.filter((event) => event.effective && !event.discarded);
+    events.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+    const total = events.length;
+    const offset = Math.max(0, filters.offset || 0);
+    const limit = Math.min(500, Math.max(1, filters.limit || 100));
+    return { events: JSON.parse(JSON.stringify(events.slice(offset, offset + limit))) as ReviewFeedbackEvent[], total };
+  }
+
+  async listHumanReviewedOccurrenceExamples(query: HumanReviewedOccurrenceExampleQuery): Promise<HumanReviewedOccurrenceExample[]> {
+    const itemIds = new Set(query.itemIds);
+    if (!itemIds.size) return [];
+    const limitPerItem = Math.min(3, Math.max(1, query.limitPerItem || 2));
+    const events = [...this.analyses.values()].flatMap((state) => state.feedback)
+      .filter((event) => event.analysisId !== query.excludeAnalysisId && event.confirmedItemId && itemIds.has(event.confirmedItemId))
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+    const examplesByItem = new Map<string, HumanReviewedOccurrenceExample[]>();
+    for (const event of events) {
+      const example = toHumanReviewedOccurrenceExample(event);
+      if (!example) continue;
+      const rows = examplesByItem.get(example.itemId) || [];
+      if (rows.length >= limitPerItem) continue;
+      rows.push(example);
+      examplesByItem.set(example.itemId, rows);
+    }
+    return [...examplesByItem.values()].flat();
   }
 
   async getReviewHistory(id: string): Promise<ReviewHistoryState> {
     const state = this.requireState(id);
     const undo = [...state.history].reverse().find((entry) => !entry.undone);
-    const redo = state.history.find((entry) => entry.undone);
+    const redo = state.history.find((entry) => entry.undone && !entry.discarded);
     return {
       canUndo: Boolean(undo),
       canRedo: Boolean(redo),
@@ -346,19 +493,21 @@ export class MemoryRepository implements AnalysisRepository {
 
   async undoReviewHistory(id: string): Promise<ReviewHistoryState> {
     const state = this.requireState(id);
-    const entry = [...state.history].reverse().find((candidate) => !candidate.undone);
+    const entry = [...state.history].reverse().find((candidate) => !candidate.undone && !candidate.discarded);
     if (!entry) throw new PlanvisionError("HISTORY_EMPTY", "Não há ação para desfazer", 409);
     this.restoreReviewSnapshot(state, entry.before);
     entry.undone = true;
+    this.refreshFeedback(state, entry.id);
     return this.getReviewHistory(id);
   }
 
   async redoReviewHistory(id: string): Promise<ReviewHistoryState> {
     const state = this.requireState(id);
-    const entry = state.history.find((candidate) => candidate.undone);
+    const entry = state.history.find((candidate) => candidate.undone && !candidate.discarded);
     if (!entry) throw new PlanvisionError("HISTORY_EMPTY", "Não há ação para refazer", 409);
     this.restoreReviewSnapshot(state, entry.after);
     entry.undone = false;
+    this.refreshFeedback(state, entry.id);
     return this.getReviewHistory(id);
   }
 
@@ -366,10 +515,6 @@ export class MemoryRepository implements AnalysisRepository {
     const state = this.requireState(id);
     if (state.record.status !== "ready_for_review") {
       throw new PlanvisionError("ANALYSIS_NOT_READY", "A análise ainda não está pronta para aprovação", 409);
-    }
-    const hasConfirmedItems = state.activeItemIds.length > 0 || state.findings.some((finding) => finding.reviewStatus !== "rejected");
-    if (!hasConfirmedItems) {
-      throw new PlanvisionError("SCOPE_UNCERTAIN", "A legenda da planta não foi associada ao catálogo. Revise antes de aprovar");
     }
     if (this.pendingReview(state) > 0) {
       throw new PlanvisionError("REVIEW_REQUIRED", "Ainda há ocorrências que precisam de conferência");
@@ -438,6 +583,21 @@ export class MemoryRepository implements AnalysisRepository {
     state.record.requiresReview = restored.requiresReview;
     state.record.approvedAt = restored.approvedAt;
     state.record.updatedAt = now();
+  }
+
+  private refreshFeedback(state: MemoryAnalysis, historyId: number): void {
+    const current = state.feedback.find((event) => event.historyId === historyId);
+    if (!current) return;
+    const matching = state.feedback.filter((event) => event.targetType === current.targetType && event.targetId === current.targetId);
+    for (const event of matching) event.effective = false;
+    const selected = matching
+      .filter((event) => {
+        if (event.discarded) return false;
+        const historyEntry = state.history.find((entry) => entry.id === event.historyId);
+        return !historyEntry || !historyEntry.undone;
+      })
+      .sort((left, right) => (right.historyId || 0) - (left.historyId || 0))[0];
+    if (selected) selected.effective = true;
   }
 
   private summary(state: MemoryAnalysis): AnalysisSummary {

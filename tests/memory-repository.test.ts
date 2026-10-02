@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { MemoryRepository } from "../src/memory-repository";
+import { MemoryRepository } from "../src/infrastructure/persistence/memory-repository";
 import { catalog, output } from "./fixtures";
 
 function createRepository(): { repository: MemoryRepository; id: string } {
@@ -60,11 +60,11 @@ describe("MemoryRepository", () => {
     expect((await repository.listFindings(id)).length).toBe(2);
   });
 
-  it("não aprova uma análise sem escopo identificado", async () => {
+  it("permite aprovar uma revisão sem depender da associação à legenda", async () => {
     const { repository, id } = createRepository();
     await repository.createAnalysis({ id, name: "Teste", originalFilename: "teste.pdf", inputSha256: "abc", catalogVersion: catalog.version });
     await repository.savePipelineOutput(id, { ...output, activeItemIds: [], warnings: ["escopo ausente"], findings: [] });
-    await expect(repository.approveAnalysis(id)).rejects.toMatchObject({ code: "SCOPE_UNCERTAIN" });
+    expect(await repository.approveAnalysis(id)).toMatchObject({ status: "approved", activeItemIds: [] });
   });
 
   it("preserva o último percentual quando o processamento falha", async () => {

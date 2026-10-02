@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#102a43">
+    <link rel="icon" href="data:,">
+    <title>Configurações — PlanVision</title>
+    <link rel="stylesheet" href="/admin.css">
+    <script defer src="/settings.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="PlanVision início"><span class="brand-mark">⌁</span><span><strong>PlanVision</strong><small>Configurações</small></span></a>
+      <div class="top-actions"><a href="/admin.html">← Biblioteca</a><button id="logout-button" type="button" hidden>Sair da sessão</button></div>
+    </header>
+    <main class="page-shell settings-shell">
+      <section id="login-view" class="login-card" hidden>
+        <p class="eyebrow">SESSÃO ADMINISTRATIVA</p>
+        <h1>Entre para administrar as configurações</h1>
+        <form id="login-form">
+          <label for="admin-password">Senha administrativa</label>
+          <input id="admin-password" type="password" autocomplete="current-password" required>
+          <p id="login-error" class="error-message" role="alert" hidden></p>
+          <button class="primary-button" type="submit">Abrir sessão</button>
+        </form>
+        <p id="login-setup-help" class="setup-help" hidden>Defina <code>ADMIN_PASSWORD</code> com uma senha própria no arquivo <code>.env</code> e reinicie o PlanVision.</p>
+      </section>
+      <section id="settings-view" hidden>
+        <div class="page-heading settings-heading">
+          <div><p class="eyebrow">SESSÃO ADMINISTRATIVA</p><h1>Configurações de IA</h1><p>Edite opções de análise, Jev e Muse. Ao salvar, as próximas operações leem os valores novos direto do banco.</p></div>
+          <button id="save-settings" class="primary-button" type="button">Salvar configurações</button>
+        </div>
+        <div id="settings-notice" class="settings-notice" role="status" hidden></div>
+        <div id="settings-groups" class="settings-groups"></div>
+        <p id="settings-error" class="error-message" role="alert" hidden></p>
+      </section>
+    </main>
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  </body>
+</html>

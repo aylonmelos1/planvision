@@ -2,15 +2,16 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import path from "node:path";
 import { mkdir } from "node:fs/promises";
-import { AnalysisRepository, BBox, CandidateAlternative, Catalog, CatalogItem, Evidence, Finding, PipelineOutput, PipelinePage, ProgressUpdate, VisionTile } from "./types";
-import { AppConfig } from "./config";
-import { Storage } from "./storage";
-import { buildCsv, buildMarkdown } from "./reports";
-import { MuseSparkProvider, museConfigurationError, ReferenceImage, VisionCandidate } from "./muse";
-import { jevConfigurationError, JevSystemOneProvider, type JevBatchProgress } from "./jev";
-import { matchProjectCode } from "./jev-context";
-import { PlanvisionError } from "./errors";
-import { AnalysisTraceLogger, LoggerLike, persistAnalysisTrace } from "./logger";
+import { AnalysisRepository, BBox, CandidateAlternative, Catalog, CatalogItem, Evidence, Finding, HumanReviewedOccurrenceExample, PageRegionKind, PipelineOutput, PipelinePage, ProgressUpdate, VisionTile } from "../../domain/types";
+import { AppConfig } from "../../config/index";
+import { Storage } from "../../infrastructure/storage";
+import { buildCsv, buildMarkdown } from "../reports";
+import { MuseSparkProvider, museConfigurationError, ReferenceImage, VisionCandidate } from "../../adapters/ai/muse";
+import { jevConfigurationError, JevSystemOneProvider, type JevBatchProgress } from "../../adapters/ai/jev";
+import { eligibleItemsForCandidate, matchProjectCode } from "../../adapters/ai/jev-context";
+import { PlanvisionError } from "../../domain/errors";
+import { AnalysisTraceLogger, LoggerLike, persistAnalysisTrace } from "../../infrastructure/logger";
+import { normalizeProgressUpdate } from "./progress";
 
 const execFileAsync = promisify(execFile);
 
@@ -21,6 +22,37 @@ type Inspection = {
   warnings: string[];
   provider: string;
 };
+
+type InspectionOptions = {
+  layoutOnly?: boolean;
+  pageNumbers?: number[];
+  forcePlanPages?: number[];
+  artifactName?: string;
+};
+
+export function planDetectionTargets(
+  pages: PipelinePage[],
+  localSheetTypes: Map<number, PipelinePage["sheetType"]>
+): { pageNumbers: number[]; forcePlanPages: number[] } {
+  const pageNumbers: number[] = [];
+  const forcePlanPages: number[] = [];
+  for (const page of pages) {
+    const hasPlanRegion = (page.scopeRegions || []).some((region) => region.kind === "building_plan" && region.confidence >= 0.75);
+    const museRecognizedPlan = hasPlanRegion || ((page.layoutPageType === "plan" || page.layoutPageType === "mixed") && (page.layoutConfidence || 0) >= 0.75);
+    const confidentlyInformational = page.layoutPageType === "informational" && (page.layoutConfidence || 0) >= 0.9 && !hasPlanRegion;
+    if (confidentlyInformational) continue;
+    if (museRecognizedPlan) {
+      pageNumbers.push(page.pageNumber);
+      forcePlanPages.push(page.pageNumber);
+      continue;
+    }
+    // When Muse is uncertain or unavailable for this page, keep the existing
+    // local plan detector as a fail-open review path. Do not use sheet position
+    // or a presumed legend location to exclude anything.
+    if (localSheetTypes.get(page.pageNumber) === "plan") pageNumbers.push(page.pageNumber);
+  }
+  return { pageNumbers, forcePlanPages };
+}
 
 function center(bbox: Finding["bbox"]): [number, number] {
   return [bbox.x + bbox.width / 2, bbox.y + bbox.height / 2];
@@ -146,6 +178,32 @@ export function deduplicateVisionCandidates(candidates: VisionCandidate[]): Visi
   });
 }
 
+export function legacyVisualFallbackSuggestions(candidates: VisionCandidate[]): VisionCandidate[] {
+  return candidates.flatMap((candidate) => {
+    const alternatives = [
+      ...(candidate.itemId ? [{
+        itemId: candidate.itemId,
+        confidence: candidate.confidence,
+        reason: `Sugestão do detector visual anterior: ${candidate.evidence.reason || candidate.itemId}`
+      }] : []),
+      ...candidate.alternatives
+    ].slice(0, 3);
+    if (alternatives.length === 0) return [];
+    return [{
+      ...candidate,
+      itemId: undefined,
+      alternatives,
+      confidence: "baixa" as const,
+      evidence: {
+        ...candidate.evidence,
+        reason: "Fallback visual do formato anterior; sugestão encaminhada para conferência humana, sem aprovação automática.",
+        confidenceScore: undefined,
+        autoApproved: false
+      }
+    }];
+  });
+}
+
 export function mergeFindings(
   baseline: Inspection["findings"],
   model: VisionCandidate[]
@@ -222,6 +280,58 @@ function tileBbox(tile: VisionTile): BBox {
   return tile.candidateBbox || { x: tile.x, y: tile.y, width: tile.width, height: tile.height, coordinateSpace: "normalized" };
 }
 
+const nonPlanRegionKinds = new Set<PageRegionKind>(["legend", "technical_detail", "notes", "title_block", "schedule"]);
+
+function pageScopeRegions(page: PipelinePage) {
+  const regions = page.scopeRegions || [];
+  return {
+    plans: regions.filter((region) => region.kind === "building_plan" && region.confidence >= 0.75),
+    exclusions: regions.filter((region) => nonPlanRegionKinds.has(region.kind) && region.confidence >= 0.8)
+  };
+}
+
+function regionContainsPoint(region: NonNullable<PipelinePage["scopeRegions"]>[number], x: number, y: number): boolean {
+  return x >= region.bbox.x && x <= region.bbox.x + region.bbox.width
+    && y >= region.bbox.y && y <= region.bbox.y + region.bbox.height;
+}
+
+function pointIsInConfirmedPlan(page: PipelinePage, x: number, y: number): boolean {
+  if (!page.scopeApplied) return true;
+  const { plans, exclusions } = pageScopeRegions(page);
+  return plans.some((region) => regionContainsPoint(region, x, y))
+    && !exclusions.some((region) => regionContainsPoint(region, x, y));
+}
+
+export function applyPageLayoutScope(page: PipelinePage): { applied: boolean; before: number; after: number } {
+  const beforeTiles = page.visionTiles || [];
+  const { plans, exclusions } = pageScopeRegions(page);
+  if (plans.length === 0) {
+    if (page.layoutPageType === "informational" && (page.layoutConfidence || 0) >= 0.9) {
+      page.visionTiles = [];
+      page.scopeApplied = true;
+      return { applied: true, before: beforeTiles.length, after: 0 };
+    }
+    page.scopeApplied = false;
+    return { applied: false, before: beforeTiles.length, after: beforeTiles.length };
+  }
+  const included = beforeTiles.filter((tile) => {
+    const bbox = tileBbox(tile);
+    const x = bbox.x + bbox.width / 2;
+    const y = bbox.y + bbox.height / 2;
+    return plans.some((region) => regionContainsPoint(region, x, y))
+      && !exclusions.some((region) => regionContainsPoint(region, x, y));
+  });
+  // An empty intersection is more likely a bad layout response than proof that
+  // every local detection is informational. Preserve candidates for review.
+  if (beforeTiles.length > 0 && included.length === 0) {
+    page.scopeApplied = false;
+    return { applied: false, before: beforeTiles.length, after: beforeTiles.length };
+  }
+  page.visionTiles = included;
+  page.scopeApplied = true;
+  return { applied: true, before: beforeTiles.length, after: included.length };
+}
+
 function tileContextBbox(tile: VisionTile): BBox {
   return { x: tile.x, y: tile.y, width: tile.width, height: tile.height, coordinateSpace: "normalized" };
 }
@@ -233,6 +343,7 @@ function tileEvidence(tile: VisionTile): Evidence {
     tileId: tile.id,
     candidateId: tile.id,
     candidateKind: tile.candidateKind,
+    detectionMethod: tile.detectionMethod,
     candidateFamily: tile.candidateFamily,
     anchorText: tile.anchorText,
     nearbyCodeTexts: tile.nearbyCodeTexts,
@@ -459,16 +570,33 @@ function choosePython(config: AppConfig, storage: Storage): string {
   return config.pythonBinary && config.pythonBinary !== "python3" ? config.pythonBinary : "python3";
 }
 
-async function runInspection(analysisId: string, inputPath: string, storage: Storage, config: AppConfig, logger: LoggerLike, flushTrace?: () => Promise<void>): Promise<Inspection> {
+async function runInspection(analysisId: string, inputPath: string, storage: Storage, config: AppConfig, catalog: Catalog, logger: LoggerLike, flushTrace?: () => Promise<void>, options: InspectionOptions = {}): Promise<Inspection> {
   const jobDir = await storage.createJobDir(analysisId);
-  const outputPath = path.join(jobDir, "inspection.json");
-  const previewDir = path.join(jobDir, "previews");
+  const artifactRoot = options.artifactName ? path.join(jobDir, options.artifactName) : jobDir;
+  const outputPath = path.join(artifactRoot, options.layoutOnly ? "inspection-layout.json" : "inspection.json");
+  const previewDir = path.join(artifactRoot, options.layoutOnly ? "layout-previews" : "previews");
+  const catalogPath = await storage.writeJson(analysisId, "artifacts/catalog-snapshot.json", {
+    version: catalog.version,
+    source: catalog.source,
+    items: catalog.items.map(({ referenceImages: _referenceImages, ...item }) => item)
+  });
   const workerPath = path.resolve(process.cwd(), "python_worker/planvision_pdf.py");
   const binary = await storage.exists(config.pythonBinary) ? config.pythonBinary : choosePython(config, storage);
   const startedAt = Date.now();
-  logger.info("pdf_inspection_started", { analysisId, maxPages: config.maxPages, previewDpi: config.previewDpi, visionDpi: config.visionDpi });
+  logger.info("pdf_inspection_started", {
+    analysisId,
+    mode: options.layoutOnly ? "page-layout" : "candidate-detection",
+    selectedPages: options.pageNumbers,
+    maxPages: config.maxPages,
+    previewDpi: config.previewDpi,
+    visionDpi: config.visionDpi
+  });
   await flushTrace?.();
-  await execFileAsync(binary, [workerPath, "--input", inputPath, "--output", outputPath, "--preview-dir", previewDir, "--catalog", config.catalogPath, "--max-pages", String(config.maxPages), "--preview-dpi", String(config.previewDpi), "--vision-dpi", String(config.visionDpi)], {
+  const args = [workerPath, "--input", inputPath, "--output", outputPath, "--preview-dir", previewDir, "--catalog", catalogPath, "--max-pages", String(config.maxPages), "--preview-dpi", String(config.previewDpi), "--vision-dpi", String(config.visionDpi)];
+  if (options.layoutOnly) args.push("--layout-only");
+  if (options.pageNumbers?.length) args.push("--only-pages", options.pageNumbers.join(","));
+  if (options.forcePlanPages?.length) args.push("--force-plan-pages", options.forcePlanPages.join(","));
+  await execFileAsync(binary, args, {
     timeout: config.analysisTimeoutMs,
     maxBuffer: 10 * 1024 * 1024
   });
@@ -479,10 +607,16 @@ async function runInspection(analysisId: string, inputPath: string, storage: Sto
   logger.info("pdf_inspection_completed", {
     analysisId,
     durationMs: Date.now() - startedAt,
+    mode: options.layoutOnly ? "page-layout" : "candidate-detection",
     pages: inspection.pages.length,
     candidates: inspection.pages.reduce((total, page) => total + (page.visionTiles?.length || 0), 0),
     candidatesWithVisualVectors: inspection.pages.reduce((total, page) => total + (page.visionTiles || []).filter((tile) => (tile.visualMatches?.length || 0) > 0).length, 0),
     visualMatchOptions: inspection.pages.reduce((total, page) => total + (page.visionTiles || []).reduce((pageTotal, tile) => pageTotal + (tile.visualMatches?.length || 0), 0), 0),
+    candidatesByDetectionMethod: inspection.pages.flatMap((page) => page.visionTiles || []).reduce<Record<string, number>>((counts, tile) => {
+      const method = tile.detectionMethod || "unknown";
+      counts[method] = (counts[method] || 0) + 1;
+      return counts;
+    }, {}),
     baselineFindings: inspection.findings.length,
     warnings: inspection.warnings.length
   });
@@ -525,9 +659,55 @@ async function prepareIt4References(activeItemIds: string[], catalog: Catalog, s
   return references;
 }
 
-export async function finalizeReports(id: string, repo: AnalysisRepository, storage: Storage, catalog: Catalog): Promise<void> {
+async function prepareSymbolPhotoReferences(
+  pages: PipelinePage[],
+  catalog: Catalog,
+  repo: AnalysisRepository,
+  logger: LoggerLike,
+  flushTrace?: () => Promise<void>
+): Promise<ReferenceImage[]> {
+  const scoreByItem = new Map<string, number>();
+  const observedText = pages.flatMap((page) => page.visionTiles || []).flatMap((tile) => [tile.anchorText, ...(tile.nearbyCodeTexts || [])])
+    .filter((value): value is string => Boolean(value)).map((value) => value.toLocaleLowerCase("pt-BR"));
+  for (const page of pages) for (const tile of page.visionTiles || []) {
+    for (const [rank, match] of (tile.visualMatches || []).entries()) scoreByItem.set(match.itemId, (scoreByItem.get(match.itemId) || 0) + Math.max(1, 4 - rank));
+  }
+  for (const item of catalog.items) {
+    const searchable = [item.name, ...item.aliases].map((value) => value.toLocaleLowerCase("pt-BR"));
+    const evidenceMatches = observedText.filter((text) => searchable.some((term) => term.length > 1 && text.includes(term)));
+    if (evidenceMatches.length) scoreByItem.set(item.id, (scoreByItem.get(item.id) || 0) + evidenceMatches.length * 5);
+  }
+  const referencedItems = catalog.items.filter((item) => (item.referenceImageIds?.length || 0) > 0)
+    .sort((left, right) => (scoreByItem.get(right.id) || 0) - (scoreByItem.get(left.id) || 0)
+      || Number(right.origin === "custom") - Number(left.origin === "custom")
+      || left.id.localeCompare(right.id));
+  const selected = referencedItems.slice(0, 12);
+  if (referencedItems.length > selected.length) {
+    logger.info("symbol_reference_image_limit", { availableItems: referencedItems.length, selectedItems: selected.length, limit: 12 });
+  }
+  const imageIds = selected.flatMap((item) => item.referenceImageIds?.slice(0, 1) || []);
+  if (!imageIds.length) return [];
+  await flushTrace?.();
+  const images = await repo.getSymbolReferenceImages(imageIds);
+  const itemByImage = new Map(selected.flatMap((item) => (item.referenceImageIds || []).map((id) => [id, item] as const)));
+  const references = images.flatMap((image) => {
+    const item = itemByImage.get(image.id);
+    return item && image.dataBase64 ? [{
+      imageBase64: image.dataBase64,
+      mediaType: image.mediaType,
+      itemIds: [item.id],
+      label: `Foto cadastrada para ${item.name}`
+    }] : [];
+  });
+  logger.info("symbol_reference_images_ready", { items: selected.length, images: references.length });
+  await flushTrace?.();
+  return references;
+}
+
+export async function finalizeReports(id: string, repo: AnalysisRepository, storage: Storage, _catalog?: Catalog): Promise<void> {
   const analysis = await repo.getAnalysis(id);
   if (!analysis) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
+  const catalog = await repo.getCatalogForAnalysis(id);
   const sheets = await repo.listSheets(id);
   const findings = await repo.listFindings(id);
   const candidates = await repo.listCandidates(id);
@@ -544,29 +724,170 @@ export async function finalizeReports(id: string, repo: AnalysisRepository, stor
 }
 
 export async function runAnalysis(id: string, repo: AnalysisRepository, storage: Storage, catalog: Catalog, config: AppConfig, logger: LoggerLike): Promise<void> {
-  const trace = new AnalysisTraceLogger(logger, id);
+    const trace = new AnalysisTraceLogger(logger, id);
   try {
     const analysis = await repo.getAnalysis(id);
     if (!analysis) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
+    catalog = await repo.getCatalogForAnalysis(id);
     trace.info("analysis_started", { filename: analysis.originalFilename });
     const updateProgress = async (update: ProgressUpdate): Promise<void> => {
-      await repo.updateProgress(id, update);
-      trace.info("analysis_progress", update);
+      // Normalize fractional page spans before they reach the integer DB column.
+      const normalizedUpdate = normalizeProgressUpdate(update);
+      await repo.updateProgress(id, normalizedUpdate);
+      trace.info("analysis_progress", normalizedUpdate);
       await persistAnalysisTrace(trace, id, storage, logger);
     };
     const inputPath = path.join(storage.jobDir(id), "original.pdf");
-    await updateProgress({ status: "inspecting", stage: "Lendo estrutura do PDF", percent: 15 });
-    const inspection = await runInspection(id, inputPath, storage, config, trace, () => persistAnalysisTrace(trace, id, storage, logger));
-    await persistAnalysisTrace(trace, id, storage, logger);
-    const warnings = [...inspection.warnings];
-    const baselineFindings = [...inspection.findings, ...projectCodeFindings(inspection.pages, catalog)];
-    let findings = [...baselineFindings];
-    let provider = inspection.provider || "baseline-vector-cv";
     const jevRequested = Boolean(config.jev?.enabled);
     const jevIssue = jevRequested && config.jev ? jevConfigurationError(config.jev) : undefined;
     const usingJev = jevRequested && !jevIssue && Boolean(config.jev);
     const museIssue = config.muse.enabled ? museConfigurationError(config.muse) : undefined;
     const usingMuse = !usingJev && config.muse.enabled && !museIssue;
+    const usingAi = usingJev || usingMuse;
+    const layoutMuse = usingAi && config.muse.enabled && !museIssue ? new MuseSparkProvider(config.muse) : undefined;
+    await updateProgress({
+      status: "inspecting",
+      stage: layoutMuse ? "Preparando páginas para identificar planta, legenda e informações" : "Lendo estrutura do PDF",
+      percent: 15
+    });
+    const inspection = await runInspection(
+      id,
+      inputPath,
+      storage,
+      config,
+      catalog,
+      trace,
+      () => persistAnalysisTrace(trace, id, storage, logger),
+      { layoutOnly: Boolean(layoutMuse) }
+    );
+    const localSheetTypes = new Map(inspection.pages.map((page) => [page.pageNumber, page.sheetType]));
+    await persistAnalysisTrace(trace, id, storage, logger);
+    const warnings = [...inspection.warnings];
+    let provider = inspection.provider || "baseline-vector-cv";
+    if (layoutMuse) {
+      const layoutPages = inspection.pages.filter((page) => page.layoutPreviewPath || page.previewPath);
+      trace.info("muse_page_layout_stage_started", { pages: layoutPages.length, beforeCandidateClassification: true });
+      await persistAnalysisTrace(trace, id, storage, logger);
+      await updateProgress({ status: "detecting", stage: "Muse lendo as páginas inteiras e separando planta, legenda, detalhes e informações", percent: 34 });
+      for (const [layoutIndex, page] of layoutPages.entries()) {
+        trace.info("muse_page_layout_started", { page: page.pageNumber, image: "full_page_reduced_preview" });
+        await persistAnalysisTrace(trace, id, storage, logger);
+        try {
+          const layout = await layoutMuse.analyzePageLayout(page, trace);
+          page.layoutPageType = layout.pageType;
+          page.layoutConfidence = layout.confidence;
+          page.scopeRegions = layout.regions;
+          const hasConfidentPlanRegion = layout.regions.some((region) => region.kind === "building_plan" && region.confidence >= 0.75);
+          if (hasConfidentPlanRegion || ((layout.pageType === "plan" || layout.pageType === "mixed") && layout.confidence >= 0.75)) {
+            page.sheetType = "plan";
+          } else if (layout.pageType === "informational" && layout.confidence >= 0.9) {
+            const dominantInformationRegion = [...layout.regions]
+              .filter((region) => region.kind !== "building_plan" && region.kind !== "other")
+              .sort((left, right) => right.confidence - left.confidence)[0];
+            page.sheetType = dominantInformationRegion?.kind === "legend" ? "legend"
+              : dominantInformationRegion?.kind === "technical_detail" ? "detail"
+                : dominantInformationRegion?.kind === "schedule" ? "schedule" : "unknown";
+          }
+          const scope = applyPageLayoutScope(page);
+          if (!scope.applied) {
+            warnings.push(`Muse não delimitou com confiança a área de planta da prancha ${page.pageNumber}; ${scope.before} candidato(s) local(is) foram preservados para conferência.`);
+            trace.info("muse_page_layout_uncertain", {
+              page: page.pageNumber,
+              pageType: layout.pageType,
+              confidence: layout.confidence,
+              regionDetails: layout.regions,
+              regionCount: layout.regions.length,
+              candidatesPreserved: scope.before
+            });
+          } else {
+            trace.info("muse_page_layout_completed", {
+              page: page.pageNumber,
+              pageType: layout.pageType,
+              confidence: layout.confidence,
+              regions: layout.regions.length,
+              regionKinds: layout.regions.reduce<Record<string, number>>((counts, region) => {
+                counts[region.kind] = (counts[region.kind] || 0) + 1;
+                return counts;
+              }, {}),
+              candidatesBefore: scope.before,
+              candidatesInPlanAreas: scope.after,
+              candidatesOutsidePlanAreas: scope.before - scope.after
+            });
+          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "erro desconhecido";
+          warnings.push(`Muse não conseguiu delimitar a prancha ${page.pageNumber}; os candidatos locais foram preservados para conferência: ${message}`);
+          page.scopeApplied = false;
+          trace.warn("muse_page_layout_failed", { page: page.pageNumber, candidatesPreserved: page.visionTiles?.length || 0, message });
+        }
+        const percent = 34 + Math.floor(((layoutIndex + 1) / Math.max(1, layoutPages.length)) * 8);
+        const pageState = page.layoutPageType && page.layoutConfidence !== undefined
+          ? `${page.layoutPageType} · confiança ${Math.round(page.layoutConfidence * 100)}%`
+          : "áreas mantidas para conferência";
+        await updateProgress({ status: "detecting", stage: `Muse delimitou a prancha ${page.pageNumber} · ${pageState}`, percent });
+      }
+    }
+    if (layoutMuse) {
+      const targets = planDetectionTargets(inspection.pages, localSheetTypes);
+      trace.info("page_layout_detection_targets_ready", {
+        pagesInspected: inspection.pages.length,
+        pagesSentToDetector: targets.pageNumbers,
+        pagesForcedByMuse: targets.forcePlanPages,
+        pagesSkippedAsInformational: inspection.pages.length - targets.pageNumbers.length
+      });
+      await persistAnalysisTrace(trace, id, storage, logger);
+      if (targets.pageNumbers.length > 0) {
+        await updateProgress({ status: "detecting", stage: `Detector local procurando símbolos em ${targets.pageNumbers.length} prancha(s) delimitada(s)`, percent: 43 });
+        const detected = await runInspection(
+          id,
+          inputPath,
+          storage,
+          config,
+          catalog,
+          trace,
+          () => persistAnalysisTrace(trace, id, storage, logger),
+          { pageNumbers: targets.pageNumbers, forcePlanPages: targets.forcePlanPages, artifactName: "layout-detection" }
+        );
+        const detectedPages = new Map(detected.pages.map((page) => [page.pageNumber, page]));
+        for (const page of inspection.pages) {
+          const detectedPage = detectedPages.get(page.pageNumber);
+          if (!detectedPage) continue;
+          page.previewPath = detectedPage.previewPath || page.previewPath;
+          page.visionTiles = detectedPage.visionTiles || [];
+          page.projectLegendPath = detectedPage.projectLegendPath;
+          page.projectLegendItems = detectedPage.projectLegendItems;
+          page.countRegion = detectedPage.countRegion || page.countRegion;
+          page.excludedRegions = detectedPage.excludedRegions || page.excludedRegions;
+          const scope = applyPageLayoutScope(page);
+          trace.info("local_page_candidates_detected", {
+            page: page.pageNumber,
+            detectionCount: scope.before,
+            candidatesInsidePlanAreas: scope.after,
+            scopeApplied: scope.applied,
+            forcedByMuse: targets.forcePlanPages.includes(page.pageNumber)
+          });
+        }
+        inspection.findings.push(...detected.findings);
+        warnings.push(...detected.warnings);
+        inspection.activeItemIds = [...new Set([...inspection.activeItemIds, ...detected.activeItemIds])];
+        provider = detected.provider || provider;
+      }
+    }
+    inspection.findings = inspection.findings.filter((finding) => {
+      const page = inspection.pages.find((entry) => entry.pageNumber === finding.pageNumber);
+      if (!page?.scopeApplied) return true;
+      const [x, y] = center(finding.bbox);
+      return pointIsInConfirmedPlan(page, x, y);
+    });
+    const localFallbackFindings = [...inspection.findings, ...projectCodeFindings(inspection.pages, catalog)];
+    // In the AI path, local labels and code-to-catalog mappings are evidence
+    // for the candidate state, not findings that can be counted before Jev
+    // (or the configured fallback) makes the class decision. Keep only local
+    // non-candidate measurements as baseline output.
+    const baselineFindings = usingAi
+      ? inspection.findings.filter((finding) => !finding.evidence.candidateId)
+      : localFallbackFindings;
+    let findings = [...baselineFindings];
     if (jevIssue) {
       warnings.push(`Jev não foi iniciado: ${jevIssue}.${usingMuse ? " O Muse será usado como alternativa." : " O resultado usará o baseline local para conferência."}`);
       trace.warn("jev_configuration_invalid", { reason: jevIssue });
@@ -575,53 +896,71 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
       warnings.push(`Muse Spark 1.3 não foi iniciado: ${museIssue}. O baseline local continuará disponível para conferência.`);
       trace.warn("muse_configuration_invalid", { reason: museIssue });
     }
-    if (usingJev && config.muse.enabled) trace.info("jev_selected_over_muse", { jevModel: config.jev?.model });
+    if (usingJev && config.muse.enabled && museIssue) {
+      warnings.push(`Muse não está disponível para descrever os candidatos: ${museIssue}. Jev receberá as evidências geométricas locais e a biblioteca estruturada.`);
+      trace.warn("muse_visual_description_unavailable", { reason: museIssue });
+    }
+    if (usingJev && config.muse.enabled && !museIssue) trace.info("jev_selected_with_muse_visual_description", { jevModel: config.jev?.model, museModel: config.muse.model });
     if (!usingJev && !usingMuse) {
       warnings.push("Nenhum provedor de decisão está ativo; o resultado usa o baseline local e deve ser tratado como uma pré-contagem para conferência.");
     }
-    if (inspection.activeItemIds.length === 0) warnings.push("A legenda da planta não foi associada ao catálogo IT4.");
+    if (inspection.activeItemIds.length === 0) trace.info("project_legend_not_required_for_scope", { pages: inspection.pages.length, decisionScope: "full_symbol_library" });
     if (!inspection.pages.some((page) => page.sheetType === "plan")) warnings.push("Nenhuma prancha foi identificada como planta para contagem.");
-    if (inspection.activeItemIds.length > 0 && findings.length === 0) warnings.push("Nenhuma ocorrência foi confirmada automaticamente; confira a planta e adicione os itens necessários.");
+    if (!usingAi && inspection.pages.some((page) => page.sheetType === "plan") && findings.length === 0) warnings.push("Nenhuma ocorrência foi confirmada automaticamente; confira a planta e adicione os itens necessários.");
 
-    const usingAi = usingJev || usingMuse;
     await updateProgress({ status: "detecting", stage: usingJev ? "Preparando evidências para o Jev" : usingMuse ? "Comparando evidências visuais" : "Localizando símbolos visuais", percent: 45 });
     let modelCandidates: VisionCandidate[] = [];
     let jevWasInvoked = false;
-    const activeItems = usingAi ? catalog.items.filter((item) => inspection.activeItemIds.includes(item.id)) : [];
-    const jevItemsById = new Map(activeItems.map((item) => [item.id, item]));
-    if (usingJev) {
-      for (const page of inspection.pages.filter((candidate) => candidate.sheetType === "plan")) {
-        for (const tile of page.visionTiles || []) {
-          const code = normalizeProjectCode(tile.anchorText);
-          const item = code ? projectCodeItem(code, catalog) : undefined;
-          if (item) jevItemsById.set(item.id, item);
-        }
-      }
-    }
-    const decisionItems = usingJev ? [...jevItemsById.values()] : activeItems;
+    const decisionItems = usingAi ? catalog.items : [];
     if (usingAi && decisionItems.length === 0) {
-      // The closed legend is the source of the countable scope. Calling a
-      // AI provider without active items cannot yield a valid itemId and only
-      // adds latency/cost to a result that must remain reviewable.
-      warnings.push("A camada de decisão não foi chamada porque a legenda ativa não definiu itens do catálogo; os candidatos visuais ficaram para conferência manual.");
-      trace.info("ai_skipped_no_active_scope", { pages: inspection.pages.filter((page) => page.sheetType === "plan").length });
+      warnings.push("A biblioteca de símbolos está vazia; as evidências visuais ficaram para conferência manual.");
+      trace.info("ai_skipped_empty_catalog", { pages: inspection.pages.filter((page) => page.sheetType === "plan").length });
     } else if (usingAi) {
       const jev = usingJev && config.jev ? new JevSystemOneProvider(config.jev) : undefined;
-      const muse = usingMuse ? new MuseSparkProvider(config.muse) : undefined;
+      const muse = (usingMuse || (usingJev && config.muse.enabled && !museIssue)) ? layoutMuse : undefined;
       const modelFindings: VisionCandidate[] = [];
-      const references = muse ? await prepareIt4References(inspection.activeItemIds, catalog, storage, config, trace, () => persistAnalysisTrace(trace, id, storage, logger)) : [];
-      const resolvedCandidateIds = new Set(findings
-        .filter((finding) => !isProjectCodeFinding(finding))
-        .map((finding) => finding.evidence.candidateId)
-        .filter((candidateId): candidateId is string => Boolean(candidateId)));
+      const references = muse
+        ? [
+            ...await prepareIt4References(decisionItems.map((item) => item.id), catalog, storage, config, trace, () => persistAnalysisTrace(trace, id, storage, logger)),
+            ...await prepareSymbolPhotoReferences(inspection.pages, catalog, repo, trace, () => persistAnalysisTrace(trace, id, storage, logger))
+          ]
+        : [];
+      // Local vector labels and candidate detections remain evidence. They do
+      // not keep a physical symbol out of Jev's structured class decision.
+      const resolvedCandidateIds = new Set<string>();
       const planPages = inspection.pages.filter((candidate) => candidate.sheetType === "plan" && candidate.previewPath);
+      let reviewedOccurrenceExamples: HumanReviewedOccurrenceExample[] = [];
+      if (jev && config.jev?.useHumanReviewedExamples !== false) {
+        try {
+          reviewedOccurrenceExamples = await repo.listHumanReviewedOccurrenceExamples({
+            itemIds: decisionItems.map((item) => item.id),
+            excludeAnalysisId: id,
+            limitPerItem: 2
+          });
+          trace.info("human_review_examples_loaded", {
+            examples: reviewedOccurrenceExamples.length,
+            representedItems: new Set(reviewedOccurrenceExamples.map((example) => example.itemId)).size,
+            source: "effective_human_review_feedback"
+          });
+        } catch (error) {
+          trace.warn("human_review_examples_unavailable", {
+            message: error instanceof Error ? error.message : "erro desconhecido"
+          });
+        }
+      } else if (jev) {
+        trace.info("human_review_examples_disabled", { setting: "JEV_USE_REVIEWED_EXAMPLES" });
+      }
       for (const [pageIndex, page] of planPages.entries()) {
-        const pagePercent = 45 + Math.round((pageIndex / Math.max(1, planPages.length)) * 30);
+        const pageSpan = 30 / Math.max(1, planPages.length);
+        const pageStartPercent = 45 + pageIndex * pageSpan;
         const pageEligibleTiles = jev
           ? (page.visionTiles || []).filter((tile) =>
-            !resolvedCandidateIds.has(tile.id) && tile.visualMatches && tile.visualMatches.length > 0 && tile.candidateKind !== "line_area"
+            !resolvedCandidateIds.has(tile.id) && eligibleItemsForCandidate(tile, decisionItems).length > 0
           )
           : [];
+        const museDescriptionEnabled = Boolean(jev && muse && config.muse.enabled && pageEligibleTiles.length > 0);
+        const museProgressSpan = museDescriptionEnabled ? pageSpan * 0.18 : 0;
+        const jevPageStartPercent = pageStartPercent + museProgressSpan;
         const onJevProgress = async (progress: JevBatchProgress): Promise<void> => {
           const candidateProgress = progress.totalCandidates > 0
             ? progress.processedCandidates / progress.totalCandidates
@@ -629,11 +968,10 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
           const passProgress = progress.attempt === 2
             ? 0.5 + 0.5 * candidateProgress
             : 0.5 * candidateProgress;
-          const pageProgress = (pageIndex + passProgress) / Math.max(1, planPages.length);
-          const percent = 45 + Math.min(30, Math.floor(pageProgress * 30));
+          const percent = Math.floor(jevPageStartPercent + passProgress * (pageSpan - museProgressSpan));
           let stage: string;
-          if (progress.phase === "skipped_no_visual_vectors") {
-            stage = `Jev não foi chamado na prancha ${page.pageNumber}: sem vetores visuais`;
+          if (progress.phase === "skipped_no_eligible_candidates") {
+            stage = `Jev não encontrou opções compatíveis na biblioteca na prancha ${page.pageNumber}`;
           } else if (progress.phase === "retry_batch_started") {
             stage = `Jev refinando a descrição e reavaliando ${progress.processedCandidates}/${progress.totalCandidates} candidato(s) na prancha ${page.pageNumber}`;
           } else if (progress.phase === "retry_batch_heartbeat") {
@@ -653,15 +991,48 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
           }
           await updateProgress({ status: "detecting", stage, percent });
         };
+        if (museDescriptionEnabled && jev && muse) {
+          await updateProgress({
+            status: "detecting",
+            stage: `Muse descrevendo forma global, aparência e detalhes de ${pageEligibleTiles.length} candidato(s) na prancha ${page.pageNumber}`,
+            percent: pageStartPercent
+          });
+          const descriptionStartedAt = Date.now();
+          const visualProfiles = await muse.describeCandidates(page, pageEligibleTiles, trace, async (progress) => {
+            const stage = progress.phase === "batch_started"
+              ? `Muse lendo o lote ${progress.batchIndex} de ${progress.batchCount} · ${progress.processedCandidates}/${progress.totalCandidates} candidato(s)`
+              : progress.phase === "batch_failed"
+                ? `Muse não concluiu o lote ${progress.batchIndex} · seguindo com geometria local`
+                : progress.phase === "batch_heartbeat"
+                  ? `Muse aguardando o lote ${progress.batchIndex} de ${progress.batchCount} · ${Math.floor((progress.elapsedMs || 0) / 1000)} s`
+                  : `Muse descreveu ${progress.processedCandidates}/${progress.totalCandidates} candidato(s) · lote ${progress.batchIndex} de ${progress.batchCount}`;
+            const descriptionProgress = progress.totalCandidates > 0
+              ? progress.processedCandidates / progress.totalCandidates
+              : 0;
+            const percent = Math.floor(pageStartPercent + descriptionProgress * museProgressSpan);
+            await updateProgress({ status: "detecting", stage, percent });
+          });
+          for (const tile of pageEligibleTiles) {
+            const profile = visualProfiles.get(tile.id);
+            if (profile) tile.visualProfile = profile;
+          }
+          trace.info("muse_visual_descriptions_completed", {
+            page: page.pageNumber,
+            requested: pageEligibleTiles.length,
+            described: visualProfiles.size,
+            durationMs: Date.now() - descriptionStartedAt
+          });
+          await persistAnalysisTrace(trace, id, storage, logger);
+        }
         await updateProgress({
           status: "detecting",
           stage: jev && pageEligibleTiles.length === 0
             ? `Verificando evidências da prancha ${page.pageNumber} para o Jev`
             : `${usingJev ? "Jev avaliando" : "Comparando"} prancha ${page.pageNumber} de ${planPages.length}`,
-          percent: pagePercent
+          percent: jevPageStartPercent
         });
         if (jev && pageEligibleTiles.length === 0) {
-          await jev.detect(page, activeItems, trace, () => persistAnalysisTrace(trace, id, storage, logger), resolvedCandidateIds, onJevProgress);
+          await jev.detect(page, decisionItems, trace, () => persistAnalysisTrace(trace, id, storage, logger), resolvedCandidateIds, onJevProgress, reviewedOccurrenceExamples);
           await updateProgress({ status: "detecting", stage: `Prancha ${page.pageNumber} concluída`, percent: 45 + Math.floor(((pageIndex + 1) / Math.max(1, planPages.length)) * 30) });
           continue;
         }
@@ -670,10 +1041,12 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
         const providerName = usingJev ? "jev" : "muse";
         trace.info(`${providerName}_page_started`, { page: page.pageNumber, tiles: page.visionTiles?.length || 0 });
         await persistAnalysisTrace(trace, id, storage, logger);
+        let pageFindings: VisionCandidate[] = [];
+        let pageFailed = false;
         try {
-          const pageFindings = jev
-            ? await jev.detect(page, decisionItems, trace, () => persistAnalysisTrace(trace, id, storage, logger), resolvedCandidateIds, onJevProgress)
-            : await muse!.detect(page, activeItems, references, trace, () => persistAnalysisTrace(trace, id, storage, logger), resolvedCandidateIds);
+          pageFindings = jev
+            ? await jev.detect(page, decisionItems, trace, () => persistAnalysisTrace(trace, id, storage, logger), resolvedCandidateIds, onJevProgress, reviewedOccurrenceExamples)
+            : await muse!.detect(page, decisionItems, references, trace, () => persistAnalysisTrace(trace, id, storage, logger), resolvedCandidateIds);
           modelFindings.push(...pageFindings);
           trace.info(`${providerName}_page_completed`, {
             page: page.pageNumber,
@@ -682,18 +1055,71 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
             classified: modelFindings.filter((finding) => finding.pageNumber === page.pageNumber && finding.itemId).length
           });
           await persistAnalysisTrace(trace, id, storage, logger);
-          if (jev) {
-            await updateProgress({
-              status: "detecting",
-              stage: `Prancha ${page.pageNumber} concluída com Jev`,
-              percent: 45 + Math.floor(((pageIndex + 1) / Math.max(1, planPages.length)) * 30)
-            });
-          }
         } catch (error) {
+          pageFailed = true;
           const message = error instanceof Error ? error.message : "erro desconhecido";
           warnings.push(`${usingJev ? "Jev" : "Muse Spark 1.3"} não respondeu na prancha ${page.pageNumber}: ${message}`);
           trace.warn(`${providerName}_page_failed`, { page: page.pageNumber, message });
           await persistAnalysisTrace(trace, id, storage, logger);
+        }
+
+        if (jev && muse) {
+          const jevByCandidate = new Map(pageFindings.map((candidate) => [candidate.candidateId, candidate] as const));
+          // The legacy image classifier is a safety net for candidates that
+          // received no usable Jev decision, or whose new textual visual
+          // profile could not be generated. Its output is retained only as
+          // a review suggestion and never becomes an automatic acceptance.
+          const fallbackTiles = pageEligibleTiles.filter((tile) => {
+            const decision = jevByCandidate.get(tile.id);
+            return !decision || (!decision.itemId && !tile.visualProfile);
+          });
+          if (fallbackTiles.length > 0) {
+            trace.info("muse_legacy_fallback_started", {
+              page: page.pageNumber,
+              requested: fallbackTiles.length,
+              jevFailed: pageFailed,
+              reason: "jev_without_usable_decision_or_missing_visual_profile"
+            });
+            await persistAnalysisTrace(trace, id, storage, logger);
+            await updateProgress({
+              status: "detecting",
+              stage: `Muse aplicando o formato visual anterior como fallback a ${fallbackTiles.length} candidato(s) sem decisão utilizável do Jev`,
+              percent: Math.min(79, 45 + Math.floor(((pageIndex + 0.9) / Math.max(1, planPages.length)) * 30))
+            });
+            try {
+              const fallbackPage = { ...page, visionTiles: fallbackTiles };
+              const legacySuggestions = await muse.detect(
+                fallbackPage,
+                decisionItems,
+                references,
+                trace,
+                () => persistAnalysisTrace(trace, id, storage, logger),
+                resolvedCandidateIds
+              );
+              const reviewOnlySuggestions = legacyVisualFallbackSuggestions(legacySuggestions);
+              modelFindings.push(...reviewOnlySuggestions);
+              trace.info("muse_legacy_fallback_completed", {
+                page: page.pageNumber,
+                requested: fallbackTiles.length,
+                returned: legacySuggestions.length,
+                suggestionsForReview: reviewOnlySuggestions.length,
+                autoApproved: 0
+              });
+              await persistAnalysisTrace(trace, id, storage, logger);
+            } catch (fallbackError) {
+              const fallbackMessage = fallbackError instanceof Error ? fallbackError.message : "erro desconhecido";
+              warnings.push(`O fallback visual anterior do Muse falhou na prancha ${page.pageNumber}: ${fallbackMessage}`);
+              trace.warn("muse_legacy_fallback_failed", { page: page.pageNumber, requested: fallbackTiles.length, message: fallbackMessage });
+              await persistAnalysisTrace(trace, id, storage, logger);
+            }
+          }
+        }
+        if (jev && !pageFailed) {
+          await updateProgress({
+            status: "detecting",
+            stage: `Prancha ${page.pageNumber} concluída com Jev`,
+            percent: 45 + Math.floor(((pageIndex + 1) / Math.max(1, planPages.length)) * 30)
+          });
         }
       }
       modelCandidates = deduplicateVisionCandidates(modelFindings);
@@ -705,7 +1131,7 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
         warnings.push(usingJev
           ? jevWasInvoked
             ? "Jev não liberou ocorrências acima dos limiares automáticos após a estratégia de até duas avaliações; os candidatos continuam para revisão manual."
-            : "Jev não foi consultado porque não havia vetores visuais para comparar. Os candidatos continuam para revisão manual."
+            : "Jev não recebeu candidatos compatíveis para classificação nesta análise. Confira a etapa local de detecção e descrição; os candidatos preservados continuam para revisão manual."
           : "A camada Muse não retornou ocorrências classificadas; o resultado depende do baseline e da revisão manual.");
       }
     }

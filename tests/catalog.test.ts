@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import path from "node:path";
-import { findCatalogMatches, loadCatalog, normalizeText } from "../src/catalog";
+import { findCatalogMatches, loadCatalog, normalizeText } from "../src/infrastructure/catalog";
 import { catalog } from "./fixtures";
 
 describe("catálogo IT4", () => {

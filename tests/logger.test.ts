@@ -3,8 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { AnalysisTraceLogger } from "../src/logger";
-import { Storage } from "../src/storage";
+import { AnalysisTraceLogger } from "../src/infrastructure/logger";
+import { Storage } from "../src/infrastructure/storage";
 
 describe("trilha operacional", () => {
   it("mantém eventos úteis sem guardar prompt ou segredo", () => {

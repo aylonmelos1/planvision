@@ -21,6 +21,7 @@ import subprocess
 import tempfile
 import unicodedata
 import xml.etree.ElementTree as ET
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
@@ -41,6 +42,16 @@ try:
     from rapidocr_onnxruntime import RapidOCR  # type: ignore
 except Exception:  # pragma: no cover - optional runtime dependency
     RapidOCR = None
+
+try:
+    import pymupdf as pdf_vector  # type: ignore
+except Exception:  # pragma: no cover - PyMuPDF used to expose this as `fitz`
+    try:
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message=r"The `fitz` API is deprecated.*")
+            import fitz as pdf_vector  # type: ignore
+    except Exception:  # pragma: no cover - optional runtime dependency
+        pdf_vector = None
 
 try:
     from symbol_embeddings import attach_visual_matches  # type: ignore
@@ -168,32 +179,13 @@ def classify_sheet(spans: list[TextSpan]) -> str:
 
 
 def make_exclusions(spans: list[TextSpan], width: float, height: float) -> tuple[list[dict[str, Any]], list[TextSpan]]:
-    normalized_text = [(span, normalize(span.text)) for span in spans]
-    rapid_legend = [span for span, _ in normalized_text if span.color == "rapidocr"]
-    legend_spans = [span for span, text in normalized_text if span.color == "rapidocr" or text == "LEGENDA" or (span.left / width > 0.78 and span.top / height < 0.28 and len(text) > 8)]
-    exclusions: list[dict[str, Any]] = []
-    if legend_spans:
-        left = max(0.0, min(span.left for span in legend_spans) / width - 0.035)
-        top = max(0.0, min(span.top for span in legend_spans) / height - 0.025)
-        right = 1.0
-        bottom_limit = 0.62 if rapid_legend else 0.34
-        bottom = min(bottom_limit, max(span.bottom for span in legend_spans) / height + 0.035)
-        exclusions.append(bbox(left, top, right - left, bottom - top))
-
-    title_spans = [span for span, text in normalized_text if text in {"FOLHA", "PROJETO", "PROPRIETARIO", "RESPONSAVEL TECNICO"} or (span.top / height > 0.87 and span.left / width > 0.70)]
-    if title_spans:
-        left = max(0.0, min(0.70, min(span.left for span in title_spans) / width - 0.03))
-        top = max(0.78, min(span.top for span in title_spans) / height - 0.04)
-        exclusions.append(bbox(left, top, 1.0 - left, 1.0 - top))
-
-    detail_spans = [span for span, text in normalized_text if any(token in text for token in ["DETALHE", "NOTAS", "VISTA", "SINALIZACAO"]) and span.left / width > 0.60]
-    for span in detail_spans:
-        left = max(0.0, span.left / width - 0.16)
-        top = max(0.0, span.top / height - 0.12)
-        right = min(1.0, span.right / width + 0.16)
-        bottom = min(1.0, span.bottom / height + 0.12)
-        exclusions.append(bbox(left, top, right - left, bottom - top))
-    return exclusions, legend_spans
+    # Area selection happens after this broad local pass, using Muse's
+    # content-based page layout. Do not suppress geometry here based on common
+    # title-block/legend positions: those locations differ between projects.
+    # Keep the signature for the existing inspection pipeline; the full-page
+    # image and extracted text are passed to the later layout-analysis stage.
+    _ = spans, width, height
+    return [], []
 
 
 def point_in_exclusion(x: float, y: float, exclusions: list[dict[str, Any]]) -> bool:
@@ -891,6 +883,269 @@ def merge_nearby_unanchored_components(
     ]
 
 
+def pdf_vector_symbol_candidates(
+    pdf_page: Any | None,
+    image_width: int,
+    image_height: int,
+    page: dict[str, Any],
+    spans: list[TextSpan],
+    exclusions: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Find compact vector shapes without using their color or nearby labels.
+
+    This is an additional discovery lane, not a classifier. It intentionally
+    starts with bounded, inspectable primitives (closed curves and compact
+    quadrilaterals) so ordinary room walls and dimensions do not become a
+    page-wide flood of candidates. Text/code association happens afterwards.
+    """
+    if pdf_vector is None or pdf_page is None or image_width < 1 or image_height < 1:
+        return []
+    try:
+        drawings = pdf_page.get_drawings()
+        rotation = pdf_page.rotation_matrix
+        page_rect = pdf_page.rect
+    except Exception:
+        return []
+
+    page_width = max(1.0, float(page.get("width", 1)))
+    page_height = max(1.0, float(page.get("height", 1)))
+    vector_width = max(1.0, float(page_rect.width))
+    vector_height = max(1.0, float(page_rect.height))
+    scale_x = image_width / vector_width
+    scale_y = image_height / vector_height
+    code_centres: list[tuple[float, float]] = []
+    for span in spans:
+        if not code_anchor(span):
+            continue
+        code_centres.append((
+            (span.left + max(span.width, 8.0) / 2.0) / page_width * vector_width,
+            (span.top + max(span.height, 8.0) / 2.0) / page_height * vector_height,
+        ))
+
+    line_segments: list[tuple[float, float, float, float]] = []
+    primitives: list[dict[str, Any]] = []
+    for drawing in drawings:
+        items = drawing.get("items") or []
+        try:
+            rect = pdf_vector.Rect(drawing["rect"]) * rotation
+        except Exception:
+            continue
+        width = max(0.0, float(rect.width))
+        height = max(0.0, float(rect.height))
+        longest = max(width, height)
+        shortest = min(width, height)
+
+        for item in items:
+            if not item or item[0] != "l":
+                continue
+            try:
+                start = item[1] * rotation
+                end = item[2] * rotation
+            except Exception:
+                continue
+            length = math.hypot(end.x - start.x, end.y - start.y)
+            if 2.5 <= length <= 64.0:
+                line_segments.append((float(start.x), float(start.y), float(end.x), float(end.y)))
+
+        if shortest < 2.0 or longest > 42.0:
+            continue
+        aspect = longest / max(shortest, 0.01)
+        curve_count = sum(1 for item in items if item and item[0] == "c")
+        quad_count = sum(1 for item in items if item and item[0] in {"qu", "re"})
+        line_items = [item for item in items if item and item[0] == "l"]
+        closed_polygon = False
+        if len(line_items) >= 4:
+            try:
+                first_point = line_items[0][1] * rotation
+                last_point = line_items[-1][2] * rotation
+                closed_polygon = math.hypot(first_point.x - last_point.x, first_point.y - last_point.y) <= 0.3
+            except Exception:
+                closed_polygon = False
+        if curve_count >= 4 and aspect <= 1.5:
+            description = f"contorno vetorial quase circular, aproximadamente {width:.1f} × {height:.1f} pt, com {curve_count} segmentos curvos"
+            score = 100 + curve_count
+        elif quad_count >= 1 and aspect <= 2.1 and longest >= 3.0:
+            description = f"contorno vetorial quadrilateral compacto, aproximadamente {width:.1f} × {height:.1f} pt"
+            score = 50 + quad_count
+        elif closed_polygon and shortest >= 1.5 and longest <= 14.0 and aspect <= 2.1:
+            description = f"contorno vetorial poligonal compacto, aproximadamente {width:.1f} × {height:.1f} pt, com {len(line_items)} segmentos lineares"
+            score = 60 + len(line_items)
+        else:
+            continue
+
+        fill = drawing.get("fill")
+        description += "; preenchido" if fill is not None else "; sem preenchimento confirmado"
+        center_x = (float(rect.x0) + float(rect.x1)) / 2.0
+        center_y = (float(rect.y0) + float(rect.y1)) / 2.0
+        if not (0.015 < center_x / vector_width < 0.985 and 0.015 < center_y / vector_height < 0.985):
+            continue
+        if point_in_exclusion(center_x / vector_width, center_y / vector_height, exclusions):
+            continue
+        # Project codes already create their own candidate. Suppress only the
+        # small vector geometry immediately attached to that text, not other
+        # unlabelled symbols elsewhere on the sheet.
+        if any(math.hypot(center_x - anchor_x, center_y - anchor_y) <= 20.0 for anchor_x, anchor_y in code_centres):
+            continue
+
+        line_facts: set[str] = set()
+        tolerance = max(1.25, min(4.5, shortest * 0.18))
+        for x0, y0, x1, y1 in line_segments:
+            dx = x1 - x0
+            dy = y1 - y0
+            length = math.hypot(dx, dy)
+            if length < max(3.0, shortest * 0.35) or length > max(12.0, longest * 1.8):
+                continue
+            middle_x = (x0 + x1) / 2.0
+            middle_y = (y0 + y1) / 2.0
+            if not (rect.x0 - tolerance <= middle_x <= rect.x1 + tolerance and rect.y0 - tolerance <= middle_y <= rect.y1 + tolerance):
+                continue
+            horizontal = abs(dy) <= max(0.4, length * 0.06)
+            vertical = abs(dx) <= max(0.4, length * 0.06)
+            horizontal_overlap = max(0.0, min(rect.x1, max(x0, x1)) - max(rect.x0, min(x0, x1)))
+            vertical_overlap = max(0.0, min(rect.y1, max(y0, y1)) - max(rect.y0, min(y0, y1)))
+            if horizontal and horizontal_overlap >= width * 0.45 and abs(middle_y - center_y) <= height * 0.25:
+                line_facts.add("traço horizontal vetorial próximo ao centro")
+            if vertical and vertical_overlap >= height * 0.45 and abs(middle_x - center_x) <= width * 0.25:
+                line_facts.add("traço vertical vetorial próximo ao centro")
+
+        left = max(0, int(round(float(rect.x0) * scale_x)))
+        top = max(0, int(round(float(rect.y0) * scale_y)))
+        right = min(image_width, int(round(float(rect.x1) * scale_x)))
+        bottom = min(image_height, int(round(float(rect.y1) * scale_y)))
+        if right <= left or bottom <= top:
+            continue
+        expansion = max(3, int(round(2.0 * (scale_x + scale_y) / 2.0)))
+        component = (
+            max(0, left - expansion),
+            max(0, top - expansion),
+            min(image_width, right + expansion) - max(0, left - expansion),
+            min(image_height, bottom + expansion) - max(0, top - expansion),
+            score,
+            None,
+        )
+        expanded_description = "; ".join(sorted(line_facts)) or "Nenhum traço interno adicional foi confirmado pela geometria vetorial local."
+        primitives.append({
+            "component": component,
+            "shapeDescription": description,
+            "expandedShapeDescription": expanded_description,
+            "shapeKind": "circular" if curve_count >= 4 and aspect <= 1.5 else "quadrilateral" if quad_count >= 1 else "polygonal",
+            "score": score,
+        })
+
+    # Keep one representative for coincident PDF paths and rank explicit
+    # compact shapes before smaller fragments.
+    primitives.sort(key=lambda candidate: (-candidate["score"], -candidate["component"][4], candidate["component"][1], candidate["component"][0]))
+    unique: list[dict[str, Any]] = []
+    for candidate in primitives:
+        left, top, width, height, _, _ = candidate["component"]
+        duplicate = False
+        for previous in unique:
+            if candidate["shapeKind"] != previous["shapeKind"]:
+                continue
+            other_left, other_top, other_width, other_height, _, _ = previous["component"]
+            intersection_width = max(0, min(left + width, other_left + other_width) - max(left, other_left))
+            intersection_height = max(0, min(top + height, other_top + other_height) - max(top, other_top))
+            intersection = intersection_width * intersection_height
+            smaller_area = max(1, min(width * height, other_width * other_height))
+            if intersection / smaller_area >= 0.55:
+                duplicate = True
+                break
+        if not duplicate:
+            unique.append(candidate)
+
+    # A symbol can be drawn as a sequence of disconnected colored or gray
+    # quadrilaterals. Keep the whole sequence as one physical candidate (for
+    # example, a stack of direction blocks), instead of making every block a
+    # separate occurrence.
+    circular = [candidate for candidate in unique if candidate["shapeKind"] == "circular"]
+    quadrilateral = [candidate for candidate in unique if candidate["shapeKind"] != "circular"]
+    groups: list[dict[str, Any]] = []
+    for candidate in sorted(quadrilateral, key=lambda item: (item["component"][1], item["component"][0])):
+        left, top, width, height, _, _ = candidate["component"]
+        right = left + width
+        bottom = top + height
+        placed: dict[str, Any] | None = None
+        for group in groups:
+            horizontal_gap = max(0, max(group["left"], left) - min(group["right"], right))
+            vertical_gap = max(0, max(group["top"], top) - min(group["bottom"], bottom))
+            horizontal_overlap = min(group["right"], right) - max(group["left"], left)
+            vertical_overlap = min(group["bottom"], bottom) - max(group["top"], top)
+            aligned = (horizontal_gap <= 12 and vertical_overlap >= -12) or (vertical_gap <= 12 and horizontal_overlap >= -12)
+            union_width = max(group["right"], right) - min(group["left"], left)
+            union_height = max(group["bottom"], bottom) - min(group["top"], top)
+            if aligned and union_width <= 260 and union_height <= 260:
+                placed = group
+                break
+        if placed is None:
+            groups.append({"left": left, "top": top, "right": right, "bottom": bottom, "members": [candidate]})
+        else:
+            placed["left"] = min(placed["left"], left)
+            placed["top"] = min(placed["top"], top)
+            placed["right"] = max(placed["right"], right)
+            placed["bottom"] = max(placed["bottom"], bottom)
+            placed["members"].append(candidate)
+
+    grouped_quadrilaterals: list[dict[str, Any]] = []
+    for group in groups:
+        members = group["members"]
+        left, top, right, bottom = group["left"], group["top"], group["right"], group["bottom"]
+        width = right - left
+        height = bottom - top
+        count = len(members)
+        if count == 1:
+            grouped_quadrilaterals.append(members[0])
+            continue
+        arrangement = "vertical" if height >= width * 1.35 else "horizontal" if width >= height * 1.35 else "compacta"
+        point_width = width / max(0.01, scale_x)
+        point_height = height / max(0.01, scale_y)
+        line_facts = sorted({
+            fact
+            for member in members
+            for fact in member["expandedShapeDescription"].split("; ")
+            if fact and "Nenhum traço" not in fact
+        })
+        quadrilateral_count = sum(member["shapeKind"] == "quadrilateral" for member in members)
+        polygon_count = sum(member["shapeKind"] == "polygonal" for member in members)
+        parts = []
+        if quadrilateral_count:
+            noun = "contorno quadrilateral" if quadrilateral_count == 1 else "contornos quadrilaterais"
+            parts.append(f"{quadrilateral_count} {noun}")
+        if polygon_count:
+            noun = "contorno poligonal" if polygon_count == 1 else "contornos poligonais"
+            parts.append(f"{polygon_count} {noun}")
+        description = (
+            f"agrupamento vetorial de {' e '.join(parts)}, disposição {arrangement}, "
+            f"extensão aproximada {point_width:.1f} × {point_height:.1f} pt"
+        )
+        grouped_quadrilaterals.append({
+            "component": (left, top, width, height, 50 + count * 2, None),
+            "shapeDescription": description,
+            "expandedShapeDescription": "; ".join(line_facts) or "Partes vetoriais próximas agrupadas em um único candidato físico.",
+            "shapeKind": "vector_group",
+            "score": 150 + count,
+        })
+    grouped = circular + grouped_quadrilaterals
+    grouped.sort(key=lambda candidate: (-candidate["score"], candidate["component"][1], candidate["component"][0]))
+    deduplicated: list[dict[str, Any]] = []
+    for candidate in grouped:
+        left, top, width, height, _, _ = candidate["component"]
+        duplicate = False
+        for previous in deduplicated:
+            if candidate["shapeKind"] == "circular" or previous["shapeKind"] == "circular":
+                continue
+            other_left, other_top, other_width, other_height, _, _ = previous["component"]
+            intersection_width = max(0, min(left + width, other_left + other_width) - max(left, other_left))
+            intersection_height = max(0, min(top + height, other_top + other_height) - max(top, other_top))
+            intersection = intersection_width * intersection_height
+            smaller_area = max(1, min(width * height, other_width * other_height))
+            if intersection / smaller_area >= 0.85:
+                duplicate = True
+                break
+        if not duplicate:
+            deduplicated.append(candidate)
+    return deduplicated
+
+
 def make_candidate_tiles(
     image: Any,
     red_mask: Any,
@@ -900,11 +1155,12 @@ def make_candidate_tiles(
     spans: list[TextSpan],
     exclusions: list[dict[str, Any]],
     signal_mask: Any | None = None,
+    pdf_page: Any | None = None,
 ) -> list[dict[str, Any]]:
-    """Create one high-resolution visual candidate per labelled occurrence.
+    """Create visual candidates from codes, color components, and PDF paths.
 
-    Unlabelled coloured components are retained as conservative fallback
-    candidates.
+    Compact vector geometry is an independent discovery lane for symbols that
+    have no safety color and no nearby project code.
 
     The model is good at comparing a small symbol with references, but it is
     much less reliable when it must enumerate several tiny symbols and draw
@@ -996,18 +1252,40 @@ def make_candidate_tiles(
         if right > left and bottom > top:
             components.append((left, top, right - left, bottom - top, max(1, marker_width * marker_height // 3), anchor))
 
-    # Never spend the candidate budget on unlabelled noise at the expense of
-    # an explicit E/S/HID code. Labelled anchors have priority; unlabelled
-    # components fill the remaining slots for symbols without text.
+    # Explicit E/S/HID codes keep priority, followed by the color-independent
+    # PDF-vector lane below. Color components remain an auxiliary signal.
     anchored_components = [component for component in components if component[5] is not None]
     free_components = [component for component in components if component[5] is None]
     anchored_components.sort(key=lambda value: (value[1], value[0]))
     free_components.sort(key=lambda value: value[4], reverse=True)
     components = anchored_components[:120] + free_components[: max(0, 120 - len(anchored_components))]
-    components.sort(key=lambda value: (value[1], value[0]))
+    vector_candidates = pdf_vector_symbol_candidates(pdf_page, image_width, image_height, page, spans, exclusions)
+    selected_vector_candidates: list[dict[str, Any]] = []
+    for vector_candidate in vector_candidates:
+        if len(components) + len(selected_vector_candidates) >= 120:
+            break
+        left, top, width, height, _, _ = vector_candidate["component"]
+        duplicate = False
+        for existing in components:
+            other_left, other_top, other_width, other_height, _, _ = existing
+            intersection_width = max(0, min(left + width, other_left + other_width) - max(left, other_left))
+            intersection_height = max(0, min(top + height, other_top + other_height) - max(top, other_top))
+            intersection = intersection_width * intersection_height
+            smaller_area = max(1, min(width * height, other_width * other_height))
+            if intersection / smaller_area >= 0.35:
+                duplicate = True
+                break
+        if not duplicate:
+            selected_vector_candidates.append(vector_candidate)
+    component_specs: list[tuple[tuple[int, int, int, int, int, TextSpan | None], dict[str, Any] | None]] = [
+        (component, None) for component in components
+    ]
+    component_specs.extend((candidate["component"], candidate) for candidate in selected_vector_candidates)
+    component_specs.sort(key=lambda spec: (spec[0][1], spec[0][0]))
     destination.mkdir(parents=True, exist_ok=True)
     tiles: list[dict[str, Any]] = []
-    for index, (component_left, component_top, component_width, component_height, area, anchor) in enumerate(components, start=1):
+    for index, (component_data, vector_evidence) in enumerate(component_specs, start=1):
+        component_left, component_top, component_width, component_height, area, anchor = component_data
         center_x = component_left + component_width / 2
         center_y = component_top + component_height / 2
         family = code_family(anchor.text) if anchor else None
@@ -1111,6 +1389,9 @@ def make_candidate_tiles(
             scale_x,
             scale_y,
         )
+        if vector_evidence is not None:
+            shape_description = vector_evidence["shapeDescription"]
+            expanded_shape_description = vector_evidence["expandedShapeDescription"]
         retry_relations = retry_text_relations(
             center_x,
             center_y,
@@ -1134,6 +1415,7 @@ def make_candidate_tiles(
             "referencePages": sorted(reference_pages),
             "candidateBbox": target,
             "candidateKind": kind,
+            "detectionMethod": "pdf_vector_geometry" if vector_evidence is not None else "project_code" if anchor is not None else "safety_color",
             "candidateFamily": family,
             "anchorText": anchor.text if anchor else None,
             "nearbyCodeTexts": nearby_texts,
@@ -1591,6 +1873,9 @@ def vector_label_findings(
                 "confidence": confidence,
                 "evidence": {
                     "reason": f"Rótulo {'OCR' if source == 'ocr' else 'vetorial'} HID associado a hidrante simples" + ("; texto em vermelho" if red_signal else ""),
+                    # Display tiers for this legacy vector/OCR path; these are
+                    # operational evidence scores, not calibrated accuracy.
+                    "confidenceScore": 0.4 if source == "ocr" else 0.65,
                     "text": span.text,
                     "colorSignal": "red" if red_signal else None,
                     "candidateId": f"p{int(page['pageNumber']):03d}-label-{normalize(span.text).replace(' ', '-')}",
@@ -1614,16 +1899,19 @@ def process_page(
     warnings: list[str],
     preview_dpi: int,
     vision_dpi: int,
+    pdf_page: Any | None = None,
+    layout_only: bool = False,
+    force_plan: bool = False,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     spans: list[TextSpan] = page["spans"]
     width = page["width"]
     height = page["height"]
     page_number = page["pageNumber"]
-    initial_sheet_type = classify_sheet(spans)
+    initial_sheet_type = "plan" if force_plan else classify_sheet(spans)
     # Plan symbols and labels are often tiny even in a vector PDF.  When the
     # high-resolution source is needed, use it as the review preview too. The
     # old path rendered the same page twice before any CV work started.
-    needs_high_resolution = initial_sheet_type == "plan" or should_use_ocr(spans)
+    needs_high_resolution = not layout_only and (initial_sheet_type == "plan" or should_use_ocr(spans))
     analysis_preview = render_page(
         input_filename,
         page_number,
@@ -1632,9 +1920,9 @@ def process_page(
     ) if needs_high_resolution else None
     preview = analysis_preview or render_page(input_filename, page_number, preview_dir / f"page-{page_number:03d}.png", preview_dpi)
     ocr_source = analysis_preview or preview
-    ocr = ocr_spans(ocr_source, page, warnings) if ocr_source and (initial_sheet_type == "plan" or should_use_ocr(spans)) else []
+    ocr = ocr_spans(ocr_source, page, warnings) if not layout_only and ocr_source and (initial_sheet_type == "plan" or should_use_ocr(spans)) else []
     analysis_spans = deduplicate_spans([*spans, *ocr])
-    sheet_type = classify_sheet(analysis_spans)
+    sheet_type = "plan" if force_plan else classify_sheet(analysis_spans)
     exclusions, legend_spans = make_exclusions(analysis_spans, width, height)
     text = text_for(analysis_spans)
     name = next((span.text for span in analysis_spans if "PAV" in normalize(span.text) or "BLOCO" in normalize(span.text)), f"Prancha {page['pageNumber']}")
@@ -1644,11 +1932,18 @@ def process_page(
     # and use its color layer to avoid dropping those pages as ``unknown``.
     image = None
     image_path = analysis_preview or preview
-    if sheet_type in {"unknown", "legend"} and image_path and cv2 is not None and np is not None:
+    if not layout_only and sheet_type in {"unknown", "legend"} and image_path and cv2 is not None and np is not None:
         image = cv2.imread(str(image_path), cv2.IMREAD_COLOR)
         if looks_like_visual_plan(image, page):
             sheet_type = "plan"
             warnings.append(f"Prancha {page['pageNumber']}: planta identificada pela camada visual de segurança; o texto vetorial exportado estava incompleto")
+
+    layout_preview = render_page(
+        input_filename,
+        page_number,
+        preview_dir.parent / "layout" / f"page-{page_number:03d}.png",
+        96,
+    )
 
     page_output = {
         "pageNumber": page["pageNumber"],
@@ -1661,14 +1956,22 @@ def process_page(
         # Serve the sharp source for plan review. Pages that do not need the
         # visual path retain the lightweight preview.
         "previewPath": str(analysis_preview if sheet_type == "plan" and analysis_preview else preview) if preview else None,
+        "layoutPreviewPath": str(layout_preview) if layout_preview else None,
         "ocrUsed": bool(ocr),
         "countRegion": bbox(0.02, 0.02, 0.96, 0.96) if sheet_type == "plan" else None,
         "excludedRegions": exclusions,
     }
 
+    # First pass: inspect page structure and create a lightweight whole-page
+    # image. Candidate detection runs only after Muse has separated the plan
+    # from legends, details and other information on the sheet.
+    if layout_only:
+        page_output["activeItemIds"] = []
+        return page_output, []
+
     # Scope discovery uses vector text first and OCR only as a fallback, so a
     # scanned plan can still be associated with the IT4 catalog.
-    legend_candidates = [span for span in analysis_spans if span in legend_spans or (span.left / width > 0.82 and span.top / height < 0.34 and len(normalize(span.text)) > 5)]
+    legend_candidates = [span for span in analysis_spans if span in legend_spans]
     anchors: list[tuple[dict[str, Any], TextSpan]] = []
     for span in legend_candidates:
         item = match_item(span.text, items)
@@ -1740,6 +2043,7 @@ def process_page(
         analysis_spans,
         exclusions,
         signal_mask=signal_mask,
+        pdf_page=pdf_page,
     )
     if attach_visual_matches is None and anchors and candidate_tiles:
         warnings.append(f"Prancha {page_number}: módulo de comparação vetorial local indisponível")
@@ -1758,8 +2062,6 @@ def process_page(
     vision_tiles = candidate_tiles or focus_tiles or (make_vision_tiles(analysis_preview, vision_root / "grid", page_number) if analysis_preview else [])
     if vision_tiles:
         page_output["visionTiles"] = vision_tiles
-    if not anchors:
-        warnings.append(f"Prancha {page['pageNumber']}: legenda não associada ao catálogo IT4")
     # Candidate tiles are the visual handoff to Muse. The old full-page
     # template scan was too expensive and could associate a symbol from a
     # different room with the current location, so it is intentionally not in
@@ -1776,7 +2078,13 @@ def main() -> int:
     parser.add_argument("--max-pages", type=int, default=100)
     parser.add_argument("--preview-dpi", type=int, default=108)
     parser.add_argument("--vision-dpi", type=int, default=180)
+    parser.add_argument("--layout-only", action="store_true", help="Gera somente metadados e prévias para segmentação da página")
+    parser.add_argument("--only-pages", default="", help="Lista de números de páginas separados por vírgula")
+    parser.add_argument("--force-plan-pages", default="", help="Força a detecção visual nas páginas indicadas pelo Muse")
     args = parser.parse_args()
+
+    only_pages = {int(value) for value in args.only_pages.split(",") if value.strip().isdigit()}
+    force_plan_pages = {int(value) for value in args.force_plan_pages.split(",") if value.strip().isdigit()}
 
     input_filename = os.path.abspath(args.input)
     output_filename = os.path.abspath(args.output)
@@ -1796,18 +2104,50 @@ def main() -> int:
         pages: list[dict[str, Any]] = []
         findings: list[dict[str, Any]] = []
         active_item_ids: set[str] = set()
-        for page in parsed_pages:
-            page_output, page_findings = process_page(page, input_filename, preview_dir, items, warnings, args.preview_dpi, args.vision_dpi)
-            pages.append(page_output)
-            findings.extend(page_findings)
-            active_item_ids.update(page_output.get("activeItemIds", []))
-            # Release native image buffers between pages. This matters for
-            # multi-page A0 PDFs where OpenCV/PIL can otherwise keep large
-            # allocations alive until Python happens to collect them.
-            del page_output, page_findings
-            gc.collect()
+        vector_document = None
+        if pdf_vector is not None:
+            try:
+                vector_document = pdf_vector.open(input_filename)
+            except Exception as error:
+                warnings.append(f"Leitura da geometria vetorial indisponível; seguindo com a inspeção raster e textual ({error})")
+        else:
+            warnings.append("PyMuPDF indisponível; símbolos monocromáticos sem rótulo podem não virar candidatos")
+        try:
+            for page in parsed_pages:
+                page_number = int(page["pageNumber"])
+                if only_pages and page_number not in only_pages:
+                    continue
+                pdf_page = None
+                if vector_document is not None:
+                    try:
+                        pdf_page = vector_document.load_page(int(page["pageNumber"]) - 1)
+                    except Exception as error:
+                        warnings.append(f"Prancha {page['pageNumber']}: não foi possível ler os caminhos vetoriais ({error})")
+                page_output, page_findings = process_page(
+                    page,
+                    input_filename,
+                    preview_dir,
+                    items,
+                    warnings,
+                    args.preview_dpi,
+                    args.vision_dpi,
+                    pdf_page,
+                    layout_only=args.layout_only,
+                    force_plan=page_number in force_plan_pages,
+                )
+                pages.append(page_output)
+                findings.extend(page_findings)
+                active_item_ids.update(page_output.get("activeItemIds", []))
+                # Release native image buffers between pages. This matters for
+                # multi-page A0 PDFs where OpenCV/PIL can otherwise keep large
+                # allocations alive until Python happens to collect them.
+                del page_output, page_findings, pdf_page
+                gc.collect()
+        finally:
+            if vector_document is not None:
+                vector_document.close()
 
-    if not any(page.get("sheetType") == "plan" for page in pages):
+    if not args.layout_only and not any(page.get("sheetType") == "plan" for page in pages):
         warnings.append("Nenhuma prancha foi classificada como planta")
     if not cv2 or not np:
         warnings.append("Resultado visual incompleto: instale PyMuPDF/OpenCV para o baseline completo")

@@ -6,8 +6,8 @@
     <meta name="theme-color" content="#102a43">
     <link rel="icon" href="data:,">
     <title>PlanVision — Quantificação PPCI</title>
-    <link rel="stylesheet" href="/styles.css">
-    <script defer src="/app.js"></script>
+    <link rel="stylesheet" href="/styles.css?v=20261002-progress-motion1">
+    <script defer src="/app.js?v=20261002-progress-motion1"></script>
   </head>
   <body>
     <div class="app-shell">
@@ -17,6 +17,7 @@
           <span><strong>PlanVision</strong><small>Quantificação PPCI</small></span>
         </a>
         <div class="topbar-note"><span class="status-dot"></span> Ambiente interno</div>
+        <a class="admin-entry-link" href="/admin.html">Biblioteca de símbolos <span aria-hidden="true">↗</span></a>
       </header>
 
       <main>
@@ -87,9 +88,60 @@
             <div class="workspace-actions"><button id="continue-later-button" class="secondary-button" type="button" hidden title="Voltar para a tela inicial sem interromper a análise">Continuar depois</button><span id="analysis-status" class="status-badge status-queued">Na fila</span><button id="approve-button" class="primary-button" type="button" hidden>Aprovar e gerar relatórios <span aria-hidden="true">→</span></button></div>
           </div>
 
-          <div id="progress-card" class="progress-card card">
-            <div class="progress-copy"><span id="progress-kicker" class="eyebrow">PREPARANDO</span><strong id="progress-stage">Aguardando análise</strong><small id="progress-help">Estamos lendo o PDF. Você poderá conferir tudo antes de aprovar.</small><small id="progress-activity" class="progress-activity">Aguardando o primeiro registro do processamento.</small></div>
-            <div class="progress-track" aria-label="Progresso da análise"><span id="progress-bar"></span></div><strong id="progress-percent" class="progress-percent">0%</strong>
+          <div id="progress-card" class="progress-card card" data-progress-phase="queued">
+            <div class="progress-copy">
+              <div class="progress-live-label"><span class="progress-live-dot" aria-hidden="true"></span><span id="progress-live-state">AGUARDANDO O WORKER</span></div>
+              <strong id="progress-stage">Aguardando análise</strong>
+              <small id="progress-help">Estamos lendo o PDF. Você poderá conferir tudo antes de aprovar.</small>
+              <small id="progress-activity" class="progress-activity">Aguardando o primeiro registro do processamento.</small>
+            </div>
+            <figure id="progress-scene" class="progress-scene" aria-hidden="true">
+              <svg class="progress-illustration" viewBox="0 0 180 100" focusable="false">
+                <g class="scene-layer scene-pdf">
+                  <rect class="scene-page" x="34" y="11" width="112" height="78" rx="8" />
+                  <path class="scene-plan-line" d="M48 29h35v18H48zM83 29h42M83 47v25M48 60h35M96 57h30M106 57v20" />
+                  <circle class="scene-plan-point" cx="83" cy="47" r="3" /><circle class="scene-plan-point" cx="106" cy="57" r="3" />
+                  <path class="scene-scan" d="M42 24h96" />
+                  <circle class="scene-spark" cx="136" cy="19" r="3" />
+                </g>
+                <g class="scene-layer scene-context">
+                  <rect class="scene-chip scene-chip-a" x="12" y="17" width="48" height="22" rx="7" /><path class="scene-chip-lines" d="M21 25h22M21 31h14" />
+                  <rect class="scene-chip scene-chip-b" x="120" y="17" width="48" height="22" rx="7" /><circle class="scene-chip-dot" cx="133" cy="28" r="4" /><path class="scene-chip-lines" d="M142 25h17M142 31h12" />
+                  <rect class="scene-chip scene-chip-c" x="66" y="64" width="48" height="22" rx="7" /><path class="scene-chip-lines" d="M75 72h28M75 78h18" />
+                  <path class="scene-link" d="M60 29h18l11 21M120 29h-18L89 50M90 64v-9" />
+                  <circle class="scene-core" cx="89" cy="51" r="7" />
+                </g>
+                <g class="scene-layer scene-muse">
+                  <circle class="scene-target-outer" cx="90" cy="48" r="31" /><circle class="scene-target-inner" cx="90" cy="48" r="20" />
+                  <path class="scene-target-cross" d="M90 8v14M90 74v14M50 48h14M116 48h14" />
+                  <path class="scene-symbol" d="M81 37h18v22H81z" /><circle class="scene-symbol-core" cx="90" cy="48" r="4" />
+                  <circle class="scene-orbit scene-orbit-a" cx="90" cy="17" r="3" /><circle class="scene-orbit scene-orbit-b" cx="121" cy="48" r="3" />
+                  <rect class="scene-color scene-color-a" x="29" y="79" width="9" height="9" rx="2" /><rect class="scene-color scene-color-b" x="42" y="79" width="9" height="9" rx="2" /><rect class="scene-color scene-color-c" x="55" y="79" width="9" height="9" rx="2" />
+                  <path class="scene-signal-line" d="M69 83h67" />
+                </g>
+                <g class="scene-layer scene-jev">
+                  <rect class="scene-choice scene-choice-a" x="12" y="26" width="54" height="49" rx="8" /><path class="scene-choice-lines" d="M22 39h27M22 47h19M22 61h33" /><circle class="scene-choice-icon" cx="53" cy="39" r="5" />
+                  <rect class="scene-choice scene-choice-b" x="114" y="26" width="54" height="49" rx="8" /><path class="scene-choice-lines" d="M124 39h27M124 47h19M124 61h33" /><circle class="scene-choice-icon scene-choice-icon-b" cx="155" cy="39" r="5" />
+                  <path class="scene-compare-line" d="M67 50h46" /><path class="scene-compare-arrow" d="m104 44 7 6-7 6" />
+                  <circle class="scene-compare-dot" cx="69" cy="50" r="4" />
+                </g>
+                <g class="scene-layer scene-review">
+                  <path class="scene-review-path" d="M28 70 64 45 91 59 135 27" />
+                  <circle class="scene-review-node node-a" cx="28" cy="70" r="8" /><circle class="scene-review-node node-b" cx="64" cy="45" r="8" /><circle class="scene-review-node node-c" cx="91" cy="59" r="8" /><circle class="scene-review-node node-d" cx="135" cy="27" r="8" />
+                  <path class="scene-review-check" d="m131 27 3 3 6-7" />
+                  <rect class="scene-review-strip" x="22" y="82" width="136" height="6" rx="3" />
+                </g>
+                <g class="scene-layer scene-queued"><circle class="scene-queued-ring" cx="90" cy="49" r="27" /><path class="scene-queued-arrow" d="M80 49h20m-7-7 7 7-7 7" /></g>
+                <g class="scene-layer scene-failed"><circle class="scene-failed-ring" cx="90" cy="49" r="27" /><path class="scene-failed-mark" d="m81 40 18 18m0-18L81 58" /></g>
+              </svg>
+              <figcaption id="progress-scene-caption" class="progress-scene-caption">Preparando a análise</figcaption>
+            </figure>
+            <div class="progress-meter">
+              <div id="progress-track" class="progress-track" aria-label="Progresso da análise"><span id="progress-bar"></span></div>
+              <div class="progress-meta"><span id="progress-elapsed">Tempo de análise: 0s</span><span id="progress-signal">Sem sinal do worker</span></div>
+            </div>
+            <strong id="progress-percent" class="progress-percent">0%</strong>
+            <ol id="analysis-steps" class="analysis-steps" aria-label="Etapas da análise"></ol>
           </div>
 
           <details id="trace-panel" class="trace-panel card">
@@ -118,7 +170,7 @@
             </aside>
 
             <section class="viewer-panel card" aria-label="Visualização da prancha">
-              <div class="viewer-toolbar"><div><p id="current-sheet-label" class="eyebrow">PRANCHA</p><strong id="current-sheet-name">Selecione uma prancha</strong></div><div class="viewer-tools"><span id="viewer-hint" class="viewer-hint">Clique numa marcação para ajustar a área · arraste para navegar · Ctrl + rolagem amplia</span><div class="viewer-actions"><div class="history-controls" aria-label="Histórico da conferência"><button id="undo-button" class="history-button" type="button" title="Desfazer (Ctrl+Z)" aria-label="Desfazer" disabled>↶ <span>Desfazer</span></button><button id="redo-button" class="history-button" type="button" title="Refazer (Ctrl+Y)" aria-label="Refazer" disabled>↷ <span>Refazer</span></button></div><div class="zoom-controls" aria-label="Controles de zoom da planta"><button id="zoom-out" class="zoom-button" type="button" title="Diminuir zoom" aria-label="Diminuir zoom">−</button><span id="zoom-level" class="zoom-level" aria-live="polite">Ajustar</span><button id="zoom-in" class="zoom-button" type="button" title="Aumentar zoom" aria-label="Aumentar zoom">+</button><button id="zoom-fit" class="zoom-fit" type="button" title="Ajustar planta à janela">Ajustar</button></div><button id="add-occurrence-button" class="small-button" type="button">+ Adicionar ocorrência</button></div></div></div>
+              <div class="viewer-toolbar"><div><p id="current-sheet-label" class="eyebrow">PRANCHA</p><strong id="current-sheet-name">Selecione uma prancha</strong></div><div class="viewer-tools"><span id="viewer-hint" class="viewer-hint">Clique numa marcação para ajustar a área · arraste para navegar · Ctrl + rolagem amplia</span><div class="viewer-actions"><div class="history-controls" aria-label="Histórico da conferência"><button id="undo-button" class="history-button" type="button" title="Desfazer (Ctrl+Z)" aria-label="Desfazer" disabled>↶ <span>Desfazer</span></button><button id="redo-button" class="history-button" type="button" title="Refazer (Ctrl+Y)" aria-label="Refazer" disabled>↷ <span>Refazer</span></button></div><div class="zoom-controls" aria-label="Controles de zoom da planta"><button id="zoom-out" class="zoom-button" type="button" title="Diminuir zoom" aria-label="Diminuir zoom">−</button><span id="zoom-level" class="zoom-level" aria-live="polite">Ajustar</span><button id="zoom-in" class="zoom-button" type="button" title="Aumentar zoom" aria-label="Aumentar zoom">+</button><button id="zoom-fit" class="zoom-fit" type="button" title="Ajustar planta à janela">Ajustar</button></div><button id="viewer-fullscreen-button" class="small-button viewer-fullscreen-button" type="button" aria-label="Abrir planta em tela inteira" aria-pressed="false" title="Abrir planta em tela inteira"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg><span id="viewer-fullscreen-label">Tela inteira</span></button><button id="add-occurrence-button" class="small-button" type="button">+ Adicionar ocorrência</button></div></div></div>
               <div id="viewer-stage" class="viewer-stage">
                 <div id="viewer-empty" class="viewer-empty"><span class="empty-icon">⌁</span><strong>A prévia aparecerá aqui</strong><small>Escolha uma prancha ao lado.</small></div>
                 <div id="viewer-canvas" class="viewer-canvas">
@@ -142,19 +194,11 @@
                 <button id="toggle-review-sidebar" class="sidebar-toggle" type="button" aria-expanded="true" aria-controls="review-sidebar" title="Recolher conferência"><span class="sidebar-toggle-icon" aria-hidden="true">›</span><span class="sidebar-toggle-text">Recolher</span></button>
               </div>
               <div class="sidebar-body">
-                <p id="review-help" class="panel-help">Confira as sugestões com atenção. As de alta confiança aparecem separadas abaixo; aprove a análise para liberar os relatórios.</p>
+                <p id="review-help" class="panel-help">Pendentes reúne somente ocorrências e candidatos que ainda precisam de uma decisão. Itens aceitos aparecem em Todas.</p>
                 <p id="review-breakdown" class="review-breakdown" role="status" hidden></p>
                 <div class="review-filter-row"><button id="filter-pending" class="filter-button active" type="button">Pendentes <span id="pending-count">0</span></button><button id="filter-all" class="filter-button" type="button">Todas</button></div>
-                <section id="high-confidence-review" class="high-confidence-review" hidden>
-                  <div class="high-confidence-heading"><div><strong>Itens de alta confiança</strong><small>Notas a partir de 7/10 são aceitas automaticamente; as demais aguardam a aprovação da análise.</small></div><span id="high-confidence-count" class="confirmed-count">0</span></div>
-                  <div id="high-confidence-list" class="finding-list"></div>
-                </section>
                 <div id="finding-list" class="finding-list"></div>
-                <div id="finding-empty" class="finding-empty" hidden><span class="empty-icon">✓</span><strong>Nenhuma ocorrência pendente</strong><small>Se algo estiver faltando, use “Adicionar ocorrência” e marque o ponto na planta.</small></div>
-                <section id="candidate-review" class="candidate-review" hidden>
-                  <div class="candidate-review-heading"><div><strong>Também encontramos pontos para conferir</strong><small>Não entraram no total porque ainda não foi possível associá-los a um item IT4.</small></div><span id="candidate-pending-count" class="attention-count">0</span></div>
-                  <div id="candidate-list" class="candidate-list"></div>
-                </section>
+                <div id="finding-empty" class="finding-empty" hidden><span class="empty-icon">✓</span><strong>Nenhuma ocorrência pendente</strong><small>Se algo estiver faltando, use “Adicionar ocorrência” e delimite a área do símbolo na planta.</small></div>
               </div>
             </aside>
           </div>
@@ -171,9 +215,51 @@
     <dialog id="add-dialog" class="modal">
       <form id="add-form" method="dialog">
         <button id="close-dialog" class="modal-close" type="button" aria-label="Fechar">×</button>
-        <p class="eyebrow">ADICIONAR MANUALMENTE</p><h2>Qual item você quer marcar?</h2><p>Depois de escolher, clique no símbolo correspondente dentro da planta.</p>
+        <p class="eyebrow">ADICIONAR MANUALMENTE</p><h2>Qual item você quer marcar?</h2><p>Depois de escolher, arraste ao redor do símbolo para delimitar sua área. Um clique simples marca uma área pequena.</p>
         <label class="field-label" for="add-item">Item da legenda</label><select id="add-item" required></select><p class="field-hint">Os itens reconhecidos aparecem primeiro. As sinalizações codificadas da planta também ficam disponíveis, mesmo quando a legenda não as informa.</p>
-        <div class="modal-actions"><button id="cancel-add" class="secondary-button" type="button">Cancelar</button><button class="primary-button" type="submit">Escolher posição <span aria-hidden="true">→</span></button></div>
+        <div class="modal-actions"><button id="cancel-add" class="secondary-button" type="button">Cancelar</button><button class="primary-button" type="submit">Selecionar área <span aria-hidden="true">→</span></button></div>
+      </form>
+    </dialog>
+    <dialog id="symbol-create-dialog" class="modal symbol-create-modal">
+      <form id="symbol-create-form">
+        <button id="symbol-create-close" class="modal-close" type="button" aria-label="Fechar">×</button>
+        <p class="eyebrow">NOVO SÍMBOLO · CONFERÊNCIA</p>
+        <h2 id="symbol-create-title">Cadastrar item a partir do símbolo</h2>
+        <p id="symbol-create-context" class="symbol-create-context"></p>
+        <p id="symbol-create-error" class="symbol-create-error" role="alert" hidden></p>
+
+        <section id="symbol-create-area-step" class="symbol-create-step">
+          <div class="symbol-create-step-heading"><div><strong>1. Ajuste a área útil</strong><small>O recorte será salvo como imagem de referência do item. Ctrl + rolagem amplia no cursor.</small></div><div class="symbol-crop-zoom"><button id="symbol-crop-zoom-out" type="button" aria-label="Afastar recorte">−</button><span id="symbol-crop-zoom-level">3×</span><button id="symbol-crop-zoom-in" type="button" aria-label="Ampliar recorte">+</button></div></div>
+          <div id="symbol-crop-stage" class="symbol-crop-stage" aria-label="Ajuste a área de referência"><div id="symbol-crop-page-wrap" class="symbol-crop-page-wrap"><img id="symbol-crop-page" alt="Prancha da análise"><div id="symbol-crop-selection" class="symbol-crop-selection" role="group" aria-label="Área selecionada"><button type="button" data-symbol-crop-handle="nw" aria-label="Ajustar canto superior esquerdo"></button><button type="button" data-symbol-crop-handle="n" aria-label="Ajustar borda superior"></button><button type="button" data-symbol-crop-handle="ne" aria-label="Ajustar canto superior direito"></button><button type="button" data-symbol-crop-handle="e" aria-label="Ajustar borda direita"></button><button type="button" data-symbol-crop-handle="se" aria-label="Ajustar canto inferior direito"></button><button type="button" data-symbol-crop-handle="s" aria-label="Ajustar borda inferior"></button><button type="button" data-symbol-crop-handle="sw" aria-label="Ajustar canto inferior esquerdo"></button><button type="button" data-symbol-crop-handle="w" aria-label="Ajustar borda esquerda"></button></div></div></div>
+          <div class="symbol-crop-preview"><canvas id="symbol-crop-preview" aria-label="Prévia do recorte selecionado"></canvas><div><strong>Prévia do recorte</strong><small id="symbol-crop-size">Ajuste a moldura para incluir somente o símbolo.</small></div></div>
+          <p class="field-hint">Este recorte vai para o Muse sugerir os campos e fica como referência visual na biblioteca. O Jev recebe somente o texto revisado. As sugestões ficam em rascunho até você salvar.</p>
+          <div class="modal-actions symbol-create-actions"><button id="symbol-create-manual" class="secondary-button" type="button">Preencher sem IA</button><button id="symbol-create-read-image" class="primary-button" type="button">Ler recorte e sugerir campos <span aria-hidden="true">→</span></button></div>
+        </section>
+
+        <section id="symbol-create-fields-step" class="symbol-create-step" hidden>
+          <div class="symbol-create-step-heading"><div><strong>2. Revise o cadastro</strong><small id="symbol-create-draft-status">Confira e corrija todas as sugestões antes de salvar.</small></div><button id="symbol-create-back" class="secondary-button" type="button">Voltar ao recorte</button></div>
+          <div class="symbol-create-fields">
+            <label for="symbol-create-name">Nome do item<input id="symbol-create-name" name="name" maxlength="160" required></label>
+            <label for="symbol-create-category">Categoria<input id="symbol-create-category" name="category" list="symbol-create-categories" maxlength="120" required><datalist id="symbol-create-categories"></datalist></label>
+            <label class="field-wide" for="symbol-create-description">Significado e uso<textarea id="symbol-create-description" name="description" maxlength="4000" rows="3" required></textarea><small>Confirme o significado. A IA pode não conseguir inferi-lo somente pelo desenho.</small></label>
+            <fieldset class="symbol-create-visual-profile">
+              <legend>Descrição visual em camadas <small>Registre o que é observável; campo vazio não significa ausência.</small></legend>
+              <label for="symbol-create-global">Grandes formas e composição<textarea id="symbol-create-global" rows="2" placeholder="Silhueta externa e partes que compõem o símbolo"></textarea></label>
+              <div class="symbol-create-visual-row">
+                <label for="symbol-create-colors">Cores<input id="symbol-create-colors" placeholder="Uma cor por linha"></label>
+                <label for="symbol-create-appearance">Preenchimento e textura<textarea id="symbol-create-appearance" rows="2" placeholder="Sólido, vazado, hachurado…"></textarea></label>
+              </div>
+              <label for="symbol-create-line-style">Estilo dos traços<input id="symbol-create-line-style" placeholder="Contínuo, tracejado, duplo…"></label>
+              <label for="symbol-create-details">Formas específicas e relações<textarea id="symbol-create-details" rows="2" placeholder="Detalhes internos e posição relativa"></textarea></label>
+            </fieldset>
+            <input id="symbol-create-visual" type="hidden" name="visualDescription">
+            <input id="symbol-create-visual-profile" type="hidden" name="visualProfile">
+            <label class="field-wide" for="symbol-create-aliases">Apelidos e códigos<input id="symbol-create-aliases" name="aliases" maxlength="2000"><small>Separe por vírgula ou linha.</small></label>
+            <div class="symbol-create-field-row"><label for="symbol-create-unit">Unidade<input id="symbol-create-unit" name="unit" maxlength="24" value="un" required></label><label for="symbol-create-measurement">Tipo de medição<select id="symbol-create-measurement" name="measurementType"><option value="point">Ponto</option><option value="line_area">Linha ou área</option></select></label></div>
+          </div>
+          <p class="field-hint">O símbolo será salvo como uma nova entrada v1 na biblioteca, com o recorte como referência, e vinculado a esta ocorrência.</p>
+          <div class="modal-actions symbol-create-actions"><button id="symbol-create-cancel" class="secondary-button" type="button">Cancelar</button><button id="symbol-create-save" class="primary-button" type="submit">Salvar item e ocorrência</button></div>
+        </section>
       </form>
     </dialog>
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>

@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
-import { Catalog, CatalogItem } from "./types";
+import { Catalog, CatalogItem } from "../domain/types";
+import { parseVisualProfile, visualProfileFromCuratedText } from "../domain/visual-description";
 
 export const normalizeText = (value: string): string =>
   value
@@ -15,7 +16,13 @@ export async function loadCatalog(filename: string): Promise<Catalog> {
   if (!parsed.version || !Array.isArray(parsed.items) || parsed.items.length === 0) {
     throw new Error("Catalog is empty or invalid");
   }
-  return parsed;
+  return {
+    ...parsed,
+    items: parsed.items.map((item) => ({
+      ...item,
+      visualProfile: parseVisualProfile(item.visualProfile) || visualProfileFromCuratedText(item.visualDescription)
+    }))
+  };
 }
 
 export function catalogItemSearchText(item: CatalogItem): string[] {

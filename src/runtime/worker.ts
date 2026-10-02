@@ -1,12 +1,12 @@
-import path from "node:path";
 import { Pool } from "pg";
-import { loadCatalog } from "./catalog";
-import { config } from "./config";
-import { ensurePostgresDatabase } from "./postgres-database";
-import { PostgresRepository } from "./postgres-repository";
-import { createDispatcher } from "./queue";
-import { Storage } from "./storage";
-import { createLogger } from "./logger";
+import { loadCatalog } from "../infrastructure/catalog";
+import { config } from "../config/index";
+import { ensurePostgresDatabase } from "../infrastructure/persistence/postgres-database";
+import { PostgresRepository } from "../infrastructure/persistence/postgres-repository";
+import { createDispatcher } from "../infrastructure/queue";
+import { Storage } from "../infrastructure/storage";
+import { createLogger } from "../infrastructure/logger";
+import { loadRuntimeConfig } from "../application/settings/runtime-settings";
 
 async function main(): Promise<void> {
   if (!config.databaseUrl || !config.redisUrl) throw new Error("O worker separado precisa de DATABASE_URL e REDIS_URL");
@@ -16,8 +16,10 @@ async function main(): Promise<void> {
   await storage.init();
   await ensurePostgresDatabase(config.databaseUrl, config.postgresAdminDatabase);
   const postgres = new PostgresRepository(new Pool({ connectionString: config.databaseUrl }), catalog);
-  await postgres.initialize(path.resolve(process.cwd(), "migrations/001_initial.sql"));
-  const dispatcher = await createDispatcher(postgres, storage, catalog, { ...config, runEmbeddedWorker: true }, logger);
+  await postgres.initialize();
+  const getRuntimeConfig = () => loadRuntimeConfig(config, postgres, config.settingsEncryptionKey);
+  await getRuntimeConfig();
+  const dispatcher = await createDispatcher(postgres, storage, catalog, { ...config, runEmbeddedWorker: true }, logger, getRuntimeConfig);
   logger.info("worker_ready");
   const close = async (): Promise<void> => { await dispatcher.close(); await postgres.close(); };
   process.once("SIGINT", () => void close());

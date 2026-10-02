@@ -1,5 +1,5 @@
-import { catalogItemById } from "./catalog";
-import { AnalysisCandidate, AnalysisRecord, Catalog, Finding, Sheet } from "./types";
+import { catalogItemById } from "../infrastructure/catalog";
+import { AnalysisCandidate, AnalysisRecord, Catalog, Finding, Sheet } from "../domain/types";
 
 type ReportInput = {
   analysis: AnalysisRecord;
@@ -50,8 +50,8 @@ export function buildCsv(input: ReportInput): string {
     const total = item.measurementType === "point" ? all.filter((finding) => finding.reviewStatus !== "rejected").length : "";
     const observation = item.measurementType === "line_area"
       ? "Item linear/área: medir ou validar manualmente; o sistema não converteu em metros ou m²."
-      : all.length === 0
-        ? "Nenhuma ocorrência sugerida no conjunto revisado."
+        : all.length === 0
+        ? "Nenhuma ocorrência sugerida no conjunto analisado."
         : isApproved
           ? "Quantidade baseada nas ocorrências aceitas/corrigidas."
         : "Pré-contagem inclui ocorrências aceitas automaticamente e sugestões não rejeitadas; revise as pendências antes de aprovar.";
@@ -64,7 +64,7 @@ export function buildCsv(input: ReportInput): string {
   }
 
   if (input.activeItemIds.length === 0) {
-    rows.push(["ALERTA", "", "Escopo não identificado", "", "", "", "", "", "", "REVISAR", "baixa", "A legenda da planta não foi associada ao catálogo IT4."]);
+    rows.push(["ALERTA", "", "Legenda não associada", "", "", "", "", "", "", "CONTEXTO", "", "A legenda do projeto não foi associada ao catálogo IT4; sua ausência não bloqueia a análise da planta."]);
   }
   const pendingCandidates = (input.candidates || []).filter((candidate) => candidate.status === "unclassified" || candidate.status === "ambiguous");
   if (pendingCandidates.length > 0) {
@@ -85,14 +85,14 @@ export function buildMarkdown(input: ReportInput): string {
     `- **Arquivo:** ${input.analysis.originalFilename}`,
     `- **Status:** ${input.analysis.status === "approved" ? "Aprovado para uso interno" : "Rascunho — requer conferência"}`,
     `- **Gerado em:** ${new Date().toLocaleString("pt-BR")}`,
-    `- **Catálogo:** ${input.catalog.version} (IT4 + legenda da planta)`,
+    `- **Catálogo:** ${input.catalog.version} (IT4; legenda do projeto como contexto auxiliar)`,
     `- **Provedor:** ${input.provider}`,
     "",
     "## Resumo",
     "",
     `- Pranchas classificadas como planta: **${planSheets.length}**`,
-    `- Itens no escopo (legenda + conferência manual): **${itemIds.length}**`,
-    `- Itens identificados diretamente na legenda: **${input.activeItemIds.length}**`,
+    `- Itens apresentados no relatório: **${itemIds.length}**`,
+    `- Itens reconhecidos na legenda de referência: **${input.activeItemIds.length}**`,
     `- Ocorrências atuais: **${current.length}**`,
     `- Ocorrências aceitas/corrigidas: **${accepted.length}**`,
     `- Ocorrências pendentes de conferência: **${pending.length}**`,
@@ -105,9 +105,9 @@ export function buildMarkdown(input: ReportInput): string {
     "2. A legenda da própria planta foi comparada com o catálogo de símbolos da IT4; rótulos vetoriais são priorizados e, quando disponível, o OCR examina a página e uma camada vermelha ampliada para recuperar códigos pequenos.",
     "3. A cor vermelha foi usada como pista principal e o verde saturado como pista secundária da camada de segurança contra incêndio, nunca como identificação isolada do item.",
     input.provider.includes("+jev")
-      ? "4. A camada colorida foi separada em candidatos individuais. Vetores visuais locais ranquearam os itens ativos pela legenda da própria planta; Jev recebeu os códigos, metadados e similaridades em estado estruturado, sem imagens, e classificou cada candidato."
+      ? "4. A camada colorida foi separada em candidatos individuais. Jev recebeu a ficha textual, metadados e similaridades em estado estruturado, sem imagens, e comparou cada candidato com opções IT4 compatíveis. A legenda do projeto é contexto auxiliar e não restringe a lista de opções."
       : input.provider.includes("muse")
-        ? "4. A camada colorida da planta foi separada em candidatos individuais em alta resolução; cada rótulo codificado recebe sua própria ficha mesmo quando compartilha uma região com outro símbolo. Cada candidato recebeu contexto e detalhe ampliado, a posição ficou presa ao detector local e Muse Spark 1.3 classificou cada candidato usando a legenda do projeto."
+        ? "4. A camada colorida da planta foi separada em candidatos individuais em alta resolução; cada rótulo codificado recebe sua própria ficha mesmo quando compartilha uma região com outro símbolo. Cada candidato recebeu contexto e detalhe ampliado, a posição ficou presa ao detector local e Muse Spark 1.3 comparou cada candidato com as opções compatíveis da IT4. A legenda do projeto é apenas uma referência auxiliar quando disponível."
         : "4. A camada colorida da planta foi separada em candidatos individuais e mantida para conferência; posições vêm do detector local e os candidatos sem classificador permanecem fora da quantificação automática.",
     input.analysis.status === "approved"
       ? "5. O total aprovado foi calculado no servidor a partir das ocorrências aceitas ou corrigidas; o modelo não informa o total diretamente."

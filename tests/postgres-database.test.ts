@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { databaseNameFromConnectionString, quoteIdentifier } from "../src/postgres-database";
+import { databaseNameFromConnectionString, quoteIdentifier } from "../src/infrastructure/persistence/postgres-database";
 
 describe("bootstrap do PostgreSQL", () => {
   it("lê nomes de banco com caracteres codificados sem expor a URL", () => {

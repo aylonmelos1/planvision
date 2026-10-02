@@ -1,15 +1,15 @@
-import path from "node:path";
 import { Pool } from "pg";
-import { loadCatalog } from "./catalog";
-import { config } from "./config";
-import { MemoryRepository } from "./memory-repository";
-import { PostgresRepository } from "./postgres-repository";
-import { ensurePostgresDatabase } from "./postgres-database";
-import { createDispatcher } from "./queue";
-import { createApp } from "./server";
-import { Storage } from "./storage";
-import { AnalysisRepository, Catalog } from "./types";
-import { createLogger } from "./logger";
+import { loadCatalog } from "../infrastructure/catalog";
+import { config } from "../config/index";
+import { MemoryRepository } from "../infrastructure/persistence/memory-repository";
+import { PostgresRepository } from "../infrastructure/persistence/postgres-repository";
+import { ensurePostgresDatabase } from "../infrastructure/persistence/postgres-database";
+import { createDispatcher } from "../infrastructure/queue";
+import { createApp } from "../interfaces/http/server";
+import { Storage } from "../infrastructure/storage";
+import { AnalysisRepository, Catalog } from "../domain/types";
+import { createLogger } from "../infrastructure/logger";
+import { loadRuntimeConfig } from "../application/settings/runtime-settings";
 
 async function main(): Promise<void> {
   const logger = createLogger("planvision");
@@ -23,7 +23,7 @@ async function main(): Promise<void> {
     await ensurePostgresDatabase(config.databaseUrl, config.postgresAdminDatabase);
     const pool = new Pool({ connectionString: config.databaseUrl });
     const postgres = new PostgresRepository(pool, catalog);
-    await postgres.initialize(path.resolve(process.cwd(), "migrations/001_initial.sql"));
+    await postgres.initialize();
     repo = postgres;
     closeRepository = () => postgres.close();
     logger.info("database_ready");
@@ -32,8 +32,10 @@ async function main(): Promise<void> {
     logger.warn("database_disabled", "Usando memória local; os resultados serão perdidos ao reiniciar o servidor");
   }
 
-  const dispatcher = await createDispatcher(repo, storage, catalog, config, logger);
-  const app = createApp({ repo, storage, catalog, enqueue: dispatcher.enqueue, logger, singleUserPassword: config.singleUserPassword, maxUploadBytes: config.maxUploadBytes });
+  const getRuntimeConfig = () => loadRuntimeConfig(config, repo, config.settingsEncryptionKey);
+  await getRuntimeConfig();
+  const dispatcher = await createDispatcher(repo, storage, catalog, config, logger, getRuntimeConfig);
+  const app = createApp({ repo, storage, catalog, enqueue: dispatcher.enqueue, logger, singleUserPassword: config.singleUserPassword, adminPassword: config.adminPassword, maxUploadBytes: config.maxUploadBytes, muse: config.muse, runtimeConfig: config, getRuntimeConfig, databaseSettingsEnabled: Boolean(config.databaseUrl) });
   const server = app.listen(config.port, config.host, () => logger.info("server_ready", { address: `http://${config.host}:${config.port}` }));
 
   const shutdown = async (): Promise<void> => {

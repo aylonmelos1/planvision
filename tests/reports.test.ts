@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildCsv, buildMarkdown } from "../src/reports";
-import { MemoryRepository } from "../src/memory-repository";
+import { buildCsv, buildMarkdown } from "../src/application/reports";
+import { MemoryRepository } from "../src/infrastructure/persistence/memory-repository";
 import { catalog, output } from "./fixtures";
 import { randomUUID } from "node:crypto";
 

@@ -1,4 +1,4 @@
-import { Catalog, PipelineOutput } from "../src/types";
+import { Catalog, PipelineOutput } from "../src/domain/types";
 
 export const catalog: Catalog = {
   version: "test-catalog",

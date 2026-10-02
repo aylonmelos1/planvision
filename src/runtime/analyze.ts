@@ -1,12 +1,12 @@
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { loadCatalog } from "./catalog";
-import { config } from "./config";
-import { MemoryRepository } from "./memory-repository";
-import { runAnalysis } from "./pipeline";
-import { Storage } from "./storage";
-import { createLogger } from "./logger";
+import { loadCatalog } from "../infrastructure/catalog";
+import { config } from "../config/index";
+import { MemoryRepository } from "../infrastructure/persistence/memory-repository";
+import { runAnalysis } from "../application/analysis/pipeline";
+import { Storage } from "../infrastructure/storage";
+import { createLogger } from "../infrastructure/logger";
 
 async function main(): Promise<void> {
   const input = process.argv[2];

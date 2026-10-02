@@ -25,11 +25,18 @@
     pan: null,
     drag: null,
     didPan: false,
+    addOccurrenceDraft: null,
     resizeFindingId: null,
     resizeDraft: null,
     resizeSession: null,
     history: { canUndo: false, canRedo: false, undoLabel: null, redoLabel: null, busy: false },
-    sidebar: { document: false, review: false }
+    sidebar: { document: false, review: false },
+    symbolCreate: null,
+    fullscreenFallback: false,
+    fullscreenPreviousDocumentCollapsed: null,
+    fullscreenPreviousReviewCollapsed: null,
+    fullscreenToastParent: null,
+    fullscreenToastNextSibling: null
   };
 
   const $ = (selector) => document.querySelector(selector);
@@ -277,11 +284,94 @@
     setSidebar("review", state.sidebar.review, false);
   }
 
+  function updateFullscreenButton() {
+    const active = document.fullscreenElement === workspace || state.fullscreenFallback;
+    const button = byId("viewer-fullscreen-button");
+    button.setAttribute("aria-pressed", String(active));
+    button.setAttribute("aria-label", active ? "Sair da tela inteira" : "Abrir planta em tela inteira");
+    button.title = active ? "Sair da tela inteira" : "Abrir planta em tela inteira";
+    byId("viewer-fullscreen-label").textContent = active ? "Sair" : "Tela inteira";
+  }
+
+  function restoreSidebarsAfterFullscreen() {
+    if (state.fullscreenPreviousDocumentCollapsed !== null) {
+      setSidebar("document", state.fullscreenPreviousDocumentCollapsed, false);
+      state.fullscreenPreviousDocumentCollapsed = null;
+    }
+    if (state.fullscreenPreviousReviewCollapsed !== null) {
+      setSidebar("review", state.fullscreenPreviousReviewCollapsed, false);
+      state.fullscreenPreviousReviewCollapsed = null;
+    }
+  }
+
+  function moveToastIntoFullscreen() {
+    const toast = byId("toast");
+    if (!state.fullscreenToastParent && toast.parentNode !== workspace) {
+      state.fullscreenToastParent = toast.parentNode;
+      state.fullscreenToastNextSibling = toast.nextSibling;
+      workspace.append(toast);
+    }
+  }
+
+  function restoreToastAfterFullscreen() {
+    const parent = state.fullscreenToastParent;
+    if (!parent) return;
+    const nextSibling = state.fullscreenToastNextSibling?.parentNode === parent ? state.fullscreenToastNextSibling : null;
+    parent.insertBefore(byId("toast"), nextSibling);
+    state.fullscreenToastParent = null;
+    state.fullscreenToastNextSibling = null;
+  }
+
+  function refreshViewerAfterFullscreen() {
+    requestAnimationFrame(() => {
+      applyZoom();
+      if (state.currentSheetId) positionMarkerLayer();
+    });
+  }
+
+  function exitFullscreenFallback() {
+    state.fullscreenFallback = false;
+    workspace.classList.remove("workspace-fullscreen");
+    document.body.classList.remove("workspace-fullscreen-open");
+    restoreSidebarsAfterFullscreen();
+    restoreToastAfterFullscreen();
+    updateFullscreenButton();
+    refreshViewerAfterFullscreen();
+  }
+
+  async function toggleWorkspaceFullscreen() {
+    if (state.fullscreenFallback) {
+      exitFullscreenFallback();
+      return;
+    }
+    if (document.fullscreenElement === workspace) {
+      try { await document.exitFullscreen(); } catch { /* o evento fullscreenchange mantém a tela sincronizada */ }
+      return;
+    }
+
+    state.fullscreenPreviousDocumentCollapsed = state.sidebar.document;
+    state.fullscreenPreviousReviewCollapsed = state.sidebar.review;
+    if (!state.sidebar.document) setSidebar("document", true, false);
+    if (state.sidebar.review) setSidebar("review", false, false);
+    moveToastIntoFullscreen();
+    workspace.classList.add("workspace-fullscreen");
+    try {
+      if (typeof workspace.requestFullscreen !== "function") throw new Error("Fullscreen API indisponível");
+      await workspace.requestFullscreen();
+    } catch {
+      state.fullscreenFallback = true;
+      document.body.classList.add("workspace-fullscreen-open");
+    }
+    updateFullscreenButton();
+    refreshViewerAfterFullscreen();
+  }
+
   function statusInfo(status) {
     return ({ queued: ["Na fila", "QUE NA FILA", "status-queued"], inspecting: ["Lendo PDF", "LENDO PDF", "status-inspecting"], detecting: ["Encontrando símbolos", "LOCALIZANDO SÍMBOLOS", "status-detecting"], validating: ["Preparando revisão", "PREPARANDO REVISÃO", "status-validating"], ready_for_review: ["Pronto para conferir", "PRONTO PARA CONFERÊNCIA", "status-ready"], approved: ["Aprovado", "APROVADO", "status-approved"], failed: ["Falhou", "ATENÇÃO", "status-failed"] })[status] || [status, "ANÁLISE", "status-queued"];
   }
 
   function backgroundDescription(analysis) {
+    if (analysis.status === "unavailable") return ["Não foi possível atualizar agora", "O registro continua salvo; clique para tentar abrir novamente."];
     const [label] = statusInfo(analysis.status);
     if (processingStatuses.includes(analysis.status)) return [`${label} em segundo plano`, `${analysis.progressStage} · você pode voltar quando estiver pronto.`];
     if (analysis.status === "ready_for_review") return ["Pronta para conferência", "Abra para revisar as marcações antes de aprovar."];
@@ -298,7 +388,10 @@
     if (!ids.length) { card.hidden = true; list.innerHTML = ""; return; }
     const records = (await Promise.all(ids.slice(0, 5).map(async (id) => {
       try { return (await request(`/api/v1/analyses/${id}`)).analysis; }
-      catch { forgetAnalysis(id); return null; }
+      catch (error) {
+        if (error instanceof ApiError && error.status === 404) { forgetAnalysis(id); return null; }
+        return { id, name: "Análise salva", status: "unavailable" };
+      }
     }))).filter(Boolean);
     if (startScreen.hidden) return;
     if (!records.length) { card.hidden = true; list.innerHTML = ""; return; }
@@ -332,15 +425,174 @@
     rememberAnalysis(id);
     showWork();
     try {
-      await loadCatalog();
       await reloadData();
     } catch (error) {
-      forgetAnalysis(id);
       state.analysisId = null;
       state.analysis = null;
       showStart();
-      showToast(error.message || "Não foi possível reabrir esta análise.");
+      showToast(`A análise continua salva em Recentes. ${error.message || "Não foi possível reabri-la agora."}`);
     }
+  }
+
+  function formatShortDuration(milliseconds) {
+    const seconds = Math.max(0, Math.floor(milliseconds / 1000));
+    if (seconds < 60) return `${seconds}s`;
+    const minutes = Math.floor(seconds / 60);
+    if (minutes < 60) return `${minutes}min ${String(seconds % 60).padStart(2, "0")}s`;
+    return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}min`;
+  }
+
+  function analysisProgressView(analysis) {
+    const events = state.traceEvents || [];
+    const stageEvent = [...events].reverse().find((event) => event.event === "analysis_progress");
+    const stage = String(analysis.progressStage || stageEvent?.stage || "");
+    const stageKey = stage.toLocaleLowerCase("pt-BR");
+    const hasEvent = (...names) => events.some((event) => names.includes(event.event));
+    const hasPageLayout = hasEvent("muse_page_layout_stage_started", "muse_page_layout_started", "muse_page_layout_completed", "muse_page_layout_uncertain", "muse_page_layout_failed");
+    const hasMuseDescription = hasEvent("muse_visual_description_batch_started", "muse_visual_description_batch_completed", "muse_visual_description_batch_failed", "muse_visual_descriptions_completed");
+    const hasLegacyMuse = hasEvent("muse_page_started", "muse_batch_started", "muse_batch_heartbeat", "muse_batch_completed", "muse_page_completed", "muse_legacy_fallback_started", "muse_legacy_fallback_completed", "muse_legacy_fallback_failed");
+    const hasJev = hasEvent("jev_page_started", "jev_batch_started", "jev_batch_heartbeat", "jev_batch_completed", "jev_retry_batch_started", "jev_retry_batch_completed");
+    const completed = ["ready_for_review", "approved"].includes(analysis.status);
+    let phase = "queued";
+    let activeStep = 0;
+
+    if (completed) {
+      phase = "ready";
+      activeStep = 6;
+    } else if (analysis.status === "failed") {
+      phase = "failed";
+      if (stageKey.includes("muse") && /(delimit|separ|mape|regi[oõ]es|p[aá]gina inteira)/.test(stageKey)) activeStep = 2;
+      else if (stageKey.includes("muse")) activeStep = 3;
+      else if (stageKey.includes("jev") && (hasJev || /avaliou|reavaliando|lote/.test(stageKey))) activeStep = 4;
+      else if (stageKey.includes("jev")) activeStep = 2;
+      else if (stageKey.includes("pdf") || stageKey.includes("prancha")) activeStep = 1;
+      else activeStep = 0;
+    } else if (analysis.status === "validating") {
+      phase = "review";
+      activeStep = 5;
+    } else if (analysis.status === "detecting") {
+      if (stageKey.includes("muse") && /(delimit|separ|mape|regi[oõ]es|p[aá]gina inteira)/.test(stageKey)) {
+        phase = "layout";
+        activeStep = 2;
+      } else if (stageKey.includes("muse") || stageKey.includes("comparando evidências visuais")) {
+        phase = "muse";
+        activeStep = 3;
+      } else if (stageKey.includes("jev") && (hasJev || /avaliou|reavaliando|lote/.test(stageKey))) {
+        phase = "jev";
+        activeStep = 4;
+      } else if (stageKey.includes("jev")) {
+        phase = "context";
+        activeStep = 2;
+      } else {
+        phase = "pdf";
+        activeStep = 1;
+      }
+    } else if (analysis.status === "inspecting") {
+      phase = "pdf";
+      activeStep = 1;
+    }
+
+    const inspection = [...events].reverse().find((event) => event.event === "pdf_inspection_completed");
+    const museDescriptions = [...events].reverse().find((event) => event.event === "muse_visual_descriptions_completed");
+    const layoutCompletions = events.filter((event) => event.event === "muse_page_layout_completed").length;
+    const layoutAttempts = events.filter((event) => ["muse_page_layout_completed", "muse_page_layout_uncertain", "muse_page_layout_failed"].includes(event.event)).length;
+    const pages = Number(inspection?.pages || 0);
+    const candidates = Number(inspection?.candidates || 0);
+    const skippedLayout = activeStep > 2 && !hasPageLayout;
+    const skippedMuse = activeStep >= 4 && !hasMuseDescription && !hasLegacyMuse;
+    const skippedJev = completed && !hasJev;
+    const layoutDone = layoutCompletions > 0
+      ? `${layoutCompletions} página(s) com áreas delimitadas`
+      : layoutAttempts > 0 ? `${layoutAttempts} página(s) analisada(s); áreas incertas mantidas para revisão` : "Planta separada das áreas informativas";
+    const museDone = museDescriptions
+      ? `${Number(museDescriptions.described || 0)}/${Number(museDescriptions.requested || 0)} descrições geradas`
+      : "Descrição visual concluída";
+    const steps = [
+      { title: "PDF recebido", number: "1", done: "Arquivo preservado", current: "Arquivo na fila do processamento." },
+      { title: "Leitura local", number: "2", done: `${pages || "Pranchas"}${pages ? ` prancha(s) · ${candidates} candidato(s)` : " e candidatos preparados"}`, current: "Leitor local extraindo estrutura, texto e geometria da planta." },
+      { title: "Delimitar áreas", number: "3", done: layoutDone, current: "Muse identifica planta, legenda, detalhes e informações sem presumir a posição na folha." },
+      { title: "Descrição Muse", number: "4", done: museDone, current: "Muse descreve forma global, cor, textura e detalhes observáveis." },
+      { title: "Decisão Jev", number: "5", done: "Decisões por candidato", current: "Jev compara cada ficha com os significados da biblioteca." },
+      { title: "Conferência", number: "✓", done: "Resultado disponível", current: "Validando marcações e preparando a tela de conferência." }
+    ];
+
+    const list = byId("analysis-steps");
+    if (list) {
+      list.innerHTML = steps.map((step, index) => {
+        const isSkipped = (index === 2 && skippedLayout) || (index === 3 && skippedMuse) || (index === 4 && skippedJev);
+        const isCurrent = index === activeStep && !completed;
+        const isComplete = completed || (index < activeStep && !isSkipped);
+        const className = isCurrent ? "is-current" : isSkipped ? "is-skipped" : isComplete ? "is-complete" : "";
+        const detail = isSkipped
+          ? "Etapa não executada"
+          : isCurrent && index === activeStep
+            ? index === 1 && analysis.status === "inspecting"
+              ? "Lendo páginas e geometrias"
+              : index === 2 && (stageKey.includes("jev") || stageKey.includes("muse"))
+                ? stage
+                : index === 3 && stageKey.includes("muse")
+                  ? stage
+                  : index === 4 && stageKey.includes("jev")
+                    ? stage
+                    : step.current
+            : isComplete
+              ? step.done
+              : "Aguardando etapa anterior";
+        return `<li class="analysis-step ${className}"${isCurrent ? ' aria-current="step"' : ""}><span class="analysis-step-marker" aria-hidden="true">${isComplete ? "✓" : step.number}</span><span class="analysis-step-copy"><strong>${escapeHtml(step.title)}</strong><small title="${escapeAttr(detail)}">${escapeHtml(detail)}</small></span></li>`;
+      }).join("");
+    }
+
+    let narrative = "O PDF está na fila e será processado em segundo plano.";
+    if (analysis.status === "inspecting") {
+      narrative = "O leitor local está examinando as páginas e extraindo texto e geometria vetorial. Muse e Jev entram depois que essa leitura terminar.";
+    } else if (analysis.status === "detecting" && activeStep === 2) {
+      narrative = `Muse está analisando a página inteira para separar plantas, legendas, detalhes e áreas informativas. ${stage}`;
+    } else if (analysis.status === "detecting" && activeStep === 3) {
+      narrative = `Muse está analisando os candidatos e montando descrições visuais estruturadas. ${stage}`;
+    } else if (analysis.status === "detecting" && activeStep === 4) {
+      narrative = `Jev está comparando as evidências descritas com os significados cadastrados na biblioteca. ${stage}`;
+    } else if (analysis.status === "detecting") {
+      narrative = `O sistema está localizando e organizando evidências visuais. ${stage}`;
+    } else if (analysis.status === "validating") {
+      narrative = "As decisões estão sendo organizadas em marcações revisáveis e no resultado da análise.";
+    } else if (completed) {
+      narrative = analysis.status === "approved" ? "A análise foi aprovada e os relatórios estão liberados." : "A conferência está pronta. Revise as marcações antes de aprovar.";
+    } else if (analysis.status === "failed") {
+      narrative = "A análise foi interrompida. Consulte o último estágio concluído e o detalhe do erro abaixo.";
+    }
+
+    const latest = events[events.length - 1];
+    const latestAt = latest?.timestamp ? new Date(latest.timestamp).getTime() : (state.traceMeta?.lastEventAt ? new Date(state.traceMeta.lastEventAt).getTime() : 0);
+    const signalAge = latestAt ? Math.max(0, Date.now() - latestAt) : null;
+    const signal = processingStatuses.includes(analysis.status)
+      ? signalAge === null ? "Aguardando primeiro sinal" : signalAge < 35000 ? `Worker ativo · há ${formatShortDuration(signalAge)}` : `Último sinal · há ${formatShortDuration(signalAge)}`
+      : completed ? "Etapas concluídas" : "Processamento encerrado";
+    const workerActive = processingStatuses.includes(analysis.status) && signalAge !== null && signalAge < 35000;
+    const startedEvent = events.find((event) => event.event === "analysis_started");
+    const startedAt = startedEvent?.timestamp ? new Date(startedEvent.timestamp).getTime() : new Date(analysis.createdAt).getTime();
+    const elapsed = startedAt ? formatShortDuration(Date.now() - startedAt) : "—";
+    const stageStartedAt = stageEvent?.timestamp ? new Date(stageEvent.timestamp).getTime() : startedAt;
+    const stageElapsed = stageStartedAt ? formatShortDuration(Date.now() - stageStartedAt) : "—";
+    const activity = processingStatuses.includes(analysis.status)
+      ? `${stage} · etapa atual há ${stageElapsed}`
+      : activityMessage(analysis);
+    const sceneCaptions = {
+      queued: "Na fila do worker",
+      pdf: analysis.status === "inspecting" ? "Leitura local da prancha" : "Detecção de símbolos",
+      context: "Preparando evidências",
+      muse: "Muse descrevendo símbolos",
+      jev: "Jev comparando opções",
+      review: "Preparando conferência",
+      ready: "Pronto para conferir",
+      failed: "Processamento interrompido"
+    };
+    const sceneCaption = workerActive
+      ? sceneCaptions[phase]
+      : processingStatuses.includes(analysis.status)
+        ? `${sceneCaptions[phase]} · aguardando sinal`
+        : sceneCaptions[phase];
+
+    return { phase, narrative, signal, elapsed, activity, sceneCaption, running: processingStatuses.includes(analysis.status), workerActive };
   }
 
   function renderAnalysis() {
@@ -354,19 +606,21 @@
     byId("analysis-kicker").textContent = failed ? "ANÁLISE ENCERRADA" : analysis.status === "approved" ? "ANÁLISE CONCLUÍDA" : analysis.status === "ready_for_review" ? "ANÁLISE PRONTA" : "ANÁLISE EM ANDAMENTO";
     byId("analysis-file").textContent = `${analysis.originalFilename} · criada em ${new Date(analysis.createdAt).toLocaleString("pt-BR")}`;
     const badge = byId("analysis-status"); badge.textContent = info[0]; badge.className = `status-badge ${info[2]}`;
-    byId("progress-kicker").textContent = info[1];
     byId("progress-stage").textContent = analysis.progressStage;
     byId("progress-percent").textContent = failed ? "Interrompida" : `${percent}%`;
     byId("progress-bar").style.width = `${percent}%`;
-    byId("progress-help").textContent = analysis.status === "ready_for_review"
-      ? "As marcações estão prontas. Confira os itens pendentes antes de aprovar."
-      : analysis.status === "approved"
-        ? "Relatórios liberados para download."
-        : failed
-          ? "O processamento foi interrompido. O PDF original foi preservado."
-          : "Você pode sair desta tela: a análise continua no servidor e ficará disponível para voltar depois.";
-    byId("progress-activity").textContent = activityMessage(analysis);
-    const traceNeedsAttention = state.traceEvents.some((event) => ["jev_skipped_no_visual_vectors", "jev_batch_failed", "jev_retry_batch_failed", "jev_page_failed", "queue_job_stalled"].includes(event.event));
+    const progressView = analysisProgressView(analysis);
+    const progressCard = byId("progress-card");
+    progressCard.dataset.progressPhase = progressView.phase;
+    progressCard.classList.toggle("is-running", progressView.workerActive);
+    byId("progress-scene-caption").textContent = progressView.sceneCaption;
+    byId("progress-help").textContent = progressView.narrative;
+    byId("progress-activity").textContent = progressView.activity;
+    byId("progress-live-state").textContent = progressView.workerActive ? "WORKER ATIVO" : progressView.running ? "AGUARDANDO NOVO SINAL" : complete ? "ETAPAS CONCLUÍDAS" : failed ? "PROCESSAMENTO ENCERRADO" : "AGUARDANDO O WORKER";
+    byId("progress-elapsed").textContent = `Tempo de análise: ${progressView.elapsed}`;
+    byId("progress-signal").textContent = progressView.signal;
+    byId("progress-track").classList.toggle("is-active", progressView.workerActive);
+    const traceNeedsAttention = state.traceEvents.some((event) => ["jev_skipped_no_visual_vectors", "jev_skipped_no_eligible_candidates", "jev_batch_failed", "jev_retry_batch_failed", "jev_page_failed", "queue_job_stalled"].includes(event.event));
     if (state.traceAutoOpenedForAnalysisId !== state.analysisId) {
       if (processing || traceNeedsAttention) byId("trace-panel").open = true;
       state.traceAutoOpenedForAnalysisId = state.analysisId;
@@ -374,7 +628,7 @@
     byId("trace-summary").textContent = processing
       ? "Acompanhe as etapas, os lotes e a atividade do worker."
       : "Confira quais etapas e classificadores foram executados.";
-    byId("progress-card").classList.toggle("is-stale", processing && state.traceMeta?.lastEventAt && Date.now() - new Date(state.traceMeta.lastEventAt).getTime() >= 120000);
+    byId("progress-card").classList.toggle("is-stale", processing && !progressView.workerActive && Boolean(state.traceMeta?.lastEventAt));
     byId("progress-card").classList.toggle("is-failed", failed);
     byId("approve-button").hidden = !["ready_for_review"].includes(analysis.status);
     byId("continue-later-button").hidden = !state.analysisId || failed;
@@ -435,7 +689,8 @@
   function currentFindings() { return state.findings.filter((finding) => finding.sheetId === state.currentSheetId); }
   function currentCandidates() { return state.candidates.filter((candidate) => candidate.sheetId === state.currentSheetId); }
 
-  const zoomSteps = [1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 15];
+  const zoomSteps = [1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 15, 18, 22, 26, 30];
+  const symbolCropZoomSteps = [1, 1.5, 2, 3, 4, 6, 8, 10, 12, 15, 18, 22, 26, 30];
 
   function viewerFitSize() {
     const stage = byId("viewer-stage");
@@ -545,13 +800,14 @@
     setZoom(zoomSteps[nextIndex], pointer);
   }
 
-  async function renderViewer() {
+  async function renderViewer({ preserveView = false } = {}) {
     const sheet = currentSheet(); const image = byId("sheet-image"); const empty = byId("viewer-empty");
-    if (!sheet) { image.hidden = true; empty.hidden = false; state.zoom = 1; state.pan = null; applyZoom(); byId("marker-layer").innerHTML = ""; return; }
+    if (!sheet) { image.hidden = true; empty.hidden = false; image.dataset.sheetId = ""; state.zoom = 1; state.pan = null; applyZoom(); byId("marker-layer").innerHTML = ""; return; }
     empty.hidden = true; image.hidden = false; byId("current-sheet-label").textContent = `PRANCHA ${sheet.pageNumber}`; byId("current-sheet-name").textContent = sheet.name || `Página ${sheet.pageNumber}`;
-    state.zoom = 1; state.pan = null;
+    const keepView = preserveView && image.dataset.sheetId === sheet.id;
+    if (!keepView) { state.zoom = 1; state.pan = null; }
     applyZoom();
-    await loadImage(image, sheet.previewUrl); applyZoom(); await waitForLayout(); positionMarkerLayer();
+    await loadImage(image, sheet.previewUrl); image.dataset.sheetId = sheet.id; applyZoom(); await waitForLayout(); positionMarkerLayer();
   }
 
   function positionMarkerLayer() {
@@ -577,7 +833,8 @@
     byId("viewer-mode").hidden = true;
     byId("viewer-mode-actions").hidden = true;
     byId("viewer-mode-text").textContent = "";
-    byId("viewer-stage").classList.remove("placement-mode", "resizing");
+    state.addOccurrenceDraft = null;
+    byId("viewer-stage").classList.remove("placement-mode", "resizing", "selecting-occurrence");
   }
 
   function copyBbox(bbox) {
@@ -594,8 +851,78 @@
     };
   }
 
+  function bboxFromPoints(start, end) {
+    return {
+      x: Math.min(start.x, end.x),
+      y: Math.min(start.y, end.y),
+      width: Math.abs(end.x - start.x),
+      height: Math.abs(end.y - start.y),
+      coordinateSpace: "normalized"
+    };
+  }
+
+  function pointOccurrenceBbox(point) {
+    const rect = byId("sheet-image").getBoundingClientRect();
+    const width = Math.min(.024, 28 / Math.max(1, rect.width));
+    const height = Math.min(.024, 28 / Math.max(1, rect.height));
+    return {
+      x: Math.min(1 - width, Math.max(0, point.x - width / 2)),
+      y: Math.min(1 - height, Math.max(0, point.y - height / 2)),
+      width,
+      height,
+      coordinateSpace: "normalized"
+    };
+  }
+
+  function eventIsInsideImage(event) {
+    const image = byId("sheet-image");
+    const rect = image.getBoundingClientRect();
+    return !image.hidden && rect.width > 0 && rect.height > 0 &&
+      event.clientX >= rect.left && event.clientX <= rect.right &&
+      event.clientY >= rect.top && event.clientY <= rect.bottom;
+  }
+
+  function finishAddOccurrenceSelection(event, { canceled = false } = {}) {
+    const draft = state.addOccurrenceDraft;
+    if (!draft || draft.pointerId !== event.pointerId) return;
+    const finalPoint = imagePointFromEvent(event);
+    if (finalPoint) draft.end = finalPoint;
+    viewerStage.releasePointerCapture?.(event.pointerId);
+    viewerStage.classList.remove("selecting-occurrence");
+    state.addOccurrenceDraft = null;
+    renderMarkers();
+    if (canceled || !state.addItemId) return;
+
+    const drawnBox = bboxFromPoints(draft.start, draft.end);
+    const minimumWidth = .0005;
+    const minimumHeight = .0005;
+    const bbox = draft.moved && drawnBox.width >= minimumWidth && drawnBox.height >= minimumHeight
+      ? drawnBox
+      : pointOccurrenceBbox(draft.start);
+    void createManualOccurrence(bbox);
+  }
+
+  async function createManualOccurrence(bbox) {
+    const itemId = state.addItemId;
+    if (!itemId || !state.currentSheetId) return;
+    try {
+      await request(`/api/v1/analyses/${state.analysisId}/findings`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ sheetId: state.currentSheetId, itemId, bbox })
+      });
+      state.addItemId = null;
+      state.moveFindingId = null;
+      clearViewerMode();
+      await reloadData();
+      showToast("Ocorrência adicionada na área selecionada.");
+    } catch (error) {
+      showToast(error.message);
+    }
+  }
+
   function resizeBbox(startBbox, handle, point) {
-    const minimum = .003;
+    const minimum = .0005;
     let left = Math.max(0, Math.min(1, startBbox.x));
     let top = Math.max(0, Math.min(1, startBbox.y));
     let right = Math.max(left, Math.min(1, startBbox.x + startBbox.width));
@@ -684,64 +1011,72 @@
     const resizeOverlay = resizeFinding && state.resizeDraft
       ? `<div class="resize-overlay" data-resize-overlay aria-label="Área da ocorrência em ajuste" style="${resizeBboxStyle(state.resizeDraft)}">${["nw", "n", "ne", "e", "se", "s", "sw", "w"].map((handle) => `<button class="resize-handle ${handle}" type="button" data-resize-handle="${handle}" title="Ajustar ${handle}" aria-label="Ajustar alça ${handle}"></button>`).join("")}</div>`
       : "";
-    layer.innerHTML = `${findingMarkers}${candidateMarkers}${resizeOverlay}`;
+    const occurrenceDraft = state.addOccurrenceDraft;
+    const occurrenceOverlay = occurrenceDraft?.moved
+      ? `<div class="occurrence-draft-overlay" aria-hidden="true" style="${resizeBboxStyle(bboxFromPoints(occurrenceDraft.start, occurrenceDraft.end))}"></div>`
+      : "";
+    layer.innerHTML = `${findingMarkers}${candidateMarkers}${resizeOverlay}${occurrenceOverlay}`;
     layer.querySelectorAll(".marker:not(.candidate-marker)").forEach((marker) => marker.addEventListener("click", (event) => { event.stopPropagation(); beginResize(marker.dataset.findingId); document.querySelector(`[data-card-id="${CSS.escape(marker.dataset.findingId)}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }));
     layer.querySelectorAll("[data-candidate-id]").forEach((marker) => marker.addEventListener("click", (event) => { event.stopPropagation(); state.selectedCandidateId = marker.dataset.candidateId; state.selectedFindingId = null; renderMarkers(); renderFindings(); document.querySelector(`[data-candidate-card-id="${CSS.escape(state.selectedCandidateId)}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }));
     layer.querySelectorAll("[data-resize-handle]").forEach((handle) => handle.addEventListener("pointerdown", startResizePointer));
   }
 
   function bindFindingList(list) {
-    list.querySelectorAll(".finding-card").forEach((card) => card.addEventListener("click", () => { state.selectedFindingId = card.dataset.cardId; renderMarkers(); renderFindings(); }));
+    list.querySelectorAll(".finding-card:not(.candidate-card)").forEach((card) => card.addEventListener("click", (event) => { if (event.target.closest("button, select")) return; state.selectedFindingId = card.dataset.cardId; renderMarkers(); renderFindings(); }));
+    list.querySelectorAll(".candidate-card").forEach((card) => card.addEventListener("click", (event) => { if (event.target.closest("button, select")) return; state.selectedCandidateId = card.dataset.candidateCardId; state.selectedFindingId = null; renderMarkers(); renderFindings(); }));
     list.querySelectorAll("[data-action]").forEach((button) => button.addEventListener("click", (event) => { event.stopPropagation(); updateFinding(button.dataset.findingId, button.dataset.action); }));
     list.querySelectorAll("[data-reclassify]").forEach((select) => select.addEventListener("change", (event) => { event.stopPropagation(); if (select.value) updateFinding(select.dataset.findingId, "reclassify", { itemId: select.value }); }));
+    list.querySelectorAll("[data-candidate-action]").forEach((button) => button.addEventListener("click", (event) => { event.stopPropagation(); updateCandidate(button.dataset.candidateId, button.dataset.candidateAction); }));
+    list.querySelectorAll("[data-candidate-classify]").forEach((select) => select.addEventListener("change", (event) => {
+      event.stopPropagation();
+      if (!select.value) return;
+      if (select.value === "__create_symbol__") {
+        select.value = "";
+        void openSymbolCreate(select.dataset.candidateId);
+        return;
+      }
+      void updateCandidate(select.dataset.candidateId, "classify", select.value);
+    }));
   }
 
   function renderFindings() {
-    const all = currentFindings(); const pending = all.filter((finding) => finding.reviewStatus === "suggested" && finding.confidence !== "alta");
-    const highConfidence = all.filter((finding) => finding.reviewStatus !== "rejected" && finding.confidence === "alta");
+    const all = currentFindings();
+    const pendingFindings = all.filter((finding) => finding.reviewStatus === "suggested");
     const autoApproved = all.filter((finding) => finding.reviewStatus === "accepted" && finding.evidence?.autoApproved);
-    const highConfidencePending = highConfidence.filter((finding) => finding.reviewStatus === "suggested");
     const pendingCandidates = currentCandidates().filter((candidate) => candidate.status === "ambiguous" || candidate.status === "unclassified");
     const activeFindings = all.filter((finding) => finding.reviewStatus !== "rejected");
+    const pendingCount = pendingFindings.length + pendingCandidates.length;
     byId("finding-count").textContent = String(activeFindings.length);
-    byId("pending-count").textContent = String(pending.length);
+    byId("pending-count").textContent = String(pendingCount);
 
     const sourceNames = { vector: "leitura vetorial", cv: "visão local", ocr: "OCR", jev: "Jev", muse: "Muse", manual: "inclusão manual" };
     const sourceCounts = new Map();
     activeFindings.forEach((finding) => sourceCounts.set(finding.source || "visual", (sourceCounts.get(finding.source || "visual") || 0) + 1));
     const sourceSummary = [...sourceCounts.entries()].map(([source, count]) => `${count} ${sourceNames[source] || source}`).join(", ");
     const breakdown = [];
-    if (activeFindings.length) breakdown.push(`${activeFindings.length} ocorrências registradas: ${sourceSummary}.`);
-    if (pending.length) breakdown.push(`${pending.length} precisam de conferência individual.`);
-    if (autoApproved.length) breakdown.push(`${autoApproved.length} ocorrência(s) de alta confiança com nota mínima de 7/10 foram aprovadas automaticamente.`);
-    if (highConfidencePending.length) breakdown.push(`${highConfidencePending.length} outra(s) ocorrência(s) de alta confiança aparecem abaixo e serão incluídas na aprovação final.`);
-    if (pendingCandidates.length) breakdown.push(`${pendingCandidates.length} candidatos ainda não têm uma correspondência segura e não entram no total.`);
-    if (state.analysis?.status === "ready_for_review" && activeFindings.length && !(state.analysis?.summary?.acceptedFindings > 0)) breakdown.push("Nenhuma sugestão foi aprovada ainda.");
+    if (state.showAll) {
+      if (activeFindings.length) breakdown.push(`${activeFindings.length} ocorrências ativas: ${sourceSummary}.`);
+      if (autoApproved.length) breakdown.push(`${autoApproved.length} aceita(s) automaticamente.`);
+      if (pendingCount) breakdown.push(`${pendingCount} item(ns) ainda precisam de decisão.`);
+    } else {
+      if (pendingFindings.length) breakdown.push(`${pendingFindings.length} ocorrência(s) aguardam conferência.`);
+      if (pendingCandidates.length) breakdown.push(`${pendingCandidates.length} candidato(s) sem classificação segura também aguardam conferência.`);
+    }
     const reviewBreakdown = byId("review-breakdown");
     reviewBreakdown.textContent = breakdown.join(" ");
     reviewBreakdown.hidden = breakdown.length === 0;
 
-    const visible = state.showAll ? all : pending;
+    const visibleFindings = state.showAll ? all : pendingFindings;
+    const visible = [
+      ...visibleFindings.map((finding) => ({ type: "finding", value: finding })),
+      ...pendingCandidates.map((candidate) => ({ type: "candidate", value: candidate }))
+    ];
     const list = byId("finding-list");
     byId("finding-empty").hidden = visible.length !== 0;
+    byId("finding-empty").querySelector("strong").textContent = state.showAll ? "Nenhuma ocorrência nesta prancha" : "Nenhuma ocorrência pendente";
     list.hidden = visible.length === 0;
-    list.innerHTML = visible.map((finding) => findingCard(finding)).join("");
+    list.innerHTML = visible.map(({ type, value }) => type === "finding" ? findingCard(value) : candidateCard(value)).join("");
     bindFindingList(list);
-
-    const highConfidenceSection = byId("high-confidence-review");
-    const highConfidenceList = byId("high-confidence-list");
-    byId("high-confidence-count").textContent = String(highConfidence.length);
-    highConfidenceSection.hidden = state.showAll || highConfidence.length === 0;
-    highConfidenceList.innerHTML = highConfidence.map((finding) => findingCard(finding)).join("");
-    bindFindingList(highConfidenceList);
-
-    const candidateReview = byId("candidate-review");
-    byId("candidate-pending-count").textContent = String(pendingCandidates.length);
-    candidateReview.hidden = pendingCandidates.length === 0;
-    byId("candidate-list").innerHTML = pendingCandidates.map((candidate) => candidateCard(candidate)).join("");
-    byId("candidate-list").querySelectorAll(".candidate-card").forEach((card) => card.addEventListener("click", () => { state.selectedCandidateId = card.dataset.candidateCardId; state.selectedFindingId = null; renderMarkers(); renderFindings(); }));
-    byId("candidate-list").querySelectorAll("[data-candidate-action]").forEach((button) => button.addEventListener("click", (event) => { event.stopPropagation(); updateCandidate(button.dataset.candidateId, button.dataset.candidateAction); }));
-    byId("candidate-list").querySelectorAll("[data-candidate-classify]").forEach((select) => select.addEventListener("change", (event) => { event.stopPropagation(); if (select.value) updateCandidate(select.dataset.candidateId, "classify", select.value); }));
   }
 
   function normalizeCatalogToken(value) {
@@ -784,6 +1119,12 @@
 
   function visualEvidenceLine(evidence) {
     const details = [];
+    const detectionMethods = {
+      project_code: "rótulo de texto do PDF",
+      safety_color: "componentes de cor do desenho",
+      pdf_vector_geometry: "geometria vetorial do PDF"
+    };
+    if (detectionMethods[evidence?.detectionMethod]) details.push(`Detecção: ${detectionMethods[evidence.detectionMethod]}`);
     if (evidence?.shapeDescription) details.push(`Formato observado: ${evidence.shapeDescription}`);
     if (evidence?.expandedShapeDescription) details.push(`Geometria ampliada: ${evidence.expandedShapeDescription}`);
     const positions = { above: "acima", below: "abaixo", left: "à esquerda", right: "à direita" };
@@ -807,9 +1148,17 @@
       : finding.reviewStatus === "suggested" && finding.confidence === "alta" ? "Alta confiança · pronta para aprovação" : finding.reviewStatus === "suggested" ? "Precisa conferir" : finding.reviewStatus === "rejected" ? "Descartado" : finding.reviewStatus === "corrected" ? "Corrigido" : "Aceito";
     const choices = catalogOptions(reviewCatalogItems(), finding.itemId);
     const sourceLabel = ({ vector: "Leitura vetorial", cv: "Visão local", ocr: "OCR", jev: "Jev", muse: "Muse", manual: "Adicionado manualmente" })[finding.source] || finding.source || "visual";
-    const score = Number(finding.evidence?.confidenceScore);
-    const confidenceScore = Number.isFinite(score) ? `<b class="confidence-score">${Math.max(0, Math.min(10, Math.floor(score * 10)))}/10</b>` : "";
-    const confidenceTitle = Number.isFinite(score) ? `Índice de confiança ${Math.round(score * 100)}%; notas a partir de 7/10 podem ser aprovadas automaticamente.` : "Nível de confiança da evidência";
+    const storedScore = [finding.evidence?.confidenceScore, finding.evidence?.rawScore]
+      .find((value) => typeof value === "number" && Number.isFinite(value));
+    const estimatedScore = storedScore === undefined && finding.confidence === "media"
+      ? finding.source === "vector" ? 0.65 : finding.source === "ocr" ? 0.4 : undefined
+      : undefined;
+    const score = storedScore ?? estimatedScore;
+    const scoreLabel = Number.isFinite(score) ? `${Number((Math.max(0, Math.min(1, score)) * 10).toFixed(1))}/10` : "";
+    const confidenceScore = scoreLabel ? `<b class="confidence-score">${scoreLabel}</b>` : "";
+    const confidenceTitle = Number.isFinite(score)
+      ? `${estimatedScore !== undefined ? "Nota operacional estimada para este registro antigo" : "Nota operacional de apoio à classificação"}: ${scoreLabel}. Não representa taxa de acerto calibrada.`
+      : "Não há nota numérica persistida para esta ocorrência.";
     return `<article class="finding-card ${finding.reviewStatus} ${finding.id === state.selectedFindingId ? "selected" : ""}" data-card-id="${escapeAttr(finding.id)}"><div class="finding-top"><div><strong>${escapeHtml(finding.item?.name || finding.itemId)}</strong><small>${escapeHtml(status)} · ${escapeHtml(sourceLabel)}</small></div><span class="confidence ${finding.confidence}" title="${escapeAttr(confidenceTitle)}"><span>${escapeHtml(finding.confidence)}</span>${confidenceScore}</span></div><div class="finding-reason">${escapeHtml(finding.evidence?.reason || "Sugestão encontrada na planta")}</div>${visualEvidenceLine(finding.evidence)}<div class="finding-actions">${finding.reviewStatus !== "accepted" && finding.reviewStatus !== "corrected" ? `<button type="button" data-action="accept" data-finding-id="${escapeAttr(finding.id)}">✓ Aceitar</button>` : ""}${finding.reviewStatus !== "rejected" ? `<button type="button" class="reject-action" data-action="reject" data-finding-id="${escapeAttr(finding.id)}">× Descartar</button><button type="button" data-action="move" data-finding-id="${escapeAttr(finding.id)}">⌖ Corrigir posição</button><button type="button" data-action="resize" data-finding-id="${escapeAttr(finding.id)}">▣ Ajustar área</button>` : ""}<select class="reclassify-select" data-reclassify="true" data-finding-id="${escapeAttr(finding.id)}" aria-label="Reclassificar item"><option value="">Reclassificar item…</option>${choices}</select></div></article>`;
   }
 
@@ -817,16 +1166,27 @@
     const ambiguous = candidate.status === "ambiguous";
     const alternatives = (candidate.alternatives || []).map((alternative) => alternative.item?.name || alternative.itemId).filter(Boolean);
     const choices = catalogOptions(reviewCatalogItems(candidate));
-    const scopeHint = state.analysis?.activeItemIds?.length
-      ? "As sugestões aparecem primeiro. Os demais itens IT4 e as sinalizações da planta ficam disponíveis na lista."
-      : "A legenda não foi associada; mostramos todos os itens IT4 e os códigos de sinalização da planta para você escolher.";
-    const jevConfidence = Number(candidate.evidence?.modelConfidence);
-    const suggestion = candidate.evidence?.source === "jev"
-      ? alternatives.length
-        ? `O Jev sugere ${escapeHtml(alternatives[0])}${Number.isFinite(jevConfidence) ? ` (confiança ${Math.round(jevConfidence * 100)}%)` : ""}. Confira a opção antes de confirmar.`
-        : "O Jev avaliou este candidato, mas não encontrou uma correspondência segura."
-      : alternatives.length ? `Possíveis correspondências: ${alternatives.map(escapeHtml).join(", ")}.` : "A marcação foi encontrada, mas ainda não recebeu uma correspondência segura.";
-    return `<article class="candidate-card ${ambiguous ? "ambiguous" : "unclassified"} ${candidate.candidateId === state.selectedCandidateId ? "selected" : ""}" data-candidate-card-id="${escapeAttr(candidate.candidateId)}"><div class="finding-top"><div><strong>${ambiguous ? "Escolha a correspondência" : "Item não classificado"}</strong><small>${escapeHtml(candidate.evidence?.anchorText ? `Rótulo próximo: ${candidate.evidence.anchorText}` : "Símbolo visual sem rótulo seguro")}</small></div><span class="confidence baixa">conferir</span></div><div class="finding-reason">${suggestion}</div>${visualEvidenceLine(candidate.evidence)}<small class="candidate-scope-hint">${escapeHtml(scopeHint)}</small><small class="candidate-action-hint">Escolha uma opção para confirmar; a seleção é salva automaticamente.</small><div class="candidate-actions"><select data-candidate-classify="true" data-candidate-id="${escapeAttr(candidate.candidateId)}" aria-label="Escolher item para o candidato"><option value="">Escolher o item correspondente…</option>${choices}</select><button type="button" class="reject-action" data-candidate-action="reject" data-candidate-id="${escapeAttr(candidate.candidateId)}">Descartar</button></div></article>`;
+    const evidence = candidate.evidence || {};
+    const jevAbstained = evidence.source === "jev"
+      && (evidence.jevChoice === "manual_review" || /manual_review|revis[aã]o humana/i.test(evidence.reason || ""));
+    const rawScore = [evidence.confidenceScore, ...(jevAbstained ? [] : [evidence.rawScore])]
+      .find((value) => typeof value === "number" && Number.isFinite(value));
+    const bestAlternative = candidate.alternatives?.[0];
+    const alternativeReasonScore = bestAlternative?.reason?.match(/Jev probability\s+([0-9]*\.?[0-9]+)/i)?.[1];
+    const alternativeScore = Number(bestAlternative?.probability ?? alternativeReasonScore);
+    const score = rawScore ?? (Number.isFinite(alternativeScore) ? alternativeScore : undefined);
+    const scoreLabel = typeof score === "number" && Number.isFinite(score) ? `${Number((Math.max(0, Math.min(1, score)) * 10).toFixed(1))}/10` : "";
+    const confidence = typeof score === "number" && Number.isFinite(score)
+      ? score >= 0.8 ? "alta" : score >= 0.5 ? "media" : "baixa"
+      : bestAlternative?.confidence || "baixa";
+    const confidenceTitle = scoreLabel
+      ? `Apoio da opção IT4 mais provável: ${scoreLabel}. A confiança do Jev em pedir revisão não é confiança nesta classe; esta nota também não é taxa de acerto calibrada.`
+      : `Faixa ${confidence}; este classificador não persistiu nota numérica para a classe. A confiança em pedir revisão não substitui esse valor.`;
+    const suggestion = bestAlternative
+      ? `Possível correspondência: ${escapeHtml(bestAlternative.item?.name || bestAlternative.itemId)}${scoreLabel ? ` · apoio ${scoreLabel}` : ""}.`
+      : "Sem correspondência IT4 com apoio suficiente; escolha uma opção ou descarte.";
+    const codeLabel = candidate.evidence?.anchorText ? `Rótulo próximo: ${candidate.evidence.anchorText}` : "Candidato detectado na planta";
+    return `<article class="finding-card candidate-card ${ambiguous ? "ambiguous" : "unclassified"} ${candidate.candidateId === state.selectedCandidateId ? "selected" : ""}" data-candidate-card-id="${escapeAttr(candidate.candidateId)}"><div class="finding-top"><div><strong>${ambiguous ? "Classificação ambígua" : "Candidato sem classificação"}</strong><small>${escapeHtml(codeLabel)}</small></div><span class="confidence ${confidence}" title="${escapeAttr(confidenceTitle)}"><span>${confidence}</span>${scoreLabel ? `<b class="confidence-score">${scoreLabel}</b>` : ""}</span></div><div class="finding-reason">${suggestion}</div>${visualEvidenceLine(evidence)}<div class="finding-actions"><select class="reclassify-select" data-candidate-classify="true" data-candidate-id="${escapeAttr(candidate.candidateId)}" aria-label="Escolher item para o candidato"><option value="">Escolher item…</option><option value="__create_symbol__">＋ Criar item a partir deste símbolo…</option>${choices}</select><button type="button" class="reject-action" data-candidate-action="reject" data-candidate-id="${escapeAttr(candidate.candidateId)}">Descartar</button></div></article>`;
   }
 
   function resetResizeState() {
@@ -895,13 +1255,391 @@
     } catch (error) { showToast(error.message); }
   }
 
+  function boundedUnit(value) { return Math.max(0, Math.min(1, value)); }
+
+  function initialSymbolCrop(candidate) {
+    const source = candidate.bbox || { x: 0.45, y: 0.45, width: 0.1, height: 0.1 };
+    const width = Math.min(.35, Math.max(.012, source.width * 1.8));
+    const height = Math.min(.35, Math.max(.012, source.height * 1.8));
+    const centerX = source.x + source.width / 2;
+    const centerY = source.y + source.height / 2;
+    const x = Math.max(0, Math.min(1 - width, centerX - width / 2));
+    const y = Math.max(0, Math.min(1 - height, centerY - height / 2));
+    return {
+      x,
+      y,
+      width,
+      height,
+      coordinateSpace: "normalized"
+    };
+  }
+
+  function cropEditorFitScale() {
+    const editor = state.symbolCreate;
+    const stage = byId("symbol-crop-stage");
+    if (!editor?.image?.naturalWidth || !stage) return 1;
+    if (editor.fitScale) return editor.fitScale;
+    editor.fitScale = Math.min(
+      Math.max(1, stage.clientWidth - 28) / editor.image.naturalWidth,
+      Math.max(1, stage.clientHeight - 28) / editor.image.naturalHeight
+    );
+    return editor.fitScale;
+  }
+
+  function drawSymbolCropPreview() {
+    const editor = state.symbolCreate;
+    const canvas = byId("symbol-crop-preview");
+    if (!editor?.image?.naturalWidth || !canvas) return;
+    const pixelRatio = window.devicePixelRatio || 1;
+    canvas.width = Math.round(280 * pixelRatio);
+    canvas.height = Math.round(180 * pixelRatio);
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    context.fillStyle = "#f5f7fa";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    const box = editor.bbox;
+    const sx = Math.max(0, Math.floor(box.x * editor.image.naturalWidth));
+    const sy = Math.max(0, Math.floor(box.y * editor.image.naturalHeight));
+    const sw = Math.min(editor.image.naturalWidth - sx, Math.max(1, Math.ceil(box.width * editor.image.naturalWidth)));
+    const sh = Math.min(editor.image.naturalHeight - sy, Math.max(1, Math.ceil(box.height * editor.image.naturalHeight)));
+    const inset = 8 * pixelRatio;
+    const scale = Math.min((canvas.width - inset * 2) / sw, (canvas.height - inset * 2) / sh);
+    const width = sw * scale;
+    const height = sh * scale;
+    context.drawImage(editor.image, sx, sy, sw, sh, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
+    byId("symbol-crop-size").textContent = `Recorte de ${sw} × ${sh} px da prancha.`;
+  }
+
+  function scheduleSymbolCropPreview() {
+    const editor = state.symbolCreate;
+    if (!editor || editor.previewFrame) return;
+    editor.previewFrame = requestAnimationFrame(() => {
+      editor.previewFrame = 0;
+      if (state.symbolCreate === editor) drawSymbolCropPreview();
+    });
+  }
+
+  function renderSymbolCrop({ centerSelection = false } = {}) {
+    const editor = state.symbolCreate;
+    if (!editor?.image?.naturalWidth) return;
+    const stage = byId("symbol-crop-stage");
+    const wrapper = byId("symbol-crop-page-wrap");
+    const image = byId("symbol-crop-page");
+    const selection = byId("symbol-crop-selection");
+    const fitScale = cropEditorFitScale();
+    const scale = fitScale * editor.zoom;
+    const width = Math.max(1, Math.round(editor.image.naturalWidth * scale));
+    const height = Math.max(1, Math.round(editor.image.naturalHeight * scale));
+    editor.renderWidth = width;
+    editor.renderHeight = height;
+    wrapper.style.width = `${width}px`;
+    wrapper.style.height = `${height}px`;
+    wrapper.style.minWidth = `${Math.max(width, stage.clientWidth)}px`;
+    image.style.width = `${width}px`;
+    image.style.height = `${height}px`;
+    selection.style.left = `${editor.bbox.x * width}px`;
+    selection.style.top = `${editor.bbox.y * height}px`;
+    selection.style.width = `${editor.bbox.width * width}px`;
+    selection.style.height = `${editor.bbox.height * height}px`;
+    byId("symbol-crop-zoom-level").textContent = `${editor.zoom}×`;
+    scheduleSymbolCropPreview();
+    if (centerSelection) {
+      requestAnimationFrame(() => {
+        if (state.symbolCreate !== editor) return;
+        const centerX = (editor.bbox.x + editor.bbox.width / 2) * width;
+        const centerY = (editor.bbox.y + editor.bbox.height / 2) * height;
+        stage.scrollLeft = Math.max(0, centerX - stage.clientWidth / 2);
+        stage.scrollTop = Math.max(0, centerY - stage.clientHeight / 2);
+      });
+    }
+  }
+
+  function zoomSymbolCropAtCursor(nextZoom, clientX, clientY) {
+    const editor = state.symbolCreate;
+    if (!editor?.image?.naturalWidth) return;
+    const stage = byId("symbol-crop-stage");
+    const rect = stage.getBoundingClientRect();
+    const localX = clientX - rect.left - stage.clientLeft;
+    const localY = clientY - rect.top - stage.clientTop;
+    const pageX = boundedUnit((stage.scrollLeft + localX) / editor.renderWidth);
+    const pageY = boundedUnit((stage.scrollTop + localY) / editor.renderHeight);
+    editor.zoom = nextZoom;
+    renderSymbolCrop();
+    requestAnimationFrame(() => {
+      if (state.symbolCreate !== editor) return;
+      stage.scrollLeft = pageX * editor.renderWidth - localX;
+      stage.scrollTop = pageY * editor.renderHeight - localY;
+    });
+  }
+
+  function setSymbolCreateStep(step) {
+    byId("symbol-create-area-step").hidden = step !== "area";
+    byId("symbol-create-fields-step").hidden = step !== "fields";
+    if (step === "fields") requestAnimationFrame(() => byId("symbol-create-name").focus());
+  }
+
+  function showSymbolCreateError(message) {
+    const error = byId("symbol-create-error");
+    error.textContent = message;
+    error.hidden = !message;
+  }
+
+  async function openSymbolCreate(candidateId) {
+    const candidate = state.candidates.find((entry) => entry.candidateId === candidateId);
+    if (!candidate || !["ambiguous", "unclassified"].includes(candidate.status)) {
+      showToast("Este candidato já não está pendente de classificação.");
+      return;
+    }
+    const sheet = state.sheets.find((entry) => entry.id === candidate.sheetId);
+    if (!sheet) { showToast("Não foi possível localizar a prancha deste candidato."); return; }
+    closeSymbolCreateState();
+    const image = byId("symbol-crop-page");
+    const editor = { candidate, sheet, bbox: initialSymbolCrop(candidate), zoom: 3, image: null, objectUrl: null, gesture: null };
+    state.symbolCreate = editor;
+    state.selectedCandidateId = candidateId;
+    byId("symbol-create-title").textContent = "Cadastrar item a partir do símbolo";
+    const anchor = candidate.evidence?.anchorText ? ` · rótulo próximo: ${candidate.evidence.anchorText}` : "";
+    byId("symbol-create-context").textContent = `${sheet.name || `Prancha ${sheet.pageNumber}`} · página ${sheet.pageNumber}${anchor}`;
+    byId("symbol-create-form").reset();
+    byId("symbol-create-unit").value = "un";
+    byId("symbol-create-measurement").value = "point";
+    byId("symbol-create-draft-status").textContent = "Confira e corrija todas as sugestões antes de salvar.";
+    showSymbolCreateError("");
+    setSymbolCreateStep("area");
+    const categories = [...new Set(state.catalog.map((item) => item.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, "pt-BR"));
+    byId("symbol-create-categories").innerHTML = categories.map((category) => `<option value="${escapeAttr(category)}"></option>`).join("");
+    byId("symbol-create-read-image").disabled = true;
+    byId("symbol-create-manual").disabled = true;
+    byId("symbol-create-dialog").showModal();
+    try {
+      const response = await fetch(sheet.previewUrl, { headers: authHeaders() });
+      if (!response.ok) throw new Error("Não foi possível carregar a prancha para ajustar o recorte.");
+      const blob = await response.blob();
+      if (state.symbolCreate !== editor) return;
+      editor.objectUrl = URL.createObjectURL(blob);
+      image.src = editor.objectUrl;
+      await (image.decode ? image.decode() : new Promise((resolve, reject) => { image.onload = resolve; image.onerror = reject; }));
+      if (state.symbolCreate !== editor) return;
+      editor.image = image;
+      await waitForLayout();
+      renderSymbolCrop({ centerSelection: true });
+      byId("symbol-create-read-image").disabled = false;
+      byId("symbol-create-manual").disabled = false;
+    } catch (error) {
+      if (state.symbolCreate !== editor) return;
+      showSymbolCreateError(error.message || "Não foi possível carregar a prancha.");
+    }
+  }
+
+  function closeSymbolCreateState() {
+    const editor = state.symbolCreate;
+    if (editor?.previewFrame) cancelAnimationFrame(editor.previewFrame);
+    if (editor?.objectUrl) URL.revokeObjectURL(editor.objectUrl);
+    state.symbolCreate = null;
+    const image = byId("symbol-crop-page");
+    if (image) image.removeAttribute("src");
+    const form = byId("symbol-create-form");
+    if (form) form.reset();
+  }
+
+  function updateSymbolCropFromGesture(event) {
+    const editor = state.symbolCreate;
+    const gesture = editor?.gesture;
+    if (!editor || !gesture || gesture.pointerId !== event.pointerId) return;
+    const dx = (event.clientX - gesture.clientX) / editor.renderWidth;
+    const dy = (event.clientY - gesture.clientY) / editor.renderHeight;
+    const box = { ...gesture.bbox };
+    const minWidth = Math.min(.004, 10 / editor.renderWidth);
+    const minHeight = Math.min(.004, 10 / editor.renderHeight);
+    if (!gesture.handle) {
+      box.x = Math.min(1 - box.width, Math.max(0, box.x + dx));
+      box.y = Math.min(1 - box.height, Math.max(0, box.y + dy));
+    } else {
+      let left = box.x; let right = box.x + box.width;
+      let top = box.y; let bottom = box.y + box.height;
+      if (gesture.handle.includes("w")) left = Math.max(0, Math.min(right - minWidth, left + dx));
+      if (gesture.handle.includes("e")) right = Math.min(1, Math.max(left + minWidth, right + dx));
+      if (gesture.handle.includes("n")) top = Math.max(0, Math.min(bottom - minHeight, top + dy));
+      if (gesture.handle.includes("s")) bottom = Math.min(1, Math.max(top + minHeight, bottom + dy));
+      box.x = left; box.y = top; box.width = right - left; box.height = bottom - top;
+    }
+    editor.bbox = { ...box, coordinateSpace: "normalized" };
+    renderSymbolCrop();
+    event.preventDefault();
+  }
+
+  function cropBlob() {
+    const editor = state.symbolCreate;
+    if (!editor?.image?.naturalWidth) return Promise.reject(new Error("A prancha ainda não está pronta para recorte."));
+    const box = editor.bbox;
+    const sx = Math.max(0, Math.floor(box.x * editor.image.naturalWidth));
+    const sy = Math.max(0, Math.floor(box.y * editor.image.naturalHeight));
+    const sw = Math.max(1, Math.min(editor.image.naturalWidth - sx, Math.ceil(box.width * editor.image.naturalWidth)));
+    const sh = Math.max(1, Math.min(editor.image.naturalHeight - sy, Math.ceil(box.height * editor.image.naturalHeight)));
+    let outputScale = Math.min(1, 1400 / Math.max(sw, sh));
+    const createBlob = (scale) => new Promise((resolve, reject) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(sw * scale));
+      canvas.height = Math.max(1, Math.round(sh * scale));
+      const context = canvas.getContext("2d");
+      if (!context) { reject(new Error("Não foi possível preparar o recorte.")); return; }
+      context.drawImage(editor.image, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+      canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("Não foi possível gerar a imagem do símbolo.")), "image/png");
+    });
+    return (async () => {
+      let blob = await createBlob(outputScale);
+      while (blob.size > 1_900_000 && outputScale > .18) {
+        outputScale *= .78;
+        blob = await createBlob(outputScale);
+      }
+      if (blob.size > 2 * 1024 * 1024) throw new Error("O recorte ficou grande demais. Reduza a área selecionada e tente novamente.");
+      return blob;
+    })();
+  }
+
+  function symbolCreateVisualLines(value) {
+    return String(value || "").split(/\r?\n/).map((part) => part.trim()).filter(Boolean);
+  }
+
+  function symbolCreateVisualProfile() {
+    const editor = state.symbolCreate;
+    const globalLines = symbolCreateVisualLines(byId("symbol-create-global").value);
+    const previous = editor?.visualProfile || {};
+    return {
+      schemaVersion: "planvision.visual-description.v1",
+      source: "human_reviewed",
+      globalForm: { silhouette: globalLines[0] || "", composition: globalLines.slice(1) },
+      appearance: {
+        colors: symbolCreateVisualLines(byId("symbol-create-colors").value),
+        fillAndTexture: symbolCreateVisualLines(byId("symbol-create-appearance").value),
+        lineStyle: byId("symbol-create-line-style").value.trim()
+      },
+      specificFeatures: symbolCreateVisualLines(byId("symbol-create-details").value),
+      notObserved: Array.isArray(previous.notObserved) ? previous.notObserved : [],
+      observationConfidence: previous.observationConfidence || undefined
+    };
+  }
+
+  function symbolCreateVisualSummary(profile) {
+    const sections = [];
+    const global = [profile.globalForm.silhouette, ...profile.globalForm.composition].filter(Boolean);
+    if (global.length) sections.push(`Grandes formas: ${global.join("; ")}`);
+    const appearance = [
+      ...profile.appearance.colors.map((color) => `cor ${color}`),
+      ...profile.appearance.fillAndTexture,
+      profile.appearance.lineStyle
+    ].filter(Boolean);
+    if (appearance.length) sections.push(`Cores e texturas: ${appearance.join("; ")}`);
+    if (profile.specificFeatures.length) sections.push(`Formas específicas: ${profile.specificFeatures.join("; ")}`);
+    if (profile.notObserved.length) sections.push(`Não observado: ${profile.notObserved.join("; ")}`);
+    return sections.join(". ").slice(0, 4_000);
+  }
+
+  function fillSymbolCreateVisualProfile(profile, fallback = "") {
+    if (!profile) {
+      if (fallback && !byId("symbol-create-details").value.trim()) byId("symbol-create-details").value = fallback;
+      return;
+    }
+    const fields = [
+      ["symbol-create-global", [profile.globalForm?.silhouette, ...(profile.globalForm?.composition || [])].filter(Boolean).join("\n")],
+      ["symbol-create-colors", (profile.appearance?.colors || []).join("\n")],
+      ["symbol-create-appearance", (profile.appearance?.fillAndTexture || []).join("\n")],
+      ["symbol-create-line-style", profile.appearance?.lineStyle || ""],
+      ["symbol-create-details", (profile.specificFeatures || []).join("\n") || fallback]
+    ];
+    fields.forEach(([id, value]) => {
+      const field = byId(id);
+      if (!field.value.trim() && typeof value === "string" && value.trim()) field.value = value.trim();
+    });
+  }
+
+  async function draftSymbolFromCrop() {
+    const editor = state.symbolCreate;
+    if (!editor) return;
+    const button = byId("symbol-create-read-image");
+    button.disabled = true;
+    button.textContent = "Lendo o recorte…";
+    showSymbolCreateError("");
+    try {
+      const imageBlob = await cropBlob();
+      const form = new FormData();
+      form.append("referenceImage", imageBlob, "simbolo-da-planta.png");
+      const payload = await request(`/api/v1/analyses/${state.analysisId}/candidates/${encodeURIComponent(editor.candidate.candidateId)}/symbol-image-draft`, { method: "POST", body: form });
+      if (state.symbolCreate !== editor) return;
+      const draft = payload.draft || {};
+      editor.visualProfile = draft.visualProfile || null;
+      const fields = [
+        ["symbol-create-name", draft.name],
+        ["symbol-create-category", draft.category],
+        ["symbol-create-description", draft.description],
+        ["symbol-create-aliases", Array.isArray(draft.aliases) ? draft.aliases.join(", ") : ""]
+      ];
+      let suggested = 0;
+      fields.forEach(([id, value]) => {
+        const field = byId(id);
+        if (!field.value.trim() && typeof value === "string" && value.trim()) { field.value = value.trim(); suggested += 1; }
+      });
+      fillSymbolCreateVisualProfile(draft.visualProfile, draft.visualDescription || "");
+      if (draft.visualProfile || draft.visualDescription) suggested += 1;
+      byId("symbol-create-draft-status").textContent = suggested
+        ? `A IA sugeriu ${suggested} campo(s). Revise e complete o que estiver faltando.`
+        : "A IA não encontrou campos confiáveis para preencher. Complete o rascunho manualmente.";
+      setSymbolCreateStep("fields");
+    } catch (error) {
+      showSymbolCreateError(`${error.message || "A leitura por IA falhou."} Você ainda pode preencher os campos manualmente.`);
+      byId("symbol-create-draft-status").textContent = "A sugestão não foi gerada; os campos podem ser preenchidos manualmente.";
+      setSymbolCreateStep("fields");
+    } finally {
+      if (state.symbolCreate === editor) {
+        button.disabled = false;
+        button.innerHTML = "Ler recorte e sugerir campos <span aria-hidden=\"true\">→</span>";
+      }
+    }
+  }
+
+  async function saveSymbolAndClassifyCandidate(event) {
+    event.preventDefault();
+    const editor = state.symbolCreate;
+    if (!editor) return;
+    const button = byId("symbol-create-save");
+    button.disabled = true;
+    button.textContent = "Salvando item e ocorrência…";
+    showSymbolCreateError("");
+    try {
+      const imageBlob = await cropBlob();
+      const form = new FormData(byId("symbol-create-form"));
+      const visualProfile = symbolCreateVisualProfile();
+      form.set("visualProfile", JSON.stringify(visualProfile));
+      form.set("visualDescription", symbolCreateVisualSummary(visualProfile));
+      form.set("aliases", JSON.stringify(String(form.get("aliases") || "").split(/[\n,;]/).map((value) => value.trim()).filter(Boolean)));
+      form.set("measurementType", byId("symbol-create-measurement").value);
+      form.set("changeNote", "Criado durante a conferência de uma planta");
+      form.set("bbox", JSON.stringify(editor.bbox));
+      form.append("referenceImages", imageBlob, "simbolo-da-planta.png");
+      const result = await request(`/api/v1/analyses/${state.analysisId}/candidates/${encodeURIComponent(editor.candidate.candidateId)}/create-symbol`, { method: "POST", body: form });
+      const itemName = result.item?.name || byId("symbol-create-name").value.trim();
+      byId("symbol-create-dialog").close();
+      state.selectedCandidateId = null;
+      await reloadData();
+      showToast(`${itemName} foi salvo na biblioteca v1 e vinculado à ocorrência.`);
+    } catch (error) {
+      showSymbolCreateError(error.message || "Não foi possível salvar o item.");
+    } finally {
+      if (state.symbolCreate === editor) {
+        button.disabled = false;
+        button.textContent = "Salvar item e ocorrência";
+      }
+    }
+  }
+
   async function reloadData() {
-    const [analysisPayload, sheetsPayload, findingsPayload, candidatesPayload, tracePayload] = await Promise.all([request(`/api/v1/analyses/${state.analysisId}`), request(`/api/v1/analyses/${state.analysisId}/sheets`), request(`/api/v1/analyses/${state.analysisId}/findings`), request(`/api/v1/analyses/${state.analysisId}/candidates`), request(`/api/v1/analyses/${state.analysisId}/events`)]);
+    const [analysisPayload, catalogPayload, sheetsPayload, findingsPayload, candidatesPayload, tracePayload] = await Promise.all([request(`/api/v1/analyses/${state.analysisId}`), request(`/api/v1/analyses/${state.analysisId}/catalog`), request(`/api/v1/analyses/${state.analysisId}/sheets`), request(`/api/v1/analyses/${state.analysisId}/findings`), request(`/api/v1/analyses/${state.analysisId}/candidates`), request(`/api/v1/analyses/${state.analysisId}/events`)]);
     state.analysis = analysisPayload.analysis; state.sheets = sheetsPayload.sheets; state.findings = findingsPayload.findings; state.candidates = candidatesPayload.candidates || [];
+    state.catalog = catalogPayload.items || [];
     state.traceEvents = tracePayload.events || [];
     state.traceMeta = { ...emptyTraceMeta(), ...tracePayload };
     if (!state.currentSheetId || !state.sheets.some((sheet) => sheet.id === state.currentSheetId)) state.currentSheetId = state.sheets[0]?.id || null;
-    renderAnalysis(); renderTrace(); renderSheets(); await renderViewer(); renderFindings();
+    renderAnalysis(); renderTrace(); renderSheets(); await renderViewer({ preserveView: true }); renderFindings();
     await loadHistory();
     if (processingStatuses.includes(state.analysis.status)) schedulePoll(); else clearTimeout(state.pollTimer);
   }
@@ -926,6 +1664,18 @@
     it4_references_started: "Referências IT4 preparadas",
     it4_references_completed: "Referências IT4 prontas",
     muse_page_started: "Comparação visual iniciada",
+    muse_page_layout_stage_started: "Separação de áreas iniciada",
+    muse_page_layout_started: "Muse lendo a prancha inteira",
+    muse_page_layout_completed: "Áreas da prancha delimitadas",
+    muse_page_layout_uncertain: "Área da planta mantida para revisão",
+    muse_page_layout_failed: "Delimitação da planta falhou",
+    muse_visual_description_batch_started: "Muse descrevendo candidatos",
+    muse_visual_description_batch_completed: "Lote de descrições concluído",
+    muse_visual_description_batch_failed: "Lote de descrições falhou",
+    muse_visual_descriptions_completed: "Descrições visuais concluídas",
+    muse_legacy_fallback_started: "Fallback visual anterior iniciado",
+    muse_legacy_fallback_completed: "Sugestões visuais para conferência",
+    muse_legacy_fallback_failed: "Fallback visual anterior falhou",
     muse_batch_started: "Lote visual enviado",
     muse_batch_heartbeat: "Worker ainda processando lote",
     muse_batch_completed: "Lote visual concluído",
@@ -945,9 +1695,11 @@
     jev_retry_batch_failed: "Segunda avaliação do Jev falhou",
     jev_retry_round_completed: "Melhores saídas das duas avaliações escolhidas",
     jev_skipped_no_visual_vectors: "Jev não consultado: sem vetor visual",
+    jev_skipped_no_eligible_candidates: "Jev sem opções IT4 compatíveis",
     jev_configuration_invalid: "Configuração do Jev incompleta",
     jev_selected_over_muse: "Jev configurado como classificador prioritário",
     ai_skipped_no_active_scope: "Sem itens ativos na legenda",
+    ai_skipped_empty_catalog: "Catálogo IT4 vazio",
     jev_page_completed: "Jev concluiu a prancha",
     jev_page_failed: "Decisão Jev falhou",
     candidate_validation_completed: "Candidatos preservados para revisão",
@@ -966,7 +1718,7 @@
   };
 
   function traceDetails(event) {
-    const priority = ["stage", "page", "pageNumber", "attempt", "batchIndex", "batchCount", "processedCandidates", "totalCandidates", "retryCandidates", "candidatesWithShapeDescription", "candidatesWithSpatialText", "candidatesWithExpandedShape", "candidatesWithRetryText", "candidatesWithVisualVectors", "candidates", "it4ItemDescriptions", "candidatesWithProjectText", "candidatesWithLocalVisualRanking", "selectedAttempt1", "selectedAttempt2", "retryChangedChoices", "retryImprovedScores", "retryAutoAccepted", "classified", "decisions", "pages", "progressPercent", "percent", "status", "elapsedMs", "durationMs", "warnings", "reason", "message", "model", "jevModel", "filename", "maxPages", "previewDpi", "visionDpi"];
+    const priority = ["stage", "page", "pageNumber", "pageType", "confidence", "regionCount", "candidatesBefore", "candidatesInPlanAreas", "candidatesOutsidePlanAreas", "attempt", "batchIndex", "batchCount", "processedCandidates", "totalCandidates", "requested", "described", "returned", "suggestionsForReview", "autoApproved", "retryCandidates", "candidatesWithShapeDescription", "candidatesWithSpatialText", "candidatesWithExpandedShape", "candidatesWithRetryText", "candidatesWithVisualVectors", "candidates", "it4ItemDescriptions", "candidatesWithProjectText", "candidatesWithLocalVisualRanking", "selectedAttempt1", "selectedAttempt2", "retryChangedChoices", "retryImprovedScores", "retryAutoAccepted", "classified", "decisions", "pages", "progressPercent", "percent", "status", "elapsedMs", "durationMs", "warnings", "reason", "message", "model", "jevModel", "filename", "maxPages", "previewDpi", "visionDpi"];
     const fieldLabels = { candidatesWithShapeDescription: "com forma descrita", candidatesWithSpatialText: "com texto posicionado", candidatesWithExpandedShape: "com geometria ampliada", candidatesWithRetryText: "com textos alinhados", retryCandidates: "reenviados", selectedAttempt1: "melhor saída na tentativa 1", selectedAttempt2: "melhor saída na tentativa 2", retryChangedChoices: "mudaram a escolha", retryImprovedScores: "segunda saída com pontuação maior", retryAutoAccepted: "segunda tentativa liberou" };
     const hidden = ["timestamp", "level", "event", "analysisId", "workerInstanceId", "processId", "jobId"];
     const values = Object.entries(event)
@@ -1034,12 +1786,10 @@
     const base = `/api/v1/analyses/${state.analysisId}/artifacts`; byId("csv-link").href = `${base}/csv`; byId("md-link").href = `${base}/md`; byId("csv-link").hidden = !approved; byId("md-link").hidden = !approved;
   }
 
-  async function loadCatalog() { const payload = await request("/api/v1/catalog/items"); state.catalog = payload.items; }
-
   uploadForm.addEventListener("submit", async (event) => {
     event.preventDefault(); const file = fileInput.files[0]; if (!file) { byId("file-error").textContent = "Escolha a planta em PDF para começar."; byId("file-error").hidden = false; return; }
     setStartLoading(true);
-    try { const formData = new FormData(uploadForm); const payload = await request("/api/v1/analyses", { method: "POST", body: formData }); state.analysisId = payload.analysis.id; rememberAnalysis(state.analysisId); state.analysis = payload.analysis; state.traceEvents = []; state.traceMeta = emptyTraceMeta(); state.currentSheetId = null; showWork(); await loadCatalog(); await reloadData(); } catch (error) { byId("file-error").textContent = error.message; byId("file-error").hidden = false; } finally { setStartLoading(false); }
+    try { const formData = new FormData(uploadForm); const payload = await request("/api/v1/analyses", { method: "POST", body: formData }); state.analysisId = payload.analysis.id; rememberAnalysis(state.analysisId); state.analysis = payload.analysis; state.traceEvents = []; state.traceMeta = emptyTraceMeta(); state.currentSheetId = null; showWork(); await reloadData(); } catch (error) { byId("file-error").textContent = error.message; byId("file-error").hidden = false; } finally { setStartLoading(false); }
   });
   fileInput.addEventListener("change", () => setFile(fileInput.files[0]));
   ["dragenter", "dragover"].forEach((eventName) => dropzone.addEventListener(eventName, (event) => { event.preventDefault(); dropzone.classList.add("dragging"); }));
@@ -1058,6 +1808,25 @@
   byId("zoom-out").addEventListener("click", () => stepZoom(-1));
   byId("zoom-in").addEventListener("click", () => stepZoom(1));
   byId("zoom-fit").addEventListener("click", () => setZoom(1));
+  byId("viewer-fullscreen-button").addEventListener("click", () => { void toggleWorkspaceFullscreen(); });
+  document.addEventListener("fullscreenchange", () => {
+    const active = document.fullscreenElement === workspace;
+    if (active) {
+      workspace.classList.add("workspace-fullscreen");
+    } else if (!state.fullscreenFallback) {
+      workspace.classList.remove("workspace-fullscreen");
+      document.body.classList.remove("workspace-fullscreen-open");
+      restoreSidebarsAfterFullscreen();
+      restoreToastAfterFullscreen();
+    }
+    updateFullscreenButton();
+    refreshViewerAfterFullscreen();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !state.fullscreenFallback || document.querySelector("dialog[open]")) return;
+    event.preventDefault();
+    exitFullscreenFallback();
+  });
   const viewerStage = byId("viewer-stage");
   byId("save-resize-button").addEventListener("click", () => void saveResize());
   byId("cancel-resize-button").addEventListener("click", cancelResize);
@@ -1068,6 +1837,23 @@
     stepZoom(direction, { clientX: event.clientX, clientY: event.clientY });
   }, { passive: false });
   viewerStage.addEventListener("pointerdown", (event) => {
+    if (state.addItemId) {
+      if (event.button !== 0 || !eventIsInsideImage(event)) return;
+      const point = imagePointFromEvent(event);
+      if (!point) return;
+      state.addOccurrenceDraft = {
+        pointerId: event.pointerId,
+        start: point,
+        end: point,
+        startClientX: event.clientX,
+        startClientY: event.clientY,
+        moved: false
+      };
+      viewerStage.setPointerCapture?.(event.pointerId);
+      viewerStage.classList.add("selecting-occurrence");
+      event.preventDefault();
+      return;
+    }
     if (event.button !== 0 || byId("sheet-image").hidden || state.addItemId || state.moveFindingId || state.resizeFindingId || state.resizeSession) return;
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest("button, a, select")) return;
@@ -1079,6 +1865,16 @@
     event.preventDefault();
   });
   viewerStage.addEventListener("pointermove", (event) => {
+    const occurrenceDraft = state.addOccurrenceDraft;
+    if (occurrenceDraft && occurrenceDraft.pointerId === event.pointerId) {
+      occurrenceDraft.end = imagePointFromEvent(event) || occurrenceDraft.end;
+      if (Math.abs(event.clientX - occurrenceDraft.startClientX) > 3 || Math.abs(event.clientY - occurrenceDraft.startClientY) > 3) {
+        occurrenceDraft.moved = true;
+      }
+      renderMarkers();
+      event.preventDefault();
+      return;
+    }
     if (state.resizeSession && state.resizeSession.pointerId === event.pointerId) {
       const point = imagePointFromEvent(event);
       if (point) {
@@ -1115,22 +1911,90 @@
   };
   viewerStage.addEventListener("pointerup", finishResize);
   viewerStage.addEventListener("pointercancel", finishResize);
+  viewerStage.addEventListener("pointerup", (event) => finishAddOccurrenceSelection(event));
+  viewerStage.addEventListener("pointercancel", (event) => finishAddOccurrenceSelection(event, { canceled: true }));
   viewerStage.addEventListener("pointerup", finishPan);
   viewerStage.addEventListener("pointercancel", finishPan);
   byId("approve-button").addEventListener("click", async () => { const button = byId("approve-button"); button.disabled = true; try { const payload = await request(`/api/v1/analyses/${state.analysisId}/approve`, { method: "POST" }); state.analysis = payload.analysis; await reloadData(); showToast("Análise aprovada. Os relatórios estão prontos para download."); } catch (error) { showToast(error.message); } finally { button.disabled = false; } });
 
   byId("add-occurrence-button").addEventListener("click", () => { if (!state.currentSheetId) { showToast("Escolha uma prancha antes de adicionar um item."); return; } const select = byId("add-item"); const items = reviewCatalogItems(); select.innerHTML = catalogOptions(items); if (!items.length) { showToast("O catálogo IT4 ainda não foi carregado."); return; } byId("add-dialog").showModal(); });
   byId("close-dialog").addEventListener("click", () => byId("add-dialog").close()); byId("cancel-add").addEventListener("click", () => byId("add-dialog").close());
-  byId("add-form").addEventListener("submit", (event) => { event.preventDefault(); state.addItemId = byId("add-item").value; byId("add-dialog").close(); setViewerMode("Clique no símbolo correspondente na planta"); showToast("Agora clique no ponto correspondente na planta."); });
+  byId("add-form").addEventListener("submit", (event) => { event.preventDefault(); state.addItemId = byId("add-item").value; byId("add-dialog").close(); setViewerMode("Arraste para delimitar o símbolo na planta"); showToast("Clique e arraste ao redor do símbolo. Um clique simples marca uma área pequena."); });
+  byId("symbol-create-close").addEventListener("click", () => byId("symbol-create-dialog").close());
+  byId("symbol-create-cancel").addEventListener("click", () => byId("symbol-create-dialog").close());
+  byId("symbol-create-dialog").addEventListener("click", (event) => { if (event.target === byId("symbol-create-dialog")) byId("symbol-create-dialog").close(); });
+  byId("symbol-create-dialog").addEventListener("close", () => {
+    closeSymbolCreateState();
+    if (state.analysisId) { renderMarkers(); renderFindings(); }
+  });
+  byId("symbol-create-manual").addEventListener("click", () => {
+    byId("symbol-create-draft-status").textContent = "Preencha os campos. A imagem será mantida como referência do item.";
+    showSymbolCreateError("");
+    setSymbolCreateStep("fields");
+  });
+  byId("symbol-create-back").addEventListener("click", () => { setSymbolCreateStep("area"); showSymbolCreateError(""); });
+  byId("symbol-create-read-image").addEventListener("click", () => { void draftSymbolFromCrop(); });
+  byId("symbol-create-form").addEventListener("submit", saveSymbolAndClassifyCandidate);
+  byId("symbol-crop-zoom-out").addEventListener("click", () => {
+    const editor = state.symbolCreate;
+    if (editor) { editor.zoom = symbolCropZoomSteps[Math.max(0, symbolCropZoomSteps.indexOf(editor.zoom) - 1)]; renderSymbolCrop({ centerSelection: true }); }
+  });
+  byId("symbol-crop-zoom-in").addEventListener("click", () => {
+    const editor = state.symbolCreate;
+    if (editor) { editor.zoom = symbolCropZoomSteps[Math.min(symbolCropZoomSteps.length - 1, symbolCropZoomSteps.indexOf(editor.zoom) + 1)]; renderSymbolCrop({ centerSelection: true }); }
+  });
+  byId("symbol-crop-stage").addEventListener("wheel", (event) => {
+    if ((!event.ctrlKey && !event.metaKey) || !state.symbolCreate?.image?.naturalWidth) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const index = symbolCropZoomSteps.indexOf(state.symbolCreate.zoom);
+    const nextIndex = Math.max(0, Math.min(symbolCropZoomSteps.length - 1, index + (event.deltaY < 0 ? 1 : -1)));
+    if (nextIndex !== index) zoomSymbolCropAtCursor(symbolCropZoomSteps[nextIndex], event.clientX, event.clientY);
+  }, { passive: false });
+  const cropSelection = byId("symbol-crop-selection");
+  cropSelection.addEventListener("pointerdown", (event) => {
+    const editor = state.symbolCreate;
+    if (!editor || event.button !== 0) return;
+    const handle = event.target.closest("[data-symbol-crop-handle]")?.dataset.symbolCropHandle || null;
+    editor.gesture = { pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY, bbox: { ...editor.bbox }, handle };
+    cropSelection.setPointerCapture?.(event.pointerId);
+    event.preventDefault();
+    event.stopPropagation();
+  });
+  cropSelection.addEventListener("pointermove", updateSymbolCropFromGesture);
+  const finishCropGesture = (event) => {
+    const editor = state.symbolCreate;
+    if (!editor?.gesture || editor.gesture.pointerId !== event.pointerId) return;
+    cropSelection.releasePointerCapture?.(event.pointerId);
+    editor.gesture = null;
+    scheduleSymbolCropPreview();
+  };
+  cropSelection.addEventListener("pointerup", finishCropGesture);
+  cropSelection.addEventListener("pointercancel", finishCropGesture);
+  window.addEventListener("resize", () => {
+    if (state.symbolCreate?.image?.naturalWidth) {
+      state.symbolCreate.fitScale = null;
+      renderSymbolCrop({ centerSelection: true });
+    }
+  });
   byId("viewer-stage").addEventListener("click", async (event) => {
     if (state.didPan) { state.didPan = false; return; }
+    if (state.addItemId) return;
     if (!state.currentSheetId || (!state.addItemId && !state.moveFindingId)) return;
     const image = byId("sheet-image"); if (image.hidden) return; const rect = image.getBoundingClientRect(); if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) return; const x = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)); const y = Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)); const bbox = { x: Math.min(.976, Math.max(0, x - .012)), y: Math.min(.976, Math.max(0, y - .012)), width: .024, height: .024, coordinateSpace: "normalized" };
     try { if (state.moveFindingId) await request(`/api/v1/analyses/${state.analysisId}/findings/${state.moveFindingId}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "move", bbox }) }); else await request(`/api/v1/analyses/${state.analysisId}/findings`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sheetId: state.currentSheetId, itemId: state.addItemId, bbox }) }); state.addItemId = null; state.moveFindingId = null; clearViewerMode(); await reloadData(); showToast("Ocorrência atualizada na planta."); } catch (error) { showToast(error.message); }
   });
 
-  byId("toggle-document-sidebar").addEventListener("click", () => setSidebar("document", !state.sidebar.document));
-  byId("toggle-review-sidebar").addEventListener("click", () => setSidebar("review", !state.sidebar.review));
+  byId("toggle-document-sidebar").addEventListener("click", () => {
+    const collapsed = !state.sidebar.document;
+    setSidebar("document", collapsed);
+    if (workspace.classList.contains("workspace-fullscreen") && state.fullscreenPreviousDocumentCollapsed !== null) state.fullscreenPreviousDocumentCollapsed = collapsed;
+  });
+  byId("toggle-review-sidebar").addEventListener("click", () => {
+    const collapsed = !state.sidebar.review;
+    setSidebar("review", collapsed);
+    if (workspace.classList.contains("workspace-fullscreen") && state.fullscreenPreviousReviewCollapsed !== null) state.fullscreenPreviousReviewCollapsed = collapsed;
+  });
   document.querySelectorAll("[data-sidebar-open]").forEach((button) => button.addEventListener("click", () => setSidebar(button.dataset.sidebarOpen, false)));
   initializeSidebarState();
   renderHistory();

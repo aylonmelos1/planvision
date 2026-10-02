@@ -5,12 +5,27 @@ MVP interno para quantificação assistida de itens de segurança contra incênd
 ## Princípios
 
 - PDF vetorial primeiro; raster e OCR como fallback.
-- Elementos vermelhos são a pista principal e preenchimentos verdes saturados uma pista secundária da camada de segurança contra incêndio; a cor não identifica o item sozinha.
-- A legenda da própria prancha define o escopo padrão e a IT4 fornece o catálogo.
-- OCR recupera textos e códigos, mas a localização/classificação dos símbolos depende de evidência visual e, quando habilitado, do Muse Spark 1.3.
-- O modelo multimodal sugere classificações de candidatos físicos. O servidor calcula as quantidades a partir de ocorrências revisáveis; candidatos ambíguos ou não classificados ficam fora do total até uma decisão.
+- A detecção combina caminhos vetoriais compactos, componentes rasterizados por cor e rótulos textuais; cor é evidência auxiliar e não é requisito para criar candidato.
+- A planta é a fonte da busca; a legenda do projeto é evidência auxiliar. A biblioteca ativa fornece as opções de classificação.
+- Os itens disponíveis vêm de uma biblioteca versionada no PostgreSQL. A IT4 entra como conteúdo inicial; a sessão administrativa também permite cadastrar símbolos próprios, significados e fotos de referência.
+- Detectores locais encontram candidatos e extraem geometria/textos. Quando habilitado, o Jev recebe somente estado estruturado sem imagens e decide a correspondência IT4; o Muse é uma alternativa multimodal separada.
+- O classificador sugere rótulos para candidatos físicos. O servidor calcula as quantidades a partir de ocorrências revisáveis; candidatos ambíguos ou não classificados ficam fora do total até uma decisão.
 - Legendas, detalhes, notas e carimbos não entram na contagem.
+- As correções humanas são registradas como rótulos de aprendizado, ligadas à evidência e à página/área de origem. O registro cria um conjunto supervisionado auditável; não retreina nem publica pesos automaticamente.
 - O resultado é apoio interno, não laudo nem aprovação de conformidade.
+
+## Organização do código
+
+O código de produto está separado por responsabilidade em [`src/`](src/):
+
+- `domain/`: tipos, erros e regras centrais de confiança;
+- `application/`: orquestração da análise, relatórios, avisos e captura de feedback;
+- `adapters/ai/`: integração com Jev e Muse;
+- `infrastructure/`: catálogo, fila, logs, arquivos e persistência em memória/PostgreSQL;
+- `interfaces/http/`: API e servidor web;
+- `runtime/`: pontos de entrada para servidor, worker, análise local e migrações.
+
+Os limites e as regras de dependência estão em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md). A biblioteca e as versões estão detalhadas em [`docs/BIBLIOTECA_SIMBOLOS.md`](docs/BIBLIOTECA_SIMBOLOS.md). O fluxo em etapas está em [`docs/fluxo-analise-planvision.html`](docs/fluxo-analise-planvision.html), e a especificação com o estado de implementação está em [`docs/ESPECIFICACAO_FLUXO_ANALISE_PLANVISION.md`](docs/ESPECIFICACAO_FLUXO_ANALISE_PLANVISION.md).
 
 ## Executar localmente
 
@@ -22,7 +37,7 @@ npm run dev
 
 Abra `http://127.0.0.1:3000`. Sem PostgreSQL ou Redis configurados, o MVP usa armazenamento em memória e processamento local em segundo plano. Com `DATABASE_URL` e `REDIS_URL`, usa PostgreSQL e BullMQ. Se apenas Redis estiver configurado, ele é ignorado para evitar que a fila sobreviva a um cadastro que está somente na memória.
 
-O padrão escuta somente em `127.0.0.1`. Se for exposto em outra interface, configure `SINGLE_USER_PASSWORD` antes de iniciar.
+O padrão escuta somente em `127.0.0.1`. Configure `ADMIN_PASSWORD` para abrir `/admin.html` e editar a biblioteca; as alterações precisam de PostgreSQL (`DATABASE_URL`). Se o serviço for exposto em outra interface, configure também `SINGLE_USER_PASSWORD` e use HTTPS.
 
 Para processar uma planta sem abrir a interface:
 
@@ -53,6 +68,8 @@ docker compose up -d postgres redis
 
 Depois defina `DATABASE_URL` (por exemplo, `postgresql://planvision:planvision@127.0.0.1:5433/planvision`) e execute `npm run db:migrate`. Na primeira inicialização, o PlanVision verifica o banco administrativo `POSTGRES_ADMIN_DATABASE=postgres` e cria automaticamente o banco-alvo se ele não existir; o usuário PostgreSQL precisa ter a permissão `CREATEDB`. O servidor também inicializa o schema quando encontra um banco configurado.
 
+As migrações também criam a biblioteca versionada de símbolos. Ela importa o catálogo inicial da IT4 uma vez; alterações feitas em `/admin.html` ficam no banco e são usadas em análises novas. Desativar um item o retira das próximas decisões sem apagar versões ou afetar análises já criadas.
+
 Se quiser executar somente essa verificação/criação:
 
 ```bash
@@ -61,19 +78,31 @@ npm run db:ensure
 
 ## Modelo externo
 
-O adaptador Muse é desligado por padrão. Para habilitá-lo, defina `MUSE_ENABLED=true`, `MUSE_BASE_URL=https://api.meta.ai/v1`, `MUSE_MODEL=muse-spark-1.3` e a chave da API. Se a chave ou a URL estiverem ausentes, o sistema avisa o motivo e mantém o baseline local disponível para conferência. A chave deve ficar somente no `.env`; nunca a coloque no `.env.example` ou no repositório.
+Para usar o Jev como classificador principal, configure `JEV_ENABLED=true`, `TYPESAFE_API_KEY` e, se necessário, `JEV_ENDPOINT`/`JEV_MODEL`. A lista da legenda não restringe mais a decisão: o Jev recebe opções compatíveis da biblioteca ativa. Por padrão, a autoaprovação exige confiança da decisão e probabilidade da classe de pelo menos 0,75 cada; configure `JEV_AUTO_ACCEPT_MIN_CONFIDENCE` e `JEV_AUTO_ACCEPT_MIN_PROBABILITY` para ajustar. As respostas continuam sujeitas à validação e à revisão humana. Scores locais e notas do modelo não são acurácia calibrada.
+
+As descrições de ocorrências confirmadas por pessoas podem ser recuperadas como contexto textual em análises seguintes. Isso vem ativado por padrão com `JEV_USE_REVIEWED_EXAMPLES=true`; defina `false` para comparar execuções sem essa memória. É necessário PostgreSQL para preservar o histórico entre reinicializações.
+
+O adaptador Muse é desligado por padrão. Para habilitá-lo, defina `MUSE_ENABLED=true`, `MUSE_BASE_URL=https://api.meta.ai/v1`, `MUSE_MODEL=muse-spark-1.3` e a chave da API. Se a chave ou a URL estiverem ausentes, o sistema avisa o motivo e mantém o baseline local disponível para conferência. Fotos da biblioteca podem acompanhar os candidatos no caminho visual do Muse. A credencial pode ficar no `.env` ou ser salva pela sessão administrativa depois de configurar a chave mestra descrita abaixo; nunca a coloque no `.env.example` ou no repositório.
+
+As configurações operacionais de análise, Jev e Muse também podem ser editadas em `/settings.html`, na sessão administrativa. Com PostgreSQL ativo, os valores salvos no banco substituem os valores correspondentes do `.env` e são consultados pela API e pelo worker a cada nova operação. Análises já iniciadas mantêm a configuração capturada no início. As configurações de infraestrutura que iniciam a conexão — como `DATABASE_URL`, `REDIS_URL`, `PORT`, caminhos de armazenamento e `ADMIN_PASSWORD` — continuam no ambiente.
+
+Antes de salvar chaves de API pela tela, defina `SETTINGS_ENCRYPTION_KEY` no `.env` usando uma chave própria gerada por `openssl rand -base64 32`. O banco guarda essas chaves criptografadas com AES-256-GCM; a chave mestra fica fora do banco e precisa ser preservada para reiniciar o sistema. A tela nunca devolve o conteúdo secreto: deixe o campo vazio para manter a chave, desative-a para impedir seu uso ou marque “Voltar a usar o valor do ambiente” para remover a substituição do banco. Bcrypt é apropriado para senhas que só precisam ser verificadas; não serve para credenciais de API que o PlanVision precisa recuperar para fazer chamadas.
+
+O Jev continua recebendo somente texto e estado estruturado. Ele usa o significado e as descrições cadastradas, não os arquivos de foto. A foto não aumenta a confiança do Jev por si só.
 
 Para conferir a configuração sem enviar imagens, execute `npm run muse:check`. Para testar também a autenticação e o endpoint da conta, use `npm run muse:check -- --network`; o comando não imprime a credencial nem o conteúdo da resposta.
 
 As decisões do Muse são armazenadas em cache por hash do lote, modelo, catálogo e imagens (`MUSE_CACHE_DIR`, por padrão `data/cache/muse`). Repetir a mesma análise não refaz chamadas remotas; uma nova imagem, modelo ou conjunto de evidências produz outra chave. O cache guarda somente a resposta estruturada do provedor, sem credencial nem prompt; ao ler, o adaptador revalida IDs, candidatos e coordenadas.
 
-Para melhorar a leitura local, crie um ambiente Python e instale as dependências opcionais de visão computacional e OCR:
+Para habilitar a leitura vetorial e melhorar a leitura local, crie um ambiente Python e instale as dependências opcionais de visão computacional e OCR:
 
 ```bash
 uv venv .venv
 uv pip install --python .venv/bin/python PyMuPDF opencv-python-headless pytesseract pypdf numpy Pillow
 ```
 
-O worker mantém uma prévia leve para a interface, mas gera uma fonte de análise em alta resolução, linhas individuais da legenda visual do próprio projeto e candidatos separados pela camada colorida para o Muse e o OCR. Cada candidato enviado ao Muse possui uma imagem de contexto e uma aproximação do mesmo ponto, com a posição calculada localmente e presa ao detector; o modelo classifica o símbolo, mas não pode deslocar a marcação para um item vizinho. Os códigos próximos são enviados como pistas adicionais, sem transformar código ou cor em identidade automática. Componentes sem rótulo são agrupados quando formam uma mesma seta ou marcador linear, para não contar cada retângulo como um item. Se a planta não tiver uma camada colorida útil, ele usa quatro recortes sobrepostos como fallback. `VISION_DPI=180` é o padrão; aumente somente em máquinas com memória suficiente. O binário `tesseract-ocr` também precisa estar instalado no sistema para o OCR funcionar; sem ele, o texto vetorial continua sendo usado e o relatório registra o aviso. Quando instalado, o OCR faz uma passada na página e outra somente na camada vermelha para recuperar códigos pequenos.
+O worker mantém uma prévia leve para a interface e gera uma fonte de análise em alta resolução. A detecção de candidatos combina rótulos de texto, componentes vermelho/verde e formas vetoriais compactas independentes de cor, como curvas circulares, quadriláteros e grupos de contornos próximos. O recorte, a descrição geométrica e a origem da detecção ficam associados ao mesmo candidato; o log de inspeção mostra quantos vieram de cada pista. Essa primeira busca vetorial é limitada e ainda precisa ser medida contra ocorrências marcadas por uma pessoa. Cada candidato enviado ao Muse possui uma imagem de contexto e uma aproximação do mesmo ponto, com a posição calculada localmente e presa ao detector; o modelo classifica o símbolo, mas não pode deslocar a marcação para um item vizinho. Os códigos próximos são enviados como pistas adicionais, sem transformar código ou cor em identidade automática. Se nenhuma pista local gerar candidatos, o sistema usa quatro recortes sobrepostos como fallback. `VISION_DPI=180` é o padrão; aumente somente em máquinas com memória suficiente. O binário `tesseract-ocr` também precisa estar instalado no sistema para o OCR funcionar; sem ele, o texto vetorial continua sendo usado e o relatório registra o aviso. Quando instalado, o OCR faz uma passada na página e outra somente na camada vermelha para recuperar códigos pequenos.
 
 Na conferência, a planta pode ser ampliada com `Ctrl` + rolagem e navegada arrastando o desenho. Clique diretamente numa marcação para ajustar sua área; as alças ficam presas à imagem e não se deslocam durante o pan/zoom. As ações de aceitar, descartar, reclassificar, corrigir posição/área e adicionar ocorrência possuem histórico: use os botões no topo ou `Ctrl+Z` para desfazer e `Ctrl+Y` (ou `Ctrl+Shift+Z`) para refazer.
+
+Cada conferência efetiva também cria um evento em `review_feedback`, preservando rótulo humano, classe proposta/corrigida, caixa anterior/ajustada, página, hash do PDF, versão do catálogo e atributos textuais/geométricos disponíveis. Consulte exemplos efetivos em `GET /api/v1/learning/feedback?effectiveOnly=true`; a resposta não inclui imagem, caminho local ou conteúdo do PDF. A API exige a mesma autenticação da aplicação quando `SINGLE_USER_PASSWORD` está definida. Para transformar esses eventos em aprendizado de modelo ainda faltam construir exemplos visuais recuperáveis de forma controlada, separar treino/validação, medir precisão e revocação por classe, versionar o modelo e só então decidir se uma versão pode ser usada. Uma correção individual não altera o comportamento do Jev nem os limiares.

@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#102a43">
+    <link rel="icon" href="data:,">
+    <title>Biblioteca de símbolos — PlanVision</title>
+    <link rel="stylesheet" href="/admin.css">
+    <script defer src="/admin.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="PlanVision início"><span class="brand-mark">⌁</span><span><strong>PlanVision</strong><small>Biblioteca de símbolos</small></span></a>
+      <div class="top-actions"><a href="/settings.html">Configurações</a><a href="/">← Voltar à análise</a><button id="logout-button" type="button" hidden>Sair da sessão</button></div>
+    </header>
+
+    <main class="page-shell">
+      <section id="login-view" class="login-card" hidden>
+        <p class="eyebrow">SESSÃO ADMINISTRATIVA</p>
+        <h1>Entre para administrar a biblioteca</h1>
+        <p>Os símbolos ativos ficam disponíveis para as próximas análises. As versões já usadas continuam registradas.</p>
+        <form id="login-form">
+          <label for="admin-password">Senha administrativa</label>
+          <input id="admin-password" name="password" type="password" autocomplete="current-password" required>
+          <p id="login-error" class="error-message" role="alert" hidden></p>
+          <button class="primary-button" type="submit">Abrir sessão</button>
+        </form>
+        <p id="login-setup-help" class="setup-help" hidden>Defina <code>ADMIN_PASSWORD</code> com uma senha própria no arquivo <code>.env</code>. O valor de exemplo <code>change-me</code> é ignorado. Depois, reinicie o PlanVision.</p>
+      </section>
+
+      <section id="admin-view" hidden>
+        <div class="page-heading">
+          <div><p class="eyebrow">CATÁLOGO OPERACIONAL</p><h1>Biblioteca de símbolos</h1><p>Cadastre o significado que o sistema deve procurar, inclua imagens de referência e controle quais itens entram em novas análises.</p></div>
+          <div class="heading-actions"><span id="library-version" class="version-pill">Versão do catálogo</span><button id="create-item" class="primary-button" type="button">+ Novo símbolo</button></div>
+        </div>
+
+        <div class="ai-note"><strong>Rascunho visual com IA</strong><span>Ao selecionar fotos, elas são enviadas ao Muse para sugerir campos. Revise tudo: nada é salvo até você concluir e salvar a versão. O Jev continua recebendo somente os textos.</span></div>
+
+        <section id="editor-card" class="editor-card" hidden>
+          <div class="editor-heading"><div><p class="eyebrow" id="editor-kicker">NOVO SÍMBOLO</p><h2 id="editor-title">Adicionar à biblioteca</h2><p id="wizard-position" class="wizard-position" aria-live="polite">Etapa 1 de 4</p></div><button id="cancel-edit" class="quiet-button" type="button">Cancelar</button></div>
+          <ol class="wizard-steps" aria-label="Etapas do cadastro">
+            <li data-step-indicator="0" aria-current="step"><span>1</span><small>Imagens</small></li>
+            <li data-step-indicator="1"><span>2</span><small>Identificação</small></li>
+            <li data-step-indicator="2"><span>3</span><small>Descrição</small></li>
+            <li data-step-indicator="3"><span>4</span><small>Contagem</small></li>
+          </ol>
+          <form id="symbol-form" novalidate>
+            <input id="item-id" type="hidden">
+            <section class="wizard-panel" data-step-panel="0">
+              <div class="step-intro"><p class="eyebrow">REFERÊNCIAS</p><h3>Adicione fotos do símbolo</h3><p>Você pode cadastrar sem foto. Se enviar imagens, peça à IA um rascunho para acelerar o preenchimento.</p></div>
+              <label class="field-label">Fotos de referência <span>(PNG, JPG ou WebP · até 2 MB cada · até 6 por envio)</span><input id="item-images" name="referenceImages" type="file" accept="image/png,image/jpeg,image/webp" multiple><small>Selecione arquivos ou cole uma imagem com Ctrl+V. O Muse sugere campos como rascunho; as fotos ficam associadas à versão somente ao salvar.</small></label>
+              <div id="existing-images" class="existing-images" hidden></div>
+              <div class="image-assist"><button id="read-image-draft" class="secondary-button" type="button">Ler imagens e sugerir campos</button><span id="image-assist-status" role="status" aria-live="polite"></span></div>
+              <section id="image-draft-card" class="image-draft-card" aria-live="polite" hidden>
+                <div><p class="eyebrow">RASCUNHO DA IA · REVISE ANTES DE USAR</p><p id="image-draft-summary"></p></div>
+                <dl id="image-draft-fields" class="image-draft-fields"></dl>
+                <p id="image-draft-applied" class="draft-applied" hidden></p>
+              </section>
+              <div class="wizard-actions"><span></span><button class="primary-button" data-next-step type="button">Continuar</button></div>
+            </section>
+
+            <section class="wizard-panel" data-step-panel="1" hidden>
+              <div class="step-intro"><p class="eyebrow">IDENTIFICAÇÃO</p><h3>Que item é este?</h3><p>Use um nome reconhecível e uma categoria que ajude a organizar os símbolos.</p></div>
+              <div class="form-grid compact-grid">
+                <label>Nome do item<input id="item-name" name="name" maxlength="160" required placeholder="Ex.: Luminária de emergência"></label>
+                <label>Categoria<input id="item-category" name="category" maxlength="120" required placeholder="Ex.: Iluminação de emergência"></label>
+                <label class="field-wide">Apelidos e códigos <span>(separados por vírgula ou linha)</span><textarea id="item-aliases" name="aliases" rows="2" placeholder="Ex.: S2, placa de saída"></textarea><small>Inclua códigos somente quando estiverem confirmados.</small></label>
+              </div>
+              <div class="wizard-actions"><button class="quiet-button" data-previous-step type="button">Voltar</button><button class="primary-button" data-next-step type="button">Continuar</button></div>
+            </section>
+
+            <section class="wizard-panel" data-step-panel="2" hidden>
+              <div class="step-intro"><p class="eyebrow">SIGNIFICADO E FORMA</p><h3>Descreva o que representa</h3><p>O significado ajuda o Jev a classificar; a descrição visual registra o que se consegue observar no símbolo.</p></div>
+              <div class="form-grid compact-grid">
+                <label class="field-wide">Significado do símbolo<textarea id="item-description" name="description" maxlength="4000" rows="3" required placeholder="O que este item representa e em que situação é usado?"></textarea><small>Este texto é enviado ao Jev junto das evidências textuais da planta.</small></label>
+                <fieldset class="visual-profile-fields field-wide">
+                  <legend>Descrição visual em camadas <span>(o que é observável, sem inferir a classe)</span></legend>
+                  <label>Grandes formas e composição<textarea id="item-visual-global" rows="2" placeholder="Silhueta externa; depois, uma parte por linha e onde aparece."></textarea></label>
+                  <div class="visual-profile-row">
+                    <label>Cores <input id="item-visual-colors" placeholder="Uma cor por linha"></label>
+                    <label>Preenchimento e padrões<textarea id="item-visual-appearance" rows="2" placeholder="Preenchido, vazado, hachurado…"></textarea></label>
+                  </div>
+                  <label>Estilo dos traços <input id="item-visual-line-style" placeholder="Ex.: contínuo, tracejado ou duplo"></label>
+                  <label>Formas específicas e relações<textarea id="item-visual-details" rows="2" placeholder="Ex.: círculo branco à esquerda, dentro do retângulo."></textarea></label>
+                  <small>O Jev compara cada camada. Campo vazio significa que a característica não foi observada, não que ela esteja ausente.</small>
+                </fieldset>
+                <input id="item-visual-description" type="hidden" name="visualDescription">
+                <input id="item-visual-profile" type="hidden" name="visualProfile">
+              </div>
+              <div class="wizard-actions"><button class="quiet-button" data-previous-step type="button">Voltar</button><button class="primary-button" data-next-step type="button">Continuar</button></div>
+            </section>
+
+            <section class="wizard-panel" data-step-panel="3" hidden>
+              <div class="step-intro"><p class="eyebrow">QUANTIFICAÇÃO E VERSÃO</p><h3>Como contar este item?</h3><p>Confira a unidade e o tipo de medição. Ao salvar, uma nova versão ficará disponível para análises futuras.</p></div>
+              <div class="form-grid compact-grid">
+                <label>Unidade<select id="item-unit" name="unit"><option value="un">un</option><option value="n/a">n/a</option><option value="m">m</option><option value="m²">m²</option></select></label>
+                <label>Tipo de medição<select id="item-measurement" name="measurementType"><option value="point">Ponto</option><option value="line_area">Linha ou área</option></select></label>
+                <label class="field-wide">Nota desta versão<input id="change-note" name="changeNote" maxlength="500" value="Cadastro inicial"></label>
+              </div>
+              <p id="editing-id" class="editing-id"></p>
+              <p id="form-error" class="error-message" role="alert" hidden></p>
+              <div class="wizard-actions"><button class="quiet-button" data-previous-step type="button">Voltar</button><button class="primary-button" type="submit">Salvar versão</button></div>
+            </section>
+          </form>
+        </section>
+
+        <section class="library-section">
+          <div class="library-heading"><div><p class="eyebrow">BIBLIOTECA DE SÍMBOLOS</p><h2>Itens cadastrados <span id="item-count" class="count-badge">0</span></h2></div><div class="library-controls"><input id="search-items" type="search" placeholder="Buscar por nome, código ou ID" aria-label="Buscar item"><label class="checkbox-label"><input id="show-inactive" type="checkbox">Incluir desativados</label></div></div>
+          <p id="library-status" class="library-status" role="status"></p>
+          <p class="library-provenance-help">A base inicial é o catálogo curado da IT4 em <code>data/catalog/it4-items.json</code>. “Original · v1” identifica o conteúdo importado no seed; “Editado · vN” identifica uma versão salva na administração. A v1 continua disponível no histórico.</p>
+          <div id="items-grid" class="items-grid"></div>
+        </section>
+      </section>
+    </main>
+
+    <dialog id="versions-dialog" class="versions-dialog"><div class="dialog-heading"><div><p class="eyebrow">HISTÓRICO IMUTÁVEL</p><h2 id="versions-title">Versões</h2></div><button id="close-versions" class="quiet-button" type="button">Fechar</button></div><div id="versions-list"></div></dialog>
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  </body>
+</html>

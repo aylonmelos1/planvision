@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { applyVisionToCandidates, deduplicateVisionCandidates, mergeFindings, projectCodeFindings } from "../src/pipeline";
-import { VisionCandidate } from "../src/muse";
+import { applyPageLayoutScope, applyVisionToCandidates, deduplicateVisionCandidates, legacyVisualFallbackSuggestions, mergeFindings, planDetectionTargets, projectCodeFindings } from "../src/application/analysis/pipeline";
+import { VisionCandidate } from "../src/adapters/ai/muse";
 
 const bbox = (x: number, y: number) => ({ x, y, width: .01, height: .01, coordinateSpace: "normalized" as const });
 
@@ -19,6 +19,76 @@ function candidate(candidateId: string, itemId: string | undefined, anchorText: 
 }
 
 describe("resolução de candidatos visuais", () => {
+  it("manda plantas reconhecidas pelo Muse ao detector e mantém fallback sem posição fixa", () => {
+    const pages = [
+      {
+        pageNumber: 1, widthPt: 100, heightPt: 100, rotation: 0, sheetType: "detail" as const,
+        name: "Planta deslocada", text: "", excludedRegions: [], layoutPageType: "mixed" as const,
+        layoutConfidence: .96,
+        scopeRegions: [{ kind: "building_plan" as const, bbox: { x: .65, y: .2, width: .3, height: .5, coordinateSpace: "normalized" as const }, confidence: .96 }]
+      },
+      {
+        pageNumber: 2, widthPt: 100, heightPt: 100, rotation: 0, sheetType: "plan" as const,
+        name: "Informativa", text: "", excludedRegions: [], layoutPageType: "informational" as const,
+        layoutConfidence: .98, scopeRegions: []
+      },
+      {
+        pageNumber: 3, widthPt: 100, heightPt: 100, rotation: 0, sheetType: "plan" as const,
+        name: "Muse incerto", text: "", excludedRegions: [], layoutPageType: "unknown" as const,
+        layoutConfidence: .4, scopeRegions: []
+      }
+    ];
+
+    expect(planDetectionTargets(pages, new Map([[1, "detail"], [2, "plan"], [3, "plan"]]))).toEqual({
+      pageNumbers: [1, 3],
+      forcePlanPages: [1]
+    });
+  });
+
+  it("mantém candidatos dentro da planta reconhecida onde quer que ela esteja na folha", () => {
+    const page = {
+      pageNumber: 1,
+      widthPt: 100,
+      heightPt: 100,
+      rotation: 0,
+      sheetType: "plan" as const,
+      name: "Prancha mista",
+      text: "",
+      excludedRegions: [],
+      layoutPageType: "mixed" as const,
+      layoutConfidence: .96,
+      scopeRegions: [
+        { kind: "building_plan" as const, bbox: { x: .64, y: .18, width: .31, height: .42, coordinateSpace: "normalized" as const }, confidence: .95 },
+        { kind: "legend" as const, bbox: { x: .02, y: .76, width: .4, height: .18, coordinateSpace: "normalized" as const }, confidence: .98 }
+      ],
+      visionTiles: [
+        { id: "plan-symbol", path: "/tmp/plan.png", x: .72, y: .3, width: .02, height: .02 },
+        { id: "legend-symbol", path: "/tmp/legend.png", x: .15, y: .82, width: .02, height: .02 }
+      ]
+    };
+    expect(applyPageLayoutScope(page)).toEqual({ applied: true, before: 2, after: 1 });
+    expect(page.visionTiles?.map((tile) => tile.id)).toEqual(["plan-symbol"]);
+  });
+
+  it("preserva detecções quando o Muse não consegue delimitar planta com confiança", () => {
+    const page = {
+      pageNumber: 1,
+      widthPt: 100,
+      heightPt: 100,
+      rotation: 0,
+      sheetType: "plan" as const,
+      name: "P1",
+      text: "",
+      excludedRegions: [],
+      layoutPageType: "unknown" as const,
+      layoutConfidence: .42,
+      scopeRegions: [],
+      visionTiles: [{ id: "possible-symbol", path: "/tmp/candidate.png", x: .4, y: .4, width: .03, height: .03 }]
+    };
+    expect(applyPageLayoutScope(page)).toEqual({ applied: false, before: 1, after: 1 });
+    expect(page.visionTiles).toHaveLength(1);
+  });
+
   it("não contabiliza duas classificações conflitantes do mesmo candidato físico", () => {
     const result = deduplicateVisionCandidates([
       candidate("p001-c001", "acionador_manual_alarme", "E1", .4),
@@ -83,6 +153,27 @@ describe("resolução de candidatos visuais", () => {
       "acionador_manual_alarme",
       "iluminacao_balizamento"
     ]);
+  });
+
+  it("mantém o classificador visual antigo apenas como sugestão revisável", () => {
+    const legacy = candidate("p001-c008", "iluminacao_aclaramento", "", .6, "correspondência visual antiga");
+    legacy.confidence = "media";
+    const fallback = legacyVisualFallbackSuggestions([legacy, candidate("p001-c009", undefined, "", .7)]);
+
+    expect(fallback).toHaveLength(1);
+    expect(fallback[0]).toMatchObject({
+      itemId: undefined,
+      confidence: "baixa",
+      alternatives: [expect.objectContaining({ itemId: "iluminacao_aclaramento", confidence: "media" })],
+      evidence: { autoApproved: false, confidenceScore: undefined, reason: expect.stringContaining("sem aprovação automática") }
+    });
+    expect(mergeFindings([], fallback)).toEqual([]);
+    expect(applyVisionToCandidates([{
+      pageNumber: 1, widthPt: 100, heightPt: 100, rotation: 0, sheetType: "plan" as const,
+      name: "P1", text: "", excludedRegions: [], visionTiles: [{
+        id: "p001-c008", path: "/tmp/candidate.png", x: .55, y: .3, width: .1, height: .1
+      }]
+    }], fallback)[0]).toMatchObject({ status: "ambiguous", selectedItemId: undefined });
   });
 
   it("usa o código vetorial do projeto e não deixa o Muse rebaixá-lo para ambíguo", () => {

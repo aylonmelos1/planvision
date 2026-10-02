@@ -2,9 +2,141 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { MuseSparkProvider } from "../src/muse";
+import { MuseSparkProvider } from "../src/adapters/ai/muse";
 
 describe("adaptador Muse Spark", () => {
+  it("descreve cada candidato em camadas sem classificá-lo e reporta progresso", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "planvision-muse-description-"));
+    const tilePath = path.join(root, "candidate.png");
+    const detailPath = path.join(root, "candidate-detail.png");
+    await Promise.all([writeFile(tilePath, Buffer.from("context")), writeFile(detailPath, Buffer.from("detail"))]);
+    const visualProfile = {
+      schemaVersion: "planvision.visual-description.v1",
+      globalForm: { silhouette: "círculo", composition: ["traço horizontal no centro"] },
+      appearance: { colors: ["vermelho"], fillAndTexture: [], lineStyle: "contorno tracejado" },
+      specificFeatures: ["texto S2 no centro"],
+      notObserved: ["textura"]
+    };
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ choices: [{ message: { content: JSON.stringify({ descriptions: [
+        { candidateId: "p001-c001", visualProfile }
+      ] }) } }] })
+    });
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = fetchMock as typeof fetch;
+    try {
+      const progress: Array<{ phase: string; processedCandidates: number }> = [];
+      const result = await new MuseSparkProvider({ enabled: true, baseUrl: "https://example.test/v1", apiKey: "secret", model: "muse-spark-1.3" })
+        .describeCandidates({
+          pageNumber: 1, widthPt: 10, heightPt: 10, rotation: 0, sheetType: "plan", name: "P1", text: "",
+          excludedRegions: [], projectLegendItems: []
+        }, [{
+          id: "p001-c001", path: tilePath, detailPath, x: .2, y: .3, width: .02, height: .02
+        }], undefined, (event) => { progress.push({ phase: event.phase, processedCandidates: event.processedCandidates }); });
+
+      expect(result.get("p001-c001")).toMatchObject({ ...visualProfile, source: "muse_generated" });
+      expect(progress).toEqual([
+        { phase: "batch_started", processedCandidates: 0 },
+        { phase: "batch_completed", processedCandidates: 1 }
+      ]);
+      const request = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
+      const prompt = JSON.stringify(request.messages[0].content);
+      expect(request.reasoning_effort).toBe("low");
+      expect(prompt).toContain("sem classificar");
+      expect(prompt).toContain("specificFeatures");
+      expect(request.messages[0].content.filter((part: { type?: string }) => part.type === "image_url")).toHaveLength(2);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("delimita planta e áreas informativas pelo conteúdo, sem presumir posições na folha", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "planvision-muse-layout-"));
+    const layoutPath = path.join(root, "page-layout.png");
+    await writeFile(layoutPath, Buffer.from("whole-page"));
+    const layout = {
+      pageType: "mixed",
+      confidence: .96,
+      regions: [
+        { kind: "building_plan", bbox: { x: .62, y: .12, width: .34, height: .52 }, confidence: .94, reason: "Ambientes, paredes e circulação." },
+        { kind: "legend", bbox: { x: .04, y: .7, width: .42, height: .2 }, confidence: .91, reason: "Quadro de símbolos repetidos." }
+      ]
+    };
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ choices: [{ message: { content: JSON.stringify(layout) } }] })
+    });
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = fetchMock as typeof fetch;
+    try {
+      const result = await new MuseSparkProvider({ enabled: true, baseUrl: "https://example.test/v1", apiKey: "secret", model: "muse-spark-1.3", cacheDir: root })
+        .analyzePageLayout({
+          pageNumber: 1, widthPt: 100, heightPt: 100, rotation: 0, sheetType: "unknown", name: "P1", text: "",
+          excludedRegions: [], layoutPreviewPath: layoutPath
+        });
+
+      expect(result).toMatchObject({
+        pageType: "mixed",
+        confidence: .96,
+        regions: [
+          { kind: "building_plan", bbox: { x: .62, y: .12, width: .34, height: .52 }, confidence: .94 },
+          { kind: "legend", bbox: { x: .04, y: .7, width: .42, height: .2 }, confidence: .91 }
+        ]
+      });
+      const request = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
+      const prompt = JSON.stringify(request.messages[0].content);
+      expect(request.reasoning_effort).toBe("low");
+      expect(prompt).toContain("em qualquer posição da página");
+      expect(prompt).toContain("data:image/png;base64,");
+      expect(request.messages[0].content[1].image_url.detail).toBe("low");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("limita o tempo total das descrições da prancha e deixa os demais lotes para o fallback", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "planvision-muse-description-timeout-"));
+    const tilePath = path.join(root, "candidate.png");
+    await writeFile(tilePath, Buffer.from("context"));
+    const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      const signal = init?.signal;
+      const rejectAsAborted = () => reject(new DOMException("Aborted", "AbortError"));
+      if (signal?.aborted) rejectAsAborted();
+      else signal?.addEventListener("abort", rejectAsAborted, { once: true });
+    }));
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = fetchMock as typeof fetch;
+    vi.useFakeTimers();
+    try {
+      const tiles = Array.from({ length: 17 }, (_, index) => ({
+        id: `candidate-${index + 1}`, path: tilePath,
+        x: .1, y: .1, width: .02, height: .02
+      }));
+      const progress: Array<{ phase: string; batchIndex: number }> = [];
+      const pending = new MuseSparkProvider({ enabled: true, baseUrl: "https://example.test/v1", apiKey: "secret", model: "muse-spark-1.3" })
+        .describeCandidates({
+          pageNumber: 1, widthPt: 10, heightPt: 10, rotation: 0, sheetType: "plan", name: "P1", text: "",
+          excludedRegions: [], projectLegendItems: []
+        }, tiles, undefined, (event) => { progress.push({ phase: event.phase, batchIndex: event.batchIndex }); });
+
+      await vi.advanceTimersByTimeAsync(60_000);
+      const result = await pending;
+
+      expect(result.size).toBe(0);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(fetchMock.mock.calls.every(([, init]) => init?.signal?.aborted)).toBe(true);
+      expect(progress).toContainEqual({ phase: "batch_failed", batchIndex: 1 });
+      expect(progress).toContainEqual({ phase: "batch_failed", batchIndex: 2 });
+      expect(progress).toContainEqual({ phase: "batch_failed", batchIndex: 3 });
+    } finally {
+      vi.useRealTimers();
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it("envia a prévia e aceita somente candidatos do escopo ativo", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "planvision-muse-"));
     const previewPath = path.join(root, "page.png"); await writeFile(previewPath, Buffer.from("test-image"));

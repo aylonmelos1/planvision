@@ -1,0 +1,166 @@
+import { PlanvisionError } from "../../domain/errors";
+import { AnalysisRepository, RuntimeSettingRecord } from "../../domain/types";
+import { AppConfig } from "../../config/index";
+import { decryptSettingSecret } from "../../infrastructure/settings-crypto";
+
+export type RuntimeSettingKind = "boolean" | "text" | "secret" | "select" | "integer" | "range";
+export type RuntimeSettingDefinition = {
+  key: string; envName: string; group: "analysis" | "jev" | "muse"; label: string; description: string;
+  kind: RuntimeSettingKind; min?: number; max?: number; step?: number; options?: string[]; allowCustom?: boolean;
+};
+
+export const runtimeSettingDefinitions: RuntimeSettingDefinition[] = [
+  { key: "ANALYSIS_TIMEOUT_MS", envName: "ANALYSIS_TIMEOUT_MS", group: "analysis", label: "Tempo limite da análise (ms)", description: "Tempo máximo de processamento de uma planta.", kind: "integer", min: 60_000, max: 1_800_000, step: 30_000 },
+  { key: "MAX_PAGES", envName: "MAX_PAGES", group: "analysis", label: "Máximo de páginas do PDF", description: "Limite de páginas processadas por documento.", kind: "integer", min: 1, max: 300, step: 1 },
+  { key: "MAX_UPLOAD_BYTES", envName: "MAX_UPLOAD_BYTES", group: "analysis", label: "Tamanho máximo do PDF (bytes)", description: "Limite do arquivo enviado para análise.", kind: "integer", min: 1_048_576, max: 1_073_741_824, step: 1_048_576 },
+  { key: "PREVIEW_DPI", envName: "PREVIEW_DPI", group: "analysis", label: "DPI da prévia", description: "Resolução usada para exibir a planta na conferência.", kind: "integer", min: 72, max: 300, step: 12 },
+  { key: "VISION_DPI", envName: "VISION_DPI", group: "analysis", label: "DPI da análise", description: "Resolução usada nas etapas locais de visão e OCR.", kind: "integer", min: 72, max: 600, step: 12 },
+  { key: "JEV_ENABLED", envName: "JEV_ENABLED", group: "jev", label: "Usar Jev nas análises", description: "Ativa o Jev como classificador principal.", kind: "boolean" },
+  { key: "TYPESAFE_API_KEY", envName: "TYPESAFE_API_KEY", group: "jev", label: "Chave da API Jev", description: "Criptografada no banco; nunca volta visível pela API.", kind: "secret" },
+  { key: "JEV_MODEL", envName: "JEV_MODEL", group: "jev", label: "Modelo Jev", description: "Identificador do modelo usado nas decisões.", kind: "select", options: ["jev-latest"], allowCustom: true },
+  { key: "JEV_ENDPOINT", envName: "JEV_ENDPOINT", group: "jev", label: "Endpoint Jev", description: "Endpoint HTTPS do serviço Jev.", kind: "text" },
+  { key: "JEV_BATCH_SIZE", envName: "JEV_BATCH_SIZE", group: "jev", label: "Candidatos por lote", description: "Quantidade máxima enviada por lote.", kind: "integer", min: 1, max: 64, step: 1 },
+  { key: "JEV_USE_REVIEWED_EXAMPLES", envName: "JEV_USE_REVIEWED_EXAMPLES", group: "jev", label: "Usar exemplos revisados por pessoas", description: "Inclui exemplos textuais confirmados em análises anteriores.", kind: "boolean" },
+  { key: "JEV_AUTO_ACCEPT_MIN_CONFIDENCE", envName: "JEV_AUTO_ACCEPT_MIN_CONFIDENCE", group: "jev", label: "Confiança mínima para aprovação automática", description: "Limiar da confiança da decisão, de 0 a 1.", kind: "range", min: 0, max: 1, step: 0.01 },
+  { key: "JEV_AUTO_ACCEPT_MIN_PROBABILITY", envName: "JEV_AUTO_ACCEPT_MIN_PROBABILITY", group: "jev", label: "Probabilidade mínima da classe", description: "Limiar da classe escolhida, de 0 a 1.", kind: "range", min: 0, max: 1, step: 0.01 },
+  { key: "JEV_TIMEOUT_MS", envName: "JEV_TIMEOUT_MS", group: "jev", label: "Tempo limite Jev (ms)", description: "Tempo máximo de espera por chamada.", kind: "integer", min: 1_000, max: 600_000, step: 1_000 },
+  { key: "MUSE_ENABLED", envName: "MUSE_ENABLED", group: "muse", label: "Usar Muse para leitura visual", description: "Ativa a leitura de imagens e recortes pelo Muse.", kind: "boolean" },
+  { key: "MUSE_API_KEY", envName: "MUSE_API_KEY", group: "muse", label: "Chave da API Muse", description: "Criptografada no banco; nunca volta visível pela API.", kind: "secret" },
+  { key: "MUSE_MODEL", envName: "MUSE_MODEL", group: "muse", label: "Modelo Muse", description: "Identificador do modelo de leitura visual.", kind: "select", options: ["muse-spark-1.3"], allowCustom: true },
+  { key: "MUSE_BASE_URL", envName: "MUSE_BASE_URL", group: "muse", label: "URL base Muse", description: "URL HTTP ou HTTPS da API visual.", kind: "text" }
+];
+
+export type RuntimeSettingView = RuntimeSettingDefinition & {
+  value?: string | number | boolean | string[];
+  source: "database" | "environment" | "default" | "database-cleared";
+  secretConfigured?: boolean;
+};
+
+function defFor(key: string): RuntimeSettingDefinition {
+  const definition = runtimeSettingDefinitions.find((item) => item.key === key);
+  if (!definition) throw new PlanvisionError("UNKNOWN_RUNTIME_SETTING", "Essa configuração não pode ser alterada por esta tela", 400);
+  return definition;
+}
+
+export function validateRuntimeSettingValue(key: string, value: unknown): string | number | boolean {
+  const definition = defFor(key);
+  if (definition.kind === "boolean") {
+    if (typeof value !== "boolean") throw new PlanvisionError("INVALID_RUNTIME_SETTING", `${definition.label}: escolha ativado ou desativado`, 400);
+    return value;
+  }
+  if (definition.kind === "integer" || definition.kind === "range") {
+    if (typeof value !== "number" || !Number.isFinite(value) || value < (definition.min ?? -Infinity) || value > (definition.max ?? Infinity)) {
+      throw new PlanvisionError("INVALID_RUNTIME_SETTING", `${definition.label}: valor fora do limite`, 400);
+    }
+    if (definition.kind === "integer" && !Number.isInteger(value)) throw new PlanvisionError("INVALID_RUNTIME_SETTING", `${definition.label}: informe um inteiro`, 400);
+    return value;
+  }
+  if (typeof value !== "string" || value.length > (definition.kind === "secret" ? 5_000 : 2_000)) {
+    throw new PlanvisionError("INVALID_RUNTIME_SETTING", `${definition.label}: texto inválido`, 400);
+  }
+  const text = value.trim();
+  if (definition.kind === "secret" && !text) throw new PlanvisionError("INVALID_RUNTIME_SETTING", `${definition.label}: informe uma chave`, 400);
+  if (definition.kind === "select" && !definition.allowCustom && !definition.options?.includes(text)) throw new PlanvisionError("INVALID_RUNTIME_SETTING", `${definition.label}: opção inválida`, 400);
+  if (key === "JEV_ENDPOINT" || key === "MUSE_BASE_URL") {
+    let url: URL;
+    try { url = new URL(text); } catch { throw new PlanvisionError("INVALID_RUNTIME_SETTING", `${definition.label}: URL inválida`, 400); }
+    if (key === "JEV_ENDPOINT" && url.protocol !== "https:") throw new PlanvisionError("INVALID_RUNTIME_SETTING", "O endpoint Jev precisa usar HTTPS", 400);
+    if (key === "MUSE_BASE_URL" && url.protocol !== "https:" && url.protocol !== "http:") throw new PlanvisionError("INVALID_RUNTIME_SETTING", "A URL do Muse precisa usar HTTP ou HTTPS", 400);
+  }
+  return text;
+}
+
+function configValue(config: AppConfig, key: string): string | number | boolean | undefined {
+  switch (key) {
+    case "ANALYSIS_TIMEOUT_MS": return config.analysisTimeoutMs;
+    case "MAX_PAGES": return config.maxPages;
+    case "MAX_UPLOAD_BYTES": return config.maxUploadBytes;
+    case "PREVIEW_DPI": return config.previewDpi;
+    case "VISION_DPI": return config.visionDpi;
+    case "JEV_ENABLED": return config.jev?.enabled;
+    case "TYPESAFE_API_KEY": return config.jev?.apiKey;
+    case "JEV_MODEL": return config.jev?.model;
+    case "JEV_ENDPOINT": return config.jev?.endpoint;
+    case "JEV_BATCH_SIZE": return config.jev?.batchSize;
+    case "JEV_USE_REVIEWED_EXAMPLES": return config.jev?.useHumanReviewedExamples;
+    case "JEV_AUTO_ACCEPT_MIN_CONFIDENCE": return config.jev?.autoAcceptMinConfidence;
+    case "JEV_AUTO_ACCEPT_MIN_PROBABILITY": return config.jev?.autoAcceptMinProbability;
+    case "JEV_TIMEOUT_MS": return config.jev?.timeoutMs;
+    case "MUSE_ENABLED": return config.muse.enabled;
+    case "MUSE_API_KEY": return config.muse.apiKey;
+    case "MUSE_MODEL": return config.muse.model;
+    case "MUSE_BASE_URL": return config.muse.baseUrl;
+    default: return undefined;
+  }
+}
+
+function withValue(config: AppConfig, key: string, value: string | number | boolean | undefined): AppConfig {
+  const next: AppConfig = { ...config, jev: config.jev ? { ...config.jev } : undefined, muse: { ...config.muse } };
+  switch (key) {
+    case "ANALYSIS_TIMEOUT_MS": next.analysisTimeoutMs = value as number; return next;
+    case "MAX_PAGES": next.maxPages = value as number; return next;
+    case "MAX_UPLOAD_BYTES": next.maxUploadBytes = value as number; return next;
+    case "PREVIEW_DPI": next.previewDpi = value as number; return next;
+    case "VISION_DPI": next.visionDpi = value as number; return next;
+  }
+  if (!next.jev && key.startsWith("JEV_")) return next;
+  switch (key) {
+    case "JEV_ENABLED": if (next.jev) next.jev.enabled = value as boolean; break;
+    case "TYPESAFE_API_KEY": if (next.jev) next.jev.apiKey = value as string | undefined; break;
+    case "JEV_MODEL": if (next.jev) next.jev.model = value as string; break;
+    case "JEV_ENDPOINT": if (next.jev) next.jev.endpoint = value as string; break;
+    case "JEV_BATCH_SIZE": if (next.jev) next.jev.batchSize = value as number; break;
+    case "JEV_USE_REVIEWED_EXAMPLES": if (next.jev) next.jev.useHumanReviewedExamples = value as boolean; break;
+    case "JEV_AUTO_ACCEPT_MIN_CONFIDENCE": if (next.jev) next.jev.autoAcceptMinConfidence = value as number; break;
+    case "JEV_AUTO_ACCEPT_MIN_PROBABILITY": if (next.jev) next.jev.autoAcceptMinProbability = value as number; break;
+    case "JEV_TIMEOUT_MS": if (next.jev) next.jev.timeoutMs = value as number; break;
+    case "MUSE_ENABLED": next.muse.enabled = value as boolean; break;
+    case "MUSE_API_KEY": next.muse.apiKey = value as string | undefined; break;
+    case "MUSE_MODEL": next.muse.model = value as string; break;
+    case "MUSE_BASE_URL": next.muse.baseUrl = value as string; break;
+  }
+  return next;
+}
+
+export async function loadRuntimeConfig(base: AppConfig, repo: AnalysisRepository, key: string | undefined): Promise<AppConfig> {
+  let effective = base;
+  for (const setting of await repo.listRuntimeSettings()) {
+    if (!runtimeSettingDefinitions.some((item) => item.key === setting.key)) continue;
+    if (defFor(setting.key).kind === "secret") {
+      if (setting.secretCleared) effective = withValue(effective, setting.key, undefined);
+      else if (setting.encryptedSecret) effective = withValue(effective, setting.key, decryptSettingSecret(setting.key, setting.encryptedSecret, key));
+      continue;
+    }
+    try { effective = withValue(effective, setting.key, validateRuntimeSettingValue(setting.key, setting.value)); }
+    catch {
+      throw new PlanvisionError("RUNTIME_SETTING_INVALID_IN_DATABASE", `A configuração salva ${setting.key} é inválida. Corrija-a pela sessão administrativa.`, 500);
+    }
+  }
+  return effective;
+}
+
+export function runtimeSettingsMatch(left: AppConfig, right: AppConfig): boolean {
+  return runtimeSettingDefinitions.every((item) => configValue(left, item.key) === configValue(right, item.key));
+}
+
+export function runtimeSettingsView(config: AppConfig, records: RuntimeSettingRecord[]): RuntimeSettingView[] {
+  const stored = new Map(records.map((item) => [item.key, item]));
+  return runtimeSettingDefinitions.map((definition) => {
+    const record = stored.get(definition.key);
+    const source = record ? record.secretCleared ? "database-cleared" : "database" : process.env[definition.envName] !== undefined ? "environment" : "default";
+    if (definition.kind === "secret") return { ...definition, source, secretConfigured: record ? Boolean(record.encryptedSecret) : Boolean(configValue(config, definition.key)) };
+    return { ...definition, source, value: record ? record.value as RuntimeSettingView["value"] : configValue(config, definition.key) as RuntimeSettingView["value"] };
+  });
+}
+
+export function makeRuntimeSettingRecord(key: string, value: unknown): RuntimeSettingRecord {
+  if (defFor(key).kind === "secret") throw new PlanvisionError("SECRET_MUST_BE_ENCRYPTED", "Campos secretos precisam ser criptografados antes de salvar", 400);
+  return { key, value: validateRuntimeSettingValue(key, value), secretCleared: false, updatedAt: new Date().toISOString() };
+}
+
+export function clearedSecretSetting(key: string): RuntimeSettingRecord {
+  if (defFor(key).kind !== "secret") throw new PlanvisionError("INVALID_SECRET_SETTING", "Essa configuração não é secreta", 400);
+  return { key, secretCleared: true, updatedAt: new Date().toISOString() };
+}
+
+export function isSecretRuntimeSetting(key: string): boolean { return defFor(key).kind === "secret"; }

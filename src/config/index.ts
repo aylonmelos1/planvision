@@ -43,6 +43,8 @@ export type AppConfig = {
   visionDpi: number;
   pythonBinary: string;
   singleUserPassword?: string;
+  adminPassword?: string;
+  settingsEncryptionKey?: string;
   muse: {
     enabled: boolean;
     baseUrl: string;
@@ -56,6 +58,7 @@ export type AppConfig = {
     endpoint: string;
     model: string;
     batchSize: number;
+    useHumanReviewedExamples?: boolean;
     autoAcceptMinConfidence: number;
     autoAcceptMinProbability: number;
     timeoutMs: number;
@@ -81,6 +84,10 @@ export const config: AppConfig = {
   singleUserPassword: process.env.SINGLE_USER_PASSWORD && process.env.SINGLE_USER_PASSWORD !== "change-me"
     ? process.env.SINGLE_USER_PASSWORD
     : undefined,
+  adminPassword: process.env.ADMIN_PASSWORD && process.env.ADMIN_PASSWORD !== "change-me"
+    ? process.env.ADMIN_PASSWORD
+    : undefined,
+  settingsEncryptionKey: process.env.SETTINGS_ENCRYPTION_KEY?.trim() || undefined,
   muse: {
     enabled: bool(process.env.MUSE_ENABLED, false),
     baseUrl: process.env.MUSE_BASE_URL || "https://api.meta.ai/v1",
@@ -93,8 +100,9 @@ export const config: AppConfig = {
     apiKey: typeSafeApiKey,
     endpoint: process.env.JEV_ENDPOINT || "https://api.typesafe.ai/v1/systemone",
     model: process.env.JEV_MODEL || "jev-latest",
-    batchSize: integer(process.env.JEV_BATCH_SIZE, 32),
-    autoAcceptMinConfidence: decimal(process.env.JEV_AUTO_ACCEPT_MIN_CONFIDENCE, 0.8),
+    batchSize: integer(process.env.JEV_BATCH_SIZE, 16),
+    useHumanReviewedExamples: bool(process.env.JEV_USE_REVIEWED_EXAMPLES, true),
+    autoAcceptMinConfidence: decimal(process.env.JEV_AUTO_ACCEPT_MIN_CONFIDENCE, 0.75),
     autoAcceptMinProbability: decimal(process.env.JEV_AUTO_ACCEPT_MIN_PROBABILITY, 0.75),
     timeoutMs: integer(process.env.JEV_TIMEOUT_MS, 120_000)
   },

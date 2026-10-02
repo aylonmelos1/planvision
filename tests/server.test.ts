@@ -3,9 +3,9 @@ import { mkdtemp } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { MemoryRepository } from "../src/memory-repository";
-import { createApp } from "../src/server";
-import { Storage } from "../src/storage";
+import { MemoryRepository } from "../src/infrastructure/persistence/memory-repository";
+import { createApp } from "../src/interfaces/http/server";
+import { Storage } from "../src/infrastructure/storage";
 import { catalog, output } from "./fixtures";
 
 describe("API HTTP", () => {
@@ -68,13 +68,22 @@ describe("API HTTP", () => {
       });
       expect(update.status).toBe(200);
       expect(await update.json()).toMatchObject({ history: { canUndo: true, canRedo: false, undoLabel: "Aceitar ocorrência" } });
+      const feedbackAfterAccept = await fetch(`${base}/api/v1/learning/feedback?analysisId=${id}`);
+      expect(feedbackAfterAccept.status).toBe(200);
+      expect(await feedbackAfterAccept.json()).toMatchObject({
+        total: 1,
+        events: [{ action: "accept", label: "class_confirmed", proposedItemId: "hidrante_simples", confirmedItemId: "hidrante_simples", effective: true, features: { source: "vector" } }]
+      });
       const undo = await fetch(`${base}/api/v1/analyses/${id}/history/undo`, { method: "POST" });
       expect(undo.status).toBe(200);
       expect(await undo.json()).toMatchObject({ history: { canUndo: false, canRedo: true, redoLabel: "Aceitar ocorrência" } });
       expect((await repository.listFindings(id))[0].reviewStatus).toBe("suggested");
+      expect(await (await fetch(`${base}/api/v1/learning/feedback?analysisId=${id}`)).json()).toMatchObject({ total: 0 });
+      expect(await (await fetch(`${base}/api/v1/learning/feedback?analysisId=${id}&effectiveOnly=false`)).json()).toMatchObject({ total: 1, events: [{ effective: false }] });
       const redo = await fetch(`${base}/api/v1/analyses/${id}/history/redo`, { method: "POST" });
       expect(redo.status).toBe(200);
       expect((await repository.listFindings(id))[0].reviewStatus).toBe("accepted");
+      expect(await (await fetch(`${base}/api/v1/learning/feedback?analysisId=${id}`)).json()).toMatchObject({ total: 1, events: [{ effective: true }] });
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
