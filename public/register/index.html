@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#102a43">
+    <link rel="icon" href="data:,"><link rel="canonical" href="/cadastro"><link rel="stylesheet" href="/auth.css?v=20261005-access-pages2"><script defer src="/auth.js?v=20261005-access-pages1"></script>
+    <title>Criar conta — PlanVision</title>
+  </head>
+  <body class="auth-page" data-page="register">
+    <header class="auth-header"><a class="brand" href="/" aria-label="PlanVision início"><span class="brand-mark" aria-hidden="true">⌁</span><span><strong>PlanVision</strong><small>QUANTIFICAÇÃO PPCI</small></span></a><a class="auth-header-link" href="/login?next=%2Fapp">Já tem conta? Entre</a></header>
+    <main class="auth-layout auth-layout-register">
+      <aside class="auth-aside"><p class="eyebrow"><span class="eyebrow-dot"></span> SUA EQUIPE, COM ACESSO ORGANIZADO</p><h1>Crie seu perfil para pedir acesso ao PlanVision.</h1><p>Uma conta permite identificar quem iniciou cada análise e manter o histórico de conferência vinculado à pessoa certa.</p><div class="auth-aside-note"><span class="aside-icon" aria-hidden="true">⌑</span><span><strong>Acesso concedido com responsabilidade</strong><small>Depois de confirmar seu e-mail, um administrador precisa liberar as permissões da conta.</small></span></div><div class="aside-grid" aria-hidden="true"><span></span><span></span><span></span><span></span></div></aside>
+      <section class="auth-card" aria-labelledby="page-title"><div class="auth-card-mark" aria-hidden="true">＋</div><p class="eyebrow">NOVO PERFIL</p><h2 id="page-title">Solicite seu cadastro</h2><p class="auth-intro">Confirme seu e-mail para criar a conta. O acesso às análises será liberado depois pela administração.</p>
+        <div id="auth-notice" class="auth-notice" role="status" hidden></div>
+        <form id="register-form" class="auth-form" novalidate>
+          <label for="display-name">Nome completo</label><input id="display-name" name="displayName" type="text" autocomplete="name" maxlength="120" required>
+          <label for="username">Usuário</label><input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="2" maxlength="80" required>
+          <label for="email">E-mail</label><input id="email" name="email" type="email" autocomplete="email" maxlength="254" required>
+          <label for="password">Criar senha</label><input id="password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="200" aria-describedby="password-hint" required><small id="password-hint" class="field-hint">Use pelo menos 12 caracteres.</small>
+          <p id="auth-error" class="form-error" role="alert" hidden></p>
+          <button class="button auth-submit" type="submit"><span class="button-label">Continuar para confirmação</span><span class="button-spinner" aria-hidden="true" hidden></span></button>
+        </form>
+        <p class="approval-note"><span aria-hidden="true">ⓘ</span> O cadastro não concede permissões automaticamente. Sua conta ficará aguardando a liberação de um administrador.</p>
+        <p class="auth-switch">Já tem cadastro? <a href="/login?next=%2Fapp">Entre na sua conta</a></p>
+      </section>
+    </main>
+    <footer class="auth-footer"><a href="/">PlanVision</a><span>Cadastro sujeito à concessão de acesso</span></footer>
+  </body>
+</html>

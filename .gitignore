@@ -17,10 +17,3 @@ __pycache__/
 .venv/
 tmp/
 real-client/
-
-# Keep source documents requested for the PlanVision analysis design review.
-!docs/
-docs/*
-!docs/fluxo-analise-planvision.html
-!docs/ESPECIFICACAO_FLUXO_ANALISE_PLANVISION.md
-!docs/ARQUITETURA.md

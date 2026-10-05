@@ -1,0 +1,293 @@
+import { createHash, createHmac, randomInt, randomUUID } from "node:crypto";
+import { compare, hash } from "bcryptjs";
+import { PlanvisionError } from "../domain/errors";
+import {
+  ACCESS_PERMISSIONS,
+  AccessControlRepository,
+  AccessPermission,
+  AccessUser,
+  AuthChallengePurpose,
+  AuthRateLimit,
+  AuthSession,
+  Principal,
+  canManageUsers,
+  normalizeUsername
+} from "../domain/access-control";
+import { EmailCodePurpose, EmailCodeSender } from "../infrastructure/email-code-sender";
+
+export const AUTH_CHALLENGE_TTL_MS = 10 * 60 * 1_000;
+export const AUTH_RATE_WINDOW_MS = 15 * 60 * 1_000;
+const PASSWORD_HASH_ROUNDS = 12;
+const MAX_CODE_ATTEMPTS = 5;
+const DUMMY_PASSWORD_HASH = hash("planvision-invalid-account-timing", PASSWORD_HASH_ROUNDS);
+
+export type RegistrationInput = {
+  username: string;
+  displayName: string;
+  email: string;
+  password: string;
+};
+
+export type ChallengeResponse = { challengeId: string; deliveryHint: string };
+
+function normalizeEmail(email: string): string {
+  return email.trim().normalize("NFKC").toLocaleLowerCase("en-US");
+}
+
+function validEmail(email: string): boolean {
+  return email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
+function maskEmail(email: string): string {
+  const [name = "", domain = ""] = email.split("@", 2);
+  const visible = name.length <= 2 ? name.slice(0, 1) : `${name.slice(0, 1)}${"•".repeat(Math.min(name.length - 1, 5))}`;
+  return `${visible}@${domain}`;
+}
+
+function rateHash(secret: string, type: string, value: string): string {
+  return createHmac("sha256", secret).update(`${type}:${value}`).digest("hex");
+}
+
+function codeHash(secret: string, challengeId: string, code: string): string {
+  return createHmac("sha256", secret).update(`challenge:${challengeId}:${code}`).digest("hex");
+}
+
+function randomCode(): string {
+  return randomInt(0, 1_000_000).toString().padStart(6, "0");
+}
+
+function assertChallengeCode(code: string): void {
+  if (!/^\d{6}$/.test(code)) throw new PlanvisionError("INVALID_VERIFICATION_CODE", "Informe o código de seis dígitos", 400);
+}
+
+function authCodePurpose(purpose: AuthChallengePurpose): EmailCodePurpose {
+  return purpose === "registration" ? "registration" : purpose === "login" ? "login" : "email_update";
+}
+
+export type EmailAuthenticationRuntime = {
+  sender: EmailCodeSender;
+  challengeSecret?: string;
+};
+
+type EmailAuthenticationRuntimeProvider = () => Promise<EmailAuthenticationRuntime>;
+
+export class EmailAuthenticationService {
+  private readonly getRuntime: EmailAuthenticationRuntimeProvider;
+
+  public constructor(
+    private readonly repository: AccessControlRepository,
+    senderOrProvider: EmailCodeSender | EmailAuthenticationRuntimeProvider,
+    challengeSecret?: string
+  ) {
+    this.getRuntime = typeof senderOrProvider === "function"
+      ? senderOrProvider
+      : async () => ({ sender: senderOrProvider, challengeSecret });
+  }
+
+  public async beginRegistration(input: RegistrationInput, clientKey: string, now = new Date()): Promise<ChallengeResponse> {
+    const runtime = await this.requireRuntime(true);
+    const username = input.username.trim().normalize("NFKC");
+    const normalizedUsername = normalizeUsername(username);
+    const displayName = input.displayName.trim();
+    const email = input.email.trim();
+    const emailNormalized = normalizeEmail(email);
+    if (username.length < 2 || username.length > 80 || !displayName || displayName.length > 120 || !validEmail(emailNormalized)) {
+      throw new PlanvisionError("INVALID_REGISTRATION", "Confira nome de usuário, nome completo e e-mail", 400);
+    }
+    if (input.password.length < 12 || input.password.length > 200) {
+      throw new PlanvisionError("WEAK_PASSWORD", "A senha precisa ter entre 12 e 200 caracteres", 400);
+    }
+    await this.enforceLimits([
+      this.rateLimit(runtime.challengeSecret!, "register-ip", clientKey, 10, AUTH_RATE_WINDOW_MS),
+      this.rateLimit(runtime.challengeSecret!, "register-email", emailNormalized, 3, 60 * 60 * 1_000)
+    ], now);
+    if (await this.repository.findUserByUsername(normalizedUsername) || !await this.repository.emailAvailable(emailNormalized)) {
+      throw new PlanvisionError("REGISTRATION_UNAVAILABLE", "Não foi possível iniciar o cadastro com esses dados", 409);
+    }
+    const passwordHash = await hash(input.password, PASSWORD_HASH_ROUNDS);
+    return this.issueChallenge({
+      purpose: "registration", email, emailNormalized, username, displayName, passwordHash
+    }, [
+      this.rateLimit(runtime.challengeSecret!, "register-email-code", emailNormalized, 3, 60 * 60 * 1_000)
+    ], runtime, now);
+  }
+
+  public async verifyRegistration(challengeId: string, code: string, now = new Date()): Promise<{ registered: true; pendingApproval: true }> {
+    const runtime = await this.requireRuntime();
+    assertChallengeCode(code);
+    const result = await this.repository.verifyRegistrationChallenge({
+      id: challengeId,
+      codeHash: codeHash(runtime.challengeSecret!, challengeId, code),
+      now: now.toISOString()
+    });
+    if (result.status === "conflict") throw new PlanvisionError("REGISTRATION_UNAVAILABLE", "Não foi possível concluir o cadastro com esses dados", 409);
+    if (result.status !== "verified") throw new PlanvisionError("INVALID_OR_EXPIRED_CODE", "O código é inválido ou expirou", 401);
+    return { registered: true, pendingApproval: true };
+  }
+
+  public async beginLogin(username: string, password: string, clientKey: string, now = new Date()): Promise<ChallengeResponse> {
+    const runtime = await this.requireRuntime(true);
+    const normalizedUsername = normalizeUsername(username);
+    await this.enforceLimits([
+      this.rateLimit(runtime.challengeSecret!, "login-ip", clientKey, 10, AUTH_RATE_WINDOW_MS),
+      this.rateLimit(runtime.challengeSecret!, "login-identity", normalizedUsername || "empty", 8, AUTH_RATE_WINDOW_MS)
+    ], now);
+    const user = normalizedUsername ? await this.repository.findUserByUsername(normalizedUsername) : undefined;
+    const passwordHash = user?.passwordHash || await DUMMY_PASSWORD_HASH;
+    const passwordMatches = await compare(password, passwordHash);
+    if (!user || !passwordMatches) throw new PlanvisionError("INVALID_CREDENTIALS", "Usuário ou senha incorretos", 401);
+    if (user.registrationStatus === "pending") throw new PlanvisionError("ACCOUNT_PENDING_APPROVAL", "Cadastro recebido e aguardando aprovação de um administrador", 403);
+    if (user.registrationStatus === "rejected" || !user.active) throw new PlanvisionError("ACCOUNT_DISABLED", "Esta conta não está habilitada para acesso", 403);
+    if (!user.email) throw new PlanvisionError("ACCOUNT_EMAIL_REQUIRED", "A conta ainda não tem e-mail cadastrado. Peça a um administrador para atualizar o cadastro", 403);
+    const emailNormalized = normalizeEmail(user.email);
+    return this.issueChallenge({ purpose: "login", userId: user.id, email: user.email, emailNormalized }, [
+      this.rateLimit(runtime.challengeSecret!, "login-email-code", emailNormalized, 5, 60 * 60 * 1_000)
+    ], runtime, now);
+  }
+
+  public async verifyLogin(challengeId: string, code: string, clientKey: string, now = new Date()): Promise<{ token: string; session: AuthSession }> {
+    const runtime = await this.requireRuntime();
+    assertChallengeCode(code);
+    await this.enforceLimits([
+      this.rateLimit(runtime.challengeSecret!, "verify-ip", clientKey, 30, AUTH_RATE_WINDOW_MS)
+    ], now);
+    const token = randomUUID().replaceAll("-", "") + randomUUID().replaceAll("-", "");
+    const expiresAt = new Date(now.getTime() + 8 * 60 * 60 * 1_000).toISOString();
+    const result = await this.repository.verifyLoginChallenge({
+      id: challengeId,
+      codeHash: codeHash(runtime.challengeSecret!, challengeId, code),
+      now: now.toISOString(),
+      sessionTokenHash: createHash("sha256").update(token).digest("hex"),
+      sessionExpiresAt: expiresAt
+    });
+    if (result.status !== "verified") throw new PlanvisionError("INVALID_OR_EXPIRED_CODE", "O código é inválido ou expirou", 401);
+    return { token, session: result.value };
+  }
+
+  public async requestUserEmailUpdate(actor: Principal, userId: string, email: string, clientKey: string, now = new Date()): Promise<ChallengeResponse> {
+    const runtime = await this.requireRuntime(true);
+    this.assertUserManagement(actor);
+    const target = await this.findManagedUser(actor, userId);
+    const normalizedEmail = normalizeEmail(email);
+    if (!validEmail(normalizedEmail)) throw new PlanvisionError("INVALID_EMAIL", "Informe um endereço de e-mail válido", 400);
+    if (!await this.repository.emailAvailable(normalizedEmail, target.id)) throw new PlanvisionError("EMAIL_IN_USE", "Esse endereço já está associado a outra conta", 409);
+    await this.enforceLimits([
+      this.rateLimit(runtime.challengeSecret!, "email-update-ip", clientKey, 8, AUTH_RATE_WINDOW_MS),
+      this.rateLimit(runtime.challengeSecret!, "email-update-user", userId, 4, 60 * 60 * 1_000),
+      this.rateLimit(runtime.challengeSecret!, "email-update-target", normalizedEmail, 4, 60 * 60 * 1_000)
+    ], now);
+    return this.issueChallenge({ purpose: "email_update", userId, email: email.trim(), emailNormalized: normalizedEmail }, [], runtime, now);
+  }
+
+  public async verifyUserEmailUpdate(actor: Principal, userId: string, challengeId: string, code: string, now = new Date()): Promise<AccessUser> {
+    const runtime = await this.requireRuntime();
+    this.assertUserManagement(actor);
+    await this.findManagedUser(actor, userId);
+    assertChallengeCode(code);
+    const result = await this.repository.verifyEmailUpdateChallenge({
+      id: challengeId,
+      userId,
+      codeHash: codeHash(runtime.challengeSecret!, challengeId, code),
+      now: now.toISOString()
+    });
+    if (result.status === "conflict") throw new PlanvisionError("EMAIL_IN_USE", "Esse endereço já está associado a outra conta", 409);
+    if (result.status !== "verified") throw new PlanvisionError("INVALID_OR_EXPIRED_CODE", "O código é inválido ou expirou", 401);
+    return result.value;
+  }
+
+  public async listPendingRegistrations(actor: Principal): Promise<Principal[]> {
+    if (!actor.superadmin) throw new PlanvisionError("ACCESS_DENIED", "Somente um superadministrador pode aprovar novos cadastros", 403);
+    return this.repository.listPendingRegistrations();
+  }
+
+  public async approveRegistration(
+    actor: Principal,
+    userId: string,
+    input: { managerUserId?: string; permissions?: Array<{ permission: string; canDelegate?: boolean }> }
+  ): Promise<AccessUser> {
+    if (!actor.superadmin) throw new PlanvisionError("ACCESS_DENIED", "Somente um superadministrador pode aprovar novos cadastros", 403);
+    const permissions = input.permissions || [];
+    if (new Set(permissions.map((grant) => grant.permission)).size !== permissions.length) {
+      throw new PlanvisionError("DUPLICATE_PERMISSION", "Cada permissão pode ser escolhida apenas uma vez", 400);
+    }
+    const grants = permissions.map((grant) => {
+      const definition = ACCESS_PERMISSIONS.find((candidate) => candidate.key === grant.permission);
+      if (!definition) throw new PlanvisionError("UNKNOWN_PERMISSION", "Permissão desconhecida", 400);
+      return { permission: grant.permission as AccessPermission, canDelegate: Boolean(grant.canDelegate && definition.delegable) };
+    });
+    const managerUserId = input.managerUserId;
+    if (managerUserId) {
+      const manager = (await this.repository.listUsers()).find((user) => user.id === managerUserId);
+      if (!manager?.active || manager.registrationStatus !== "approved") throw new PlanvisionError("INVALID_MANAGER", "Escolha um gestor ativo e aprovado", 400);
+    }
+    return this.repository.approveRegistration({ userId, actorUserId: actor.id, managerUserId, grants });
+  }
+
+  public async rejectRegistration(actor: Principal, userId: string): Promise<AccessUser> {
+    if (!actor.superadmin) throw new PlanvisionError("ACCESS_DENIED", "Somente um superadministrador pode recusar novos cadastros", 403);
+    return this.repository.rejectRegistration(userId, actor.id);
+  }
+
+  private async issueChallenge(
+    input: Omit<Parameters<AccessControlRepository["createAuthChallenge"]>[0], "id" | "codeHash" | "createdAt" | "expiresAt">,
+    sendRateLimits: AuthRateLimit[],
+    runtime: EmailAuthenticationRuntime,
+    now: Date
+  ): Promise<ChallengeResponse> {
+    await this.enforceLimits(sendRateLimits, now);
+    const id = randomUUID();
+    const code = randomCode();
+    await this.repository.createAuthChallenge({
+      ...input,
+      id,
+      codeHash: codeHash(runtime.challengeSecret!, id, code),
+      createdAt: now.toISOString(),
+      expiresAt: new Date(now.getTime() + AUTH_CHALLENGE_TTL_MS).toISOString()
+    });
+    try {
+      await runtime.sender.sendCode({ to: input.email, code, purpose: authCodePurpose(input.purpose) });
+    } catch {
+      await this.repository.cancelAuthChallenge(id, now.toISOString());
+      throw new PlanvisionError("EMAIL_DELIVERY_UNAVAILABLE", "Não foi possível enviar o código agora. Tente novamente mais tarde", 503);
+    }
+    return { challengeId: id, deliveryHint: maskEmail(input.email) };
+  }
+
+  private async enforceLimits(limits: AuthRateLimit[], now: Date): Promise<void> {
+    const accepted = await this.repository.checkAuthRateLimits(limits, now.toISOString());
+    if (!accepted) throw new PlanvisionError("AUTH_RATE_LIMITED", "Muitas tentativas. Aguarde alguns minutos e tente novamente", 429);
+  }
+
+  private rateLimit(secret: string, action: string, value: string, maxRequests: number, windowMs: number): AuthRateLimit {
+    return { action, bucketHash: rateHash(secret, action, value || "empty"), maxRequests, windowMs };
+  }
+
+  private async requireRuntime(requireSender = false): Promise<EmailAuthenticationRuntime> {
+    const runtime = await this.getRuntime();
+    this.requireChallengeSecret(runtime.challengeSecret);
+    if (requireSender && !runtime.sender.isConfigured()) throw new PlanvisionError("EMAIL_DELIVERY_UNAVAILABLE", "O envio de e-mail não está configurado", 503);
+    return runtime;
+  }
+
+  private requireChallengeSecret(secret?: string): string {
+    if (!secret || Buffer.byteLength(secret, "utf8") < 32) {
+      throw new PlanvisionError("AUTH_CHALLENGE_NOT_CONFIGURED", "A autenticação por código não está configurada neste processo", 503);
+    }
+    return secret;
+  }
+
+  private assertUserManagement(actor: Principal): void {
+    if (!canManageUsers(actor)) {
+      throw new PlanvisionError("ACCESS_DENIED", "Você não tem autorização para gerenciar acessos", 403);
+    }
+  }
+
+  private async findManagedUser(actor: Principal, userId: string): Promise<AccessUser> {
+    const target = (await this.repository.listUsers()).find((user) => user.id === userId);
+    if (!target) throw new PlanvisionError("USER_NOT_FOUND", "Conta não encontrada", 404);
+    if (!actor.superadmin && actor.id !== userId && !await this.repository.userManages(actor.id, userId)) {
+      throw new PlanvisionError("ACCESS_DENIED", "Você só pode administrar pessoas subordinadas a você", 403);
+    }
+    return target;
+  }
+}

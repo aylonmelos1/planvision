@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#102a43">
+    <link rel="icon" href="data:,">
+    <title>PlanVision — Quantificação PPCI</title>
+    <link rel="stylesheet" href="/styles.css?v=20261005-analysis-history1">
+    <script defer src="/app.js?v=20261005-access-pages1"></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <a class="brand" href="/" aria-label="PlanVision início">
+          <span class="brand-mark" aria-hidden="true">⌁</span>
+          <span><strong>PlanVision</strong><small>Quantificação PPCI</small></span>
+        </a>
+        <div class="topbar-note"><span class="status-dot"></span> Ambiente interno</div>
+        <nav class="topbar-account" aria-label="Recursos da conta">
+          <a id="library-entry-link" class="admin-entry-link" href="/admin.html" hidden>Biblioteca de símbolos <span aria-hidden="true">↗</span></a>
+          <a id="settings-entry-link" class="admin-entry-link" href="/settings.html" hidden>Configurações</a>
+          <a id="users-entry-link" class="admin-entry-link" href="/access.html" hidden>Usuários</a>
+          <button id="logout-button" class="admin-entry-link" type="button" hidden>Sair</button>
+        </nav>
+      </header>
+
+      <main>
+        <section id="start-screen" class="start-screen">
+          <div class="start-grid">
+            <div class="intro-copy">
+              <p class="eyebrow">LEITURA ASSISTIDA DE PLANTAS</p>
+              <h1>Transforme uma planta em PDF em uma contagem que você consegue conferir.</h1>
+              <p class="lead">Envie a planta, acompanhe a leitura dos símbolos e revise somente o que precisar de atenção. No fim, baixe a planilha e o relatório da análise.</p>
+              <div class="process-strip" aria-label="Como funciona">
+                <div class="process-step"><span>1</span><div><strong>Enviar</strong><small>um PDF</small></div></div>
+                <div class="process-line" aria-hidden="true"></div>
+                <div class="process-step"><span>2</span><div><strong>Conferir</strong><small>as marcações</small></div></div>
+                <div class="process-line" aria-hidden="true"></div>
+                <div class="process-step"><span>3</span><div><strong>Baixar</strong><small>os relatórios</small></div></div>
+              </div>
+            </div>
+
+            <div class="upload-card card">
+              <div class="card-heading">
+                <div><p class="eyebrow">COMEÇAR UMA ANÁLISE</p><h2>Envie sua planta</h2></div>
+                <span class="soft-badge">PDF</span>
+              </div>
+              <form id="upload-form">
+                <label class="field-label" for="project-name">Nome do projeto <span class="optional">opcional</span></label>
+                <div class="input-wrap">
+                  <input id="project-name" name="name" type="text" maxlength="160" placeholder="Ex.: Apart Hotel da Praia">
+                  <span class="input-tip" title="Se ficar vazio, usamos o nome do arquivo.">?</span>
+                </div>
+                <p class="field-hint">Um nome curto ajuda a encontrar o resultado depois.</p>
+
+                <label id="dropzone" class="dropzone" for="pdf-file" tabindex="0">
+                  <input id="pdf-file" name="file" type="file" accept="application/pdf,.pdf" required>
+                  <span class="upload-icon" aria-hidden="true">↑</span>
+                  <strong id="file-title">Arraste o PDF aqui</strong>
+                  <span id="file-subtitle">ou clique para escolher um arquivo</span>
+                  <span class="dropzone-meta">Somente PDF · até 200 MB</span>
+                </label>
+                <p id="file-error" class="form-error" role="alert" hidden></p>
+                <button id="start-button" class="primary-button full-width" type="submit">
+                  <span class="button-label">Analisar minha planta</span><span class="button-arrow" aria-hidden="true">→</span>
+                </button>
+              </form>
+              <p class="privacy-note"><span aria-hidden="true">◌</span> O arquivo fica vinculado a esta análise e não é alterado.</p>
+            </div>
+          </div>
+          <section id="background-card" class="background-card card" aria-labelledby="background-title">
+            <div class="background-heading">
+              <span class="background-icon" aria-hidden="true">↻</span>
+              <div><p class="eyebrow">HISTÓRICO</p><h2 id="background-title">Análises e plantas</h2><p>Reabra uma análise para acompanhar, conferir ou baixar os relatórios liberados. O memorial reúne os eventos disponíveis da sessão.</p></div>
+            </div>
+            <div class="background-history">
+              <div class="background-toolbar"><span id="background-count" aria-live="polite">Carregando análises…</span><button id="refresh-history-button" class="small-button" type="button">Atualizar</button></div>
+              <p id="background-error" class="background-message background-error" role="status" hidden></p>
+              <p id="background-empty" class="background-message" hidden></p>
+              <div id="background-list" class="background-list" aria-live="off"></div>
+              <div class="background-pagination"><span id="background-pagination-status"></span><button id="load-more-analyses" class="secondary-button" type="button" hidden>Carregar mais análises</button></div>
+            </div>
+          </section>
+          <div class="trust-row">
+            <div><span class="trust-icon">✓</span><div><strong>Totais calculados pelo sistema</strong><small>O modelo sugere; o servidor soma o que foi conferido.</small></div></div>
+            <div><span class="trust-icon">⌖</span><div><strong>Marcações na própria prancha</strong><small>Veja onde cada ocorrência foi encontrada.</small></div></div>
+            <div><span class="trust-icon">!</span><div><strong>Alertas visíveis</strong><small>Itens lineares e dúvidas ficam sinalizados.</small></div></div>
+          </div>
+        </section>
+
+        <section id="work-screen" class="work-screen" hidden>
+          <div class="workspace-head">
+            <div class="workspace-title-row">
+              <button id="new-analysis-button" class="back-button" type="button" title="Começar outra análise">← <span>Nova análise</span></button>
+              <span class="title-divider" aria-hidden="true"></span>
+              <div><p id="analysis-kicker" class="eyebrow">ANÁLISE EM ANDAMENTO</p><h1 id="analysis-name">Sua planta</h1><p id="analysis-file" class="muted-line"></p></div>
+            </div>
+            <div class="workspace-actions"><button id="continue-later-button" class="secondary-button" type="button" hidden title="Voltar para a tela inicial sem interromper a análise">Continuar depois</button><span id="analysis-status" class="status-badge status-queued">Na fila</span><button id="approve-button" class="primary-button" type="button" hidden>Aprovar e gerar relatórios <span aria-hidden="true">→</span></button></div>
+          </div>
+
+          <div id="progress-card" class="progress-card card" data-progress-phase="queued">
+            <div class="progress-copy">
+              <div class="progress-live-label"><span class="progress-live-dot" aria-hidden="true"></span><span id="progress-live-state">AGUARDANDO O WORKER</span></div>
+              <strong id="progress-stage">Aguardando análise</strong>
+              <small id="progress-help">Estamos lendo o PDF. Você poderá conferir tudo antes de aprovar.</small>
+              <small id="progress-activity" class="progress-activity">Aguardando o primeiro registro do processamento.</small>
+            </div>
+            <figure id="progress-scene" class="progress-scene" aria-hidden="true">
+              <svg class="progress-illustration" viewBox="0 0 180 100" focusable="false">
+                <g class="scene-layer scene-pdf">
+                  <rect class="scene-page" x="34" y="11" width="112" height="78" rx="8" />
+                  <path class="scene-plan-line" d="M48 29h35v18H48zM83 29h42M83 47v25M48 60h35M96 57h30M106 57v20" />
+                  <circle class="scene-plan-point" cx="83" cy="47" r="3" /><circle class="scene-plan-point" cx="106" cy="57" r="3" />
+                  <path class="scene-scan" d="M42 24h96" />
+                  <circle class="scene-spark" cx="136" cy="19" r="3" />
+                </g>
+                <g class="scene-layer scene-context">
+                  <rect class="scene-chip scene-chip-a" x="12" y="17" width="48" height="22" rx="7" /><path class="scene-chip-lines" d="M21 25h22M21 31h14" />
+                  <rect class="scene-chip scene-chip-b" x="120" y="17" width="48" height="22" rx="7" /><circle class="scene-chip-dot" cx="133" cy="28" r="4" /><path class="scene-chip-lines" d="M142 25h17M142 31h12" />
+                  <rect class="scene-chip scene-chip-c" x="66" y="64" width="48" height="22" rx="7" /><path class="scene-chip-lines" d="M75 72h28M75 78h18" />
+                  <path class="scene-link" d="M60 29h18l11 21M120 29h-18L89 50M90 64v-9" />
+                  <circle class="scene-core" cx="89" cy="51" r="7" />
+                </g>
+                <g class="scene-layer scene-muse">
+                  <circle class="scene-target-outer" cx="90" cy="48" r="31" /><circle class="scene-target-inner" cx="90" cy="48" r="20" />
+                  <path class="scene-target-cross" d="M90 8v14M90 74v14M50 48h14M116 48h14" />
+                  <path class="scene-symbol" d="M81 37h18v22H81z" /><circle class="scene-symbol-core" cx="90" cy="48" r="4" />
+                  <circle class="scene-orbit scene-orbit-a" cx="90" cy="17" r="3" /><circle class="scene-orbit scene-orbit-b" cx="121" cy="48" r="3" />
+                  <rect class="scene-color scene-color-a" x="29" y="79" width="9" height="9" rx="2" /><rect class="scene-color scene-color-b" x="42" y="79" width="9" height="9" rx="2" /><rect class="scene-color scene-color-c" x="55" y="79" width="9" height="9" rx="2" />
+                  <path class="scene-signal-line" d="M69 83h67" />
+                </g>
+                <g class="scene-layer scene-jev">
+                  <rect class="scene-choice scene-choice-a" x="12" y="26" width="54" height="49" rx="8" /><path class="scene-choice-lines" d="M22 39h27M22 47h19M22 61h33" /><circle class="scene-choice-icon" cx="53" cy="39" r="5" />
+                  <rect class="scene-choice scene-choice-b" x="114" y="26" width="54" height="49" rx="8" /><path class="scene-choice-lines" d="M124 39h27M124 47h19M124 61h33" /><circle class="scene-choice-icon scene-choice-icon-b" cx="155" cy="39" r="5" />
+                  <path class="scene-compare-line" d="M67 50h46" /><path class="scene-compare-arrow" d="m104 44 7 6-7 6" />
+                  <circle class="scene-compare-dot" cx="69" cy="50" r="4" />
+                </g>
+                <g class="scene-layer scene-review">
+                  <path class="scene-review-path" d="M28 70 64 45 91 59 135 27" />
+                  <circle class="scene-review-node node-a" cx="28" cy="70" r="8" /><circle class="scene-review-node node-b" cx="64" cy="45" r="8" /><circle class="scene-review-node node-c" cx="91" cy="59" r="8" /><circle class="scene-review-node node-d" cx="135" cy="27" r="8" />
+                  <path class="scene-review-check" d="m131 27 3 3 6-7" />
+                  <rect class="scene-review-strip" x="22" y="82" width="136" height="6" rx="3" />
+                </g>
+                <g class="scene-layer scene-queued"><circle class="scene-queued-ring" cx="90" cy="49" r="27" /><path class="scene-queued-arrow" d="M80 49h20m-7-7 7 7-7 7" /></g>
+                <g class="scene-layer scene-failed"><circle class="scene-failed-ring" cx="90" cy="49" r="27" /><path class="scene-failed-mark" d="m81 40 18 18m0-18L81 58" /></g>
+              </svg>
+              <figcaption id="progress-scene-caption" class="progress-scene-caption">Preparando a análise</figcaption>
+            </figure>
+            <div class="progress-meter">
+              <div id="progress-track" class="progress-track" aria-label="Progresso da análise"><span id="progress-bar"></span></div>
+              <div class="progress-meta"><span id="progress-elapsed">Tempo de análise: 0s</span><span id="progress-signal">Sem sinal do worker</span></div>
+            </div>
+            <strong id="progress-percent" class="progress-percent">0%</strong>
+            <ol id="analysis-steps" class="analysis-steps" aria-label="Etapas da análise"></ol>
+          </div>
+
+          <details id="trace-panel" class="trace-panel card">
+            <summary><span><span class="trace-icon" aria-hidden="true">›_</span><strong>Ver o processo da análise</strong><small id="trace-summary">Acompanhe as etapas, chamadas ao Jev e alertas.</small></span><span id="trace-count" class="trace-count">0 eventos</span></summary>
+            <div id="trace-list" class="trace-list"><p class="trace-empty">O processo aparecerá aqui conforme a análise avançar.</p></div>
+          </details>
+
+          <div id="error-card" class="error-card card" role="alert" aria-live="polite" hidden><span class="alert-icon">!</span><div><strong id="analysis-error-title">A análise foi interrompida</strong><p id="analysis-error"></p><small id="analysis-error-help">O PDF original foi preservado. Você pode reprocessar esta análise.</small><small id="analysis-error-code" class="error-code"></small></div><button id="retry-button" class="secondary-button" type="button">Reprocessar PDF preservado</button></div>
+          <div id="warning-panel" class="warning-panel" hidden><div class="warning-heading"><span class="alert-icon">!</span><div><strong>Antes de aprovar, confira estes pontos</strong><p>São avisos para orientar sua revisão, não configurações para você preencher.</p></div></div><ul id="warning-list"></ul></div>
+
+          <div id="sidebar-dock" class="sidebar-dock" hidden aria-label="Abrir painéis">
+            <button type="button" class="sidebar-dock-button" data-sidebar-open="document"><span aria-hidden="true">▤</span> Abrir pranchas</button>
+            <button type="button" class="sidebar-dock-button" data-sidebar-open="review"><span aria-hidden="true">☷</span> Abrir conferência</button>
+          </div>
+
+          <div id="workspace" class="workspace-grid" hidden>
+            <aside id="document-sidebar" class="sheet-panel card sidebar-panel" data-sidebar="document">
+              <div class="panel-heading sidebar-heading">
+                <div class="sidebar-heading-main"><div><p class="eyebrow">DOCUMENTO</p><h2>Pranchas</h2></div><span id="sheet-count" class="count-badge">0</span></div>
+                <button id="toggle-document-sidebar" class="sidebar-toggle" type="button" aria-expanded="true" aria-controls="document-sidebar" title="Recolher pranchas"><span class="sidebar-toggle-icon" aria-hidden="true">‹</span><span class="sidebar-toggle-text">Recolher</span></button>
+              </div>
+              <div class="sidebar-body">
+                <p class="panel-help">Clique em uma prancha para ver as marcações encontradas.</p>
+                <div id="sheet-list" class="sheet-list"></div>
+              </div>
+            </aside>
+
+            <section class="viewer-panel card" aria-label="Visualização da prancha">
+              <div class="viewer-toolbar"><div><p id="current-sheet-label" class="eyebrow">PRANCHA</p><strong id="current-sheet-name">Selecione uma prancha</strong></div><div class="viewer-tools"><span id="viewer-hint" class="viewer-hint">Clique numa marcação para ajustar a área · arraste para navegar · Ctrl + rolagem amplia</span><div class="viewer-actions"><div class="history-controls" aria-label="Histórico da conferência"><button id="undo-button" class="history-button" type="button" title="Desfazer (Ctrl+Z)" aria-label="Desfazer" disabled>↶ <span>Desfazer</span></button><button id="redo-button" class="history-button" type="button" title="Refazer (Ctrl+Y)" aria-label="Refazer" disabled>↷ <span>Refazer</span></button></div><div class="zoom-controls" aria-label="Controles de zoom da planta"><button id="zoom-out" class="zoom-button" type="button" title="Diminuir zoom" aria-label="Diminuir zoom">−</button><span id="zoom-level" class="zoom-level" aria-live="polite">Ajustar</span><button id="zoom-in" class="zoom-button" type="button" title="Aumentar zoom" aria-label="Aumentar zoom">+</button><button id="zoom-fit" class="zoom-fit" type="button" title="Ajustar planta à janela">Ajustar</button></div><button id="viewer-fullscreen-button" class="small-button viewer-fullscreen-button" type="button" aria-label="Abrir planta em tela inteira" aria-pressed="false" title="Abrir planta em tela inteira"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg><span id="viewer-fullscreen-label">Tela inteira</span></button><button id="add-occurrence-button" class="small-button" type="button">+ Adicionar ocorrência</button></div></div></div>
+              <div id="viewer-stage" class="viewer-stage">
+                <div id="viewer-empty" class="viewer-empty"><span class="empty-icon">⌁</span><strong>A prévia aparecerá aqui</strong><small>Escolha uma prancha ao lado.</small></div>
+                <div id="viewer-canvas" class="viewer-canvas">
+                  <img id="sheet-image" alt="Prévia da prancha" hidden>
+                  <div id="marker-layer" class="marker-layer"></div>
+                </div>
+                <div id="viewer-mode" class="viewer-mode" hidden>
+                  <span id="viewer-mode-text"></span>
+                  <div id="viewer-mode-actions" class="viewer-mode-actions" hidden>
+                    <button id="save-resize-button" class="viewer-mode-button primary" type="button">Salvar área</button>
+                    <button id="cancel-resize-button" class="viewer-mode-button" type="button">Cancelar</button>
+                  </div>
+                </div>
+              </div>
+              <div class="viewer-footer"><span><i class="legend-dot dot-attention"></i>Precisa conferir</span><span><i class="legend-dot dot-confirmed"></i>Aceito</span><span><i class="legend-dot dot-rejected"></i>Descartado</span></div>
+            </section>
+
+            <aside id="review-sidebar" class="review-panel card sidebar-panel" data-sidebar="review">
+              <div class="panel-heading sidebar-heading">
+                <div class="sidebar-heading-main"><div><p class="eyebrow">CONFERÊNCIA</p><h2>Ocorrências</h2></div><span id="finding-count" class="count-badge">0</span></div>
+                <button id="toggle-review-sidebar" class="sidebar-toggle" type="button" aria-expanded="true" aria-controls="review-sidebar" title="Recolher conferência"><span class="sidebar-toggle-icon" aria-hidden="true">›</span><span class="sidebar-toggle-text">Recolher</span></button>
+              </div>
+              <div class="sidebar-body">
+                <p id="review-help" class="panel-help">Pendentes reúne somente ocorrências e candidatos que ainda precisam de uma decisão. Itens aceitos aparecem em Todas.</p>
+                <p id="review-breakdown" class="review-breakdown" role="status" hidden></p>
+                <div class="review-filter-row"><button id="filter-pending" class="filter-button active" type="button">Pendentes <span id="pending-count">0</span></button><button id="filter-all" class="filter-button" type="button">Todas</button></div>
+                <div id="finding-list" class="finding-list"></div>
+                <div id="finding-empty" class="finding-empty" hidden><span class="empty-icon">✓</span><strong>Nenhuma ocorrência pendente</strong><small>Se algo estiver faltando, use “Adicionar ocorrência” e delimite a área do símbolo na planta.</small></div>
+              </div>
+            </aside>
+          </div>
+
+          <section id="results-section" class="results-section card" hidden>
+            <div class="results-heading"><div><p class="eyebrow">RESULTADO DA ANÁLISE</p><h2 id="results-title">Resumo para download</h2><p id="results-help">Os arquivos refletem somente as ocorrências aceitas ou corrigidas.</p></div><div class="report-actions"><a id="dossier-link" class="download-button" href="#" download data-api-download data-download-fallback="memorial.md" hidden><span class="file-badge md-badge">LOG</span><span><strong>Dossiê da sessão</strong><small>Memorial e mudanças humanas</small></span><span class="download-arrow">↓</span></a><button id="dossier-reflection-button" class="secondary-button" type="button">Gerar reflexão da IA</button><a id="csv-link" class="download-button" href="#" download data-api-download data-download-fallback="quantificacao.csv" hidden><span class="file-badge csv-badge">CSV</span><span><strong>Planilha de quantificação</strong><small>Total e distribuição por prancha</small></span><span class="download-arrow">↓</span></a><a id="md-link" class="download-button" href="#" download data-api-download data-download-fallback="relatorio.md" hidden><span class="file-badge md-badge">MD</span><span><strong>Relatório da análise</strong><small>Método, confiança e alertas</small></span><span class="download-arrow">↓</span></a></div></div>
+            <section id="dossier-reflection" class="dossier-reflection" aria-live="polite" hidden>
+              <div class="dossier-reflection-heading"><div><p class="eyebrow">REFLEXÃO DO PROCESSO</p><h3 id="dossier-reflection-title">Reflexão do Muse</h3></div><p id="dossier-reflection-meta" class="dossier-reflection-meta"></p></div>
+              <p id="dossier-reflection-summary" class="dossier-reflection-summary"></p>
+              <div class="dossier-reflection-columns">
+                <div><strong>Observações</strong><ul id="dossier-reflection-observations"></ul></div>
+                <div><strong>Oportunidades de melhoria</strong><ul id="dossier-reflection-opportunities"></ul></div>
+                <div><strong>Limitações</strong><ul id="dossier-reflection-limitations"></ul></div>
+              </div>
+            </section>
+            <div class="summary-cards"><div class="summary-card"><span id="summary-accepted-label" class="summary-label">Ocorrências consideradas</span><strong id="summary-accepted">0</strong><small id="summary-accepted-help">aceitas ou corrigidas</small></div><div class="summary-card"><span class="summary-label">Itens no escopo</span><strong id="summary-items">0</strong><small>legenda + conferência</small></div><div class="summary-card"><span class="summary-label">Pranchas de planta</span><strong id="summary-sheets">0</strong><small>separadas para contagem</small></div><div class="summary-card"><span class="summary-label">Confirmação</span><strong id="summary-state">Revisar</strong><small id="summary-state-help">Aprovação ainda necessária</small></div></div>
+            <div class="results-table-wrap"><table><thead><tr><th>Item no escopo</th><th>Categoria</th><th>Unidade</th><th>Total atual</th><th>Situação</th></tr></thead><tbody id="results-body"></tbody></table></div>
+          </section>
+        </section>
+      </main>
+    </div>
+
+    <dialog id="add-dialog" class="modal">
+      <form id="add-form" method="dialog">
+        <button id="close-dialog" class="modal-close" type="button" aria-label="Fechar">×</button>
+        <p class="eyebrow">ADICIONAR MANUALMENTE</p><h2>Qual item você quer marcar?</h2><p>Depois de escolher, arraste ao redor do símbolo para delimitar sua área. Um clique simples marca uma área pequena.</p>
+        <label class="field-label" for="add-item">Item da legenda</label><select id="add-item" required></select><p class="field-hint">Os itens reconhecidos aparecem primeiro. As sinalizações codificadas da planta também ficam disponíveis, mesmo quando a legenda não as informa.</p>
+        <div class="modal-actions"><button id="cancel-add" class="secondary-button" type="button">Cancelar</button><button class="primary-button" type="submit">Selecionar área <span aria-hidden="true">→</span></button></div>
+      </form>
+    </dialog>
+    <dialog id="discard-dialog" class="modal discard-dialog">
+      <form id="discard-form">
+        <button id="discard-close" class="modal-close" type="button" aria-label="Fechar">×</button>
+        <p class="eyebrow">REGISTRAR DESCARTE</p>
+        <h2>Por que este item foi descartado?</h2>
+        <p>O motivo é opcional. Ele fica no histórico da análise e ajuda a separar correções humanas de decisões do sistema.</p>
+        <label class="field-label" for="discard-reason">Motivo</label>
+        <select id="discard-reason">
+          <option value="">Sem motivo por enquanto</option>
+          <option value="not_security_item">Não é um item de segurança</option>
+          <option value="outside_plan_area">Fora da área útil da planta</option>
+          <option value="duplicate">Item duplicado</option>
+          <option value="detection_artifact">Artefato ou detecção incorreta</option>
+          <option value="wrong_class">Classe sugerida incorreta</option>
+          <option value="uncertain">Não consegui confirmar</option>
+          <option value="other">Outro motivo</option>
+        </select>
+        <label class="field-label" for="discard-note">Complemento <span>(opcional)</span></label>
+        <textarea id="discard-note" maxlength="500" rows="3" placeholder="Uma observação curta para o histórico"></textarea>
+        <div class="modal-actions"><button id="discard-cancel" class="secondary-button" type="button">Cancelar</button><button class="primary-button" type="submit">Descartar item</button></div>
+      </form>
+    </dialog>
+    <dialog id="symbol-create-dialog" class="modal symbol-create-modal">
+      <form id="symbol-create-form">
+        <button id="symbol-create-close" class="modal-close" type="button" aria-label="Fechar">×</button>
+        <p class="eyebrow">NOVO SÍMBOLO · CONFERÊNCIA</p>
+        <h2 id="symbol-create-title">Cadastrar item a partir do símbolo</h2>
+        <p id="symbol-create-context" class="symbol-create-context"></p>
+        <p id="symbol-create-error" class="symbol-create-error" role="alert" hidden></p>
+
+        <section id="symbol-create-area-step" class="symbol-create-step">
+          <div class="symbol-create-step-heading"><div><strong>1. Ajuste a área útil</strong><small>O recorte será salvo como imagem de referência do item. Ctrl + rolagem amplia no cursor.</small></div><div class="symbol-crop-zoom"><button id="symbol-crop-zoom-out" type="button" aria-label="Afastar recorte">−</button><span id="symbol-crop-zoom-level">3×</span><button id="symbol-crop-zoom-in" type="button" aria-label="Ampliar recorte">+</button></div></div>
+          <div id="symbol-crop-stage" class="symbol-crop-stage" aria-label="Ajuste a área de referência"><div id="symbol-crop-page-wrap" class="symbol-crop-page-wrap"><img id="symbol-crop-page" alt="Prancha da análise"><div id="symbol-crop-selection" class="symbol-crop-selection" role="group" aria-label="Área selecionada"><button type="button" data-symbol-crop-handle="nw" aria-label="Ajustar canto superior esquerdo"></button><button type="button" data-symbol-crop-handle="n" aria-label="Ajustar borda superior"></button><button type="button" data-symbol-crop-handle="ne" aria-label="Ajustar canto superior direito"></button><button type="button" data-symbol-crop-handle="e" aria-label="Ajustar borda direita"></button><button type="button" data-symbol-crop-handle="se" aria-label="Ajustar canto inferior direito"></button><button type="button" data-symbol-crop-handle="s" aria-label="Ajustar borda inferior"></button><button type="button" data-symbol-crop-handle="sw" aria-label="Ajustar canto inferior esquerdo"></button><button type="button" data-symbol-crop-handle="w" aria-label="Ajustar borda esquerda"></button></div></div></div>
+          <div class="symbol-crop-preview"><canvas id="symbol-crop-preview" aria-label="Prévia do recorte selecionado"></canvas><div><strong>Prévia do recorte</strong><small id="symbol-crop-size">Ajuste a moldura para incluir somente o símbolo.</small></div></div>
+          <p class="field-hint">Este recorte vai para o Muse sugerir os campos e fica como referência visual na biblioteca. O Jev recebe somente o texto revisado. As sugestões ficam em rascunho até você salvar.</p>
+          <div class="modal-actions symbol-create-actions"><button id="symbol-create-manual" class="secondary-button" type="button">Preencher sem IA</button><button id="symbol-create-read-image" class="primary-button" type="button">Ler recorte e sugerir campos <span aria-hidden="true">→</span></button></div>
+        </section>
+
+        <section id="symbol-create-fields-step" class="symbol-create-step" hidden>
+          <div class="symbol-create-step-heading"><div><strong>2. Revise o cadastro</strong><small id="symbol-create-draft-status">Confira e corrija todas as sugestões antes de salvar.</small></div><button id="symbol-create-back" class="secondary-button" type="button">Voltar ao recorte</button></div>
+          <div class="symbol-create-fields">
+            <label for="symbol-create-name">Nome do item<input id="symbol-create-name" name="name" maxlength="160" required></label>
+            <label for="symbol-create-category">Categoria<input id="symbol-create-category" name="category" list="symbol-create-categories" maxlength="120" required><datalist id="symbol-create-categories"></datalist></label>
+            <label class="field-wide" for="symbol-create-description">Significado e uso<textarea id="symbol-create-description" name="description" maxlength="4000" rows="3" required></textarea><small>Confirme o significado. A IA pode não conseguir inferi-lo somente pelo desenho.</small></label>
+            <fieldset class="symbol-create-visual-profile">
+              <legend>Descrição visual em camadas <small>Registre o que é observável; campo vazio não significa ausência.</small></legend>
+              <label for="symbol-create-global">Grandes formas e composição<textarea id="symbol-create-global" rows="2" placeholder="Silhueta externa e partes que compõem o símbolo"></textarea></label>
+              <div class="symbol-create-visual-row">
+                <label for="symbol-create-colors">Cores<input id="symbol-create-colors" placeholder="Uma cor por linha"></label>
+                <label for="symbol-create-appearance">Preenchimento e textura<textarea id="symbol-create-appearance" rows="2" placeholder="Sólido, vazado, hachurado…"></textarea></label>
+              </div>
+              <label for="symbol-create-line-style">Estilo dos traços<input id="symbol-create-line-style" placeholder="Contínuo, tracejado, duplo…"></label>
+              <label for="symbol-create-details">Formas específicas e relações<textarea id="symbol-create-details" rows="2" placeholder="Detalhes internos e posição relativa"></textarea></label>
+            </fieldset>
+            <input id="symbol-create-visual" type="hidden" name="visualDescription">
+            <input id="symbol-create-visual-profile" type="hidden" name="visualProfile">
+            <label class="field-wide" for="symbol-create-aliases">Apelidos e códigos<input id="symbol-create-aliases" name="aliases" maxlength="2000"><small>Separe por vírgula ou linha.</small></label>
+            <div class="symbol-create-field-row"><label for="symbol-create-unit">Unidade<input id="symbol-create-unit" name="unit" maxlength="24" value="un" required></label><label for="symbol-create-measurement">Tipo de medição<select id="symbol-create-measurement" name="measurementType"><option value="point">Ponto</option><option value="line_area">Linha ou área</option></select></label></div>
+          </div>
+          <p class="field-hint">O símbolo será salvo como uma nova entrada v1 na biblioteca, com o recorte como referência, e vinculado a esta ocorrência.</p>
+          <div class="modal-actions symbol-create-actions"><button id="symbol-create-cancel" class="secondary-button" type="button">Cancelar</button><button id="symbol-create-save" class="primary-button" type="submit">Salvar item e ocorrência</button></div>
+        </section>
+      </form>
+    </dialog>
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  </body>
+</html>

@@ -1,5 +1,5 @@
 import path from "node:path";
-import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import express, { NextFunction, Request, Response } from "express";
 import multer, { MulterError } from "multer";
 import { z } from "zod";
@@ -9,13 +9,19 @@ import { appendAnalysisTraceEvent } from "../../infrastructure/logger";
 import { finalizeReports } from "../../application/analysis/pipeline";
 import { buildReviewFeedbackDraft } from "../../application/learning/review-feedback";
 import { Storage } from "../../infrastructure/storage";
-import { AnalysisRepository, BBox, CandidateStatus, Catalog, ReviewFeedbackAction, ReviewFeedbackTarget, ReviewSnapshot, SymbolImageUpload, SymbolLibraryInput, SymbolReferenceImage } from "../../domain/types";
+import { AnalysisRecord, AnalysisRepository, BBox, CandidateStatus, Catalog, DiscardReasonCode, Finding, ReviewFeedbackAction, ReviewFeedbackTarget, ReviewSnapshot, ReviewTransaction, SymbolImageUpload, SymbolLibraryInput, SymbolReferenceImage } from "../../domain/types";
 import type { MuseConfig } from "../../adapters/ai/muse";
 import { draftSymbolFromImages } from "../../adapters/ai/symbol-image-drafter";
 import type { AppConfig } from "../../config/index";
 import { clearedSecretSetting, isSecretRuntimeSetting, makeRuntimeSettingRecord, runtimeSettingsView } from "../../application/settings/runtime-settings";
 import { encryptSettingSecret, hasValidSettingsEncryptionKey } from "../../infrastructure/settings-crypto";
 import { formatVisualDescriptionProfile, parseVisualProfile } from "../../domain/visual-description";
+import { ACCESS_PERMISSIONS, AccessPermission, Principal, canAccessAnalysisWorkspace, canManageUsers, canReadAnalysis, canReviewAnalysis, hasPermission } from "../../domain/access-control";
+import { AccessControlService } from "../../application/access-control";
+import { EmailAuthenticationService } from "../../application/email-authentication";
+import { buildAnalysisMemorial } from "../../application/dossier/analysis-memorial";
+import { assertAnalysisCanBeReflected, generateAndRecordAnalysisReflection } from "../../application/dossier/generate-analysis-reflection";
+import { generateDossierReflection } from "../../adapters/ai/dossier-reflection";
 
 type LoggerLike = {
   info: (...args: unknown[]) => void;
@@ -27,10 +33,14 @@ export type ServerDependencies = {
   repo: AnalysisRepository;
   storage: Storage;
   catalog: Catalog;
-  enqueue: (analysisId: string) => Promise<void>;
+  enqueue: (analysisId: string, executionAttempt?: number) => Promise<void>;
+  prepareRetry?: (analysisId: string, nextExecutionAttempt: number) => Promise<void>;
   logger: LoggerLike;
   singleUserPassword?: string;
   adminPassword?: string;
+  adminUsername?: string;
+  accessControl?: AccessControlService;
+  emailAuthentication?: EmailAuthenticationService;
   maxUploadBytes?: number;
   muse?: MuseConfig;
   runtimeConfig?: AppConfig;
@@ -40,6 +50,8 @@ export type ServerDependencies = {
 
 const ADMIN_SESSION_COOKIE = "planvision_admin";
 const ADMIN_SESSION_TTL_MS = 8 * 60 * 60 * 1000;
+const ACCESS_SESSION_COOKIE = "planvision_session";
+const ACCESS_SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 
 const bboxSchema = z.object({
   x: z.number().min(0).max(1),
@@ -49,22 +61,61 @@ const bboxSchema = z.object({
   coordinateSpace: z.literal("normalized").default("normalized")
 }).refine((value) => value.x + value.width <= 1.001 && value.y + value.height <= 1.001, "A área precisa ficar dentro da prancha");
 
+const discardReasonCodeSchema = z.enum(["not_security_item", "outside_plan_area", "duplicate", "detection_artifact", "wrong_class", "uncertain", "other"]);
+const discardReasonFields = {
+  discardReasonCode: discardReasonCodeSchema.optional(),
+  discardReasonNote: z.string().trim().max(500).optional()
+};
 const updateFindingSchema = z.object({
   action: z.enum(["accept", "reject", "move", "resize", "reclassify"]),
   itemId: z.string().optional(),
-  bbox: bboxSchema.optional()
-});
+  bbox: bboxSchema.optional(),
+  ...discardReasonFields
+}).refine((value) => value.action === "reject" || (!value.discardReasonCode && !value.discardReasonNote), "O motivo só pode ser enviado ao descartar")
+  .refine((value) => !value.discardReasonNote || value.discardReasonCode, "Escolha uma categoria para o motivo");
 
 const addFindingSchema = z.object({ sheetId: z.string().min(1), itemId: z.string().min(1), bbox: bboxSchema });
 const reviewStatusSchema = z.enum(["suggested", "accepted", "corrected", "rejected"]);
 const candidateStatusSchema = z.enum(["classified", "ambiguous", "unclassified", "rejected"]);
-const updateCandidateSchema = z.object({ action: z.enum(["classify", "reject"]), itemId: z.string().optional(), bbox: bboxSchema.optional() });
+const updateCandidateSchema = z.object({ action: z.enum(["classify", "reject"]), itemId: z.string().optional(), bbox: bboxSchema.optional(), ...discardReasonFields })
+  .refine((value) => value.action === "reject" || (!value.discardReasonCode && !value.discardReasonNote), "O motivo só pode ser enviado ao descartar")
+  .refine((value) => !value.discardReasonNote || value.discardReasonCode, "Escolha uma categoria para o motivo");
 const learningFeedbackQuerySchema = z.object({
   analysisId: z.string().optional(),
   effectiveOnly: z.enum(["true", "false"]).default("true"),
   limit: z.coerce.number().int().min(1).max(500).default(100),
   offset: z.coerce.number().int().min(0).default(0)
 });
+const analysisListQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(30),
+  offset: z.coerce.number().int().min(0).default(0),
+  cursorId: z.string().uuid().optional()
+}).refine((value) => !value.cursorId || value.offset === 0, "Use cursor ou offset, não os dois");
+const createAccessUserSchema = z.object({
+  username: z.string().trim().min(2).max(80),
+  displayName: z.string().trim().min(1).max(120),
+  email: z.string().trim().email().max(254),
+  password: z.string().min(12).max(200),
+  managerUserId: z.string().uuid().optional(),
+  permissions: z.array(z.object({ permission: z.string().min(1), canDelegate: z.boolean().optional() })).max(30).default([])
+}).strict();
+const registerBodySchema = z.object({
+  username: z.string().trim().min(2).max(80),
+  displayName: z.string().trim().min(1).max(120),
+  email: z.string().trim().email().max(254),
+  password: z.string().min(12).max(200)
+}).strict();
+const authLoginBodySchema = z.object({ username: z.string().trim().min(1).max(80), password: z.string().min(1).max(200) }).strict();
+const authChallengeVerifySchema = z.object({ challengeId: z.string().uuid(), code: z.string().regex(/^\d{6}$/) }).strict();
+const registrationApprovalSchema = z.object({
+  managerUserId: z.string().uuid().optional(),
+  permissions: z.array(z.object({ permission: z.string().min(1), canDelegate: z.boolean().optional() }).strict()).max(30).default([])
+}).strict();
+const emailUpdateSchema = z.object({ email: z.string().trim().email().max(254) }).strict();
+const permissionGrantSchema = z.object({ canDelegate: z.boolean().default(false) }).strict();
+const activeUserSchema = z.object({ active: z.boolean() }).strict();
+const ownProfileSchema = z.object({ displayName: z.string().trim().min(1).max(120) }).strict();
+const ownPasswordSchema = z.object({ currentPassword: z.string().min(1).max(200), newPassword: z.string().min(12).max(200) }).strict();
 const runtimeSettingsBodySchema = z.object({
   values: z.record(z.string(), z.unknown()).default({}),
   secrets: z.record(z.string(), z.string()).default({}),
@@ -114,13 +165,20 @@ function adminSignature(secret: string, issuedAt: number, expiresAt: number): st
   return createHmac("sha256", secret).update(`${issuedAt}.${expiresAt}`).digest("base64url");
 }
 
-function adminCookieToken(secret: string, now = Date.now()): string {
-  const expiresAt = now + ADMIN_SESSION_TTL_MS;
-  return `${now}.${expiresAt}.${adminSignature(secret, now, expiresAt)}`;
-}
-
 function cookieFromHeader(header: string | undefined, name: string): string | undefined {
   return header?.split(";").map((entry) => entry.trim()).find((entry) => entry.startsWith(`${name}=`))?.slice(name.length + 1);
+}
+
+function hasSameOrigin(req: Request): boolean {
+  const origin = req.get("origin");
+  const host = req.get("host");
+  if (!origin || !host) return false;
+  try {
+    const parsed = new URL(origin);
+    return (parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.host.toLowerCase() === host.toLowerCase();
+  } catch {
+    return false;
+  }
 }
 
 function validAdminCookie(header: string | undefined, secret: string | undefined, now = Date.now()): boolean {
@@ -136,14 +194,12 @@ function validAdminCookie(header: string | undefined, secret: string | undefined
   return expected.length === actual.length && timingSafeEqual(expected, actual);
 }
 
-function passwordsMatch(provided: string, expected: string): boolean {
-  const left = createHash("sha256").update(provided).digest();
-  const right = createHash("sha256").update(expected).digest();
-  return timingSafeEqual(left, right);
-}
-
 function adminCookieOptions(secure: boolean) {
   return { httpOnly: true, sameSite: "strict" as const, secure, path: "/api/v1/admin", maxAge: ADMIN_SESSION_TTL_MS };
+}
+
+function accessCookieOptions(secure: boolean) {
+  return { httpOnly: true, sameSite: "strict" as const, secure, path: "/", maxAge: ACCESS_SESSION_TTL_MS };
 }
 
 function requireAdminSession(dependencies: ServerDependencies) {
@@ -189,6 +245,14 @@ function sendError(res: Response, error: unknown): void {
   res.status(500).json({ error: { code: "INTERNAL_ERROR", message } });
 }
 
+function sendAuthenticationError(res: Response, error: unknown): void {
+  if (error instanceof PlanvisionError || error instanceof z.ZodError) {
+    sendError(res, error);
+    return;
+  }
+  res.status(500).json({ error: { code: "AUTHENTICATION_FAILED", message: "Não foi possível concluir a operação de acesso" } });
+}
+
 function safeOperationalMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error || "erro desconhecido");
   return message
@@ -225,22 +289,28 @@ async function withReviewHistory<T>(
   analysisId: string,
   label: string,
   feedback: { action: ReviewFeedbackAction; targetType: ReviewFeedbackTarget; targetId: string | ((result: T) => string) },
-  operation: () => Promise<T>
+  operation: (transaction: ReviewTransaction) => Promise<T>,
+  context: { actorUserId?: string; discardReasonCode?: DiscardReasonCode; discardReasonNote?: string } = {}
 ): Promise<T> {
-  const before: ReviewSnapshot = await repo.getReviewSnapshot(analysisId);
-  const sheets = await repo.listSheets(analysisId);
-  const result = await operation();
-  const after: ReviewSnapshot = await repo.getReviewSnapshot(analysisId);
-  const targetId = typeof feedback.targetId === "function" ? feedback.targetId(result) : feedback.targetId;
-  const draft = buildReviewFeedbackDraft({
-    ...feedback,
-    targetId,
-    before,
-    after,
-    pageNumbersBySheetId: new Map(sheets.map((sheet) => [sheet.id, sheet.pageNumber]))
+  return repo.withReviewTransaction(analysisId, async (transaction) => {
+    const before: ReviewSnapshot = await transaction.getSnapshot();
+    const sheets = await transaction.listSheets();
+    const result = await operation(transaction);
+    const after: ReviewSnapshot = await transaction.getSnapshot();
+    const targetId = typeof feedback.targetId === "function" ? feedback.targetId(result) : feedback.targetId;
+    const draft = buildReviewFeedbackDraft({
+      ...feedback,
+      targetId,
+      discardReasonCode: context.discardReasonCode,
+      discardReasonNote: context.discardReasonNote,
+      before,
+      after,
+      pageNumbersBySheetId: new Map(sheets.map((sheet) => [sheet.id, sheet.pageNumber]))
+    });
+    if (draft) draft.actorUserId = context.actorUserId;
+    await transaction.recordHistory(label, before, after, draft, context.actorUserId);
+    return result;
   });
-  await repo.recordReviewHistory(analysisId, label, before, after, draft);
-  return result;
 }
 
 const findingHistoryLabels = {
@@ -253,7 +323,6 @@ const findingHistoryLabels = {
 
 export function createApp(dependencies: ServerDependencies): express.Express {
   const app = express();
-  const adminLoginFailures = new Map<string, { attempts: number; resetAt: number }>();
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: dependencies.maxUploadBytes || 200 * 1024 * 1024 } });
   const symbolUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 2 * 1024 * 1024, files: 6, fields: 12, fieldSize: 8_000 } });
   const symbolDraftUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 2 * 1024 * 1024, files: 6 } });
@@ -272,41 +341,225 @@ export function createApp(dependencies: ServerDependencies): express.Express {
 
   app.disable("x-powered-by");
   app.use(express.json({ limit: "2mb" }));
+  // The public entry point is always the presentation site. Serve it explicitly
+  // so an older SPA/auth bundle or a cached app shell cannot turn `/` into a
+  // login dialog again.
+  app.get("/", (_req, res) => {
+    res.setHeader("Cache-Control", "no-store, max-age=0");
+    res.setHeader("Pragma", "no-cache");
+    res.sendFile(path.join(publicDir, "index.html"));
+  });
+  // Keep public access screens as real pages. Express static would redirect
+  // extensionless directory URLs such as /login to /login/, which caused the
+  // old entry flow to surface inconsistently in already-open browser tabs.
+  const publicAuthPages: Record<string, string> = {
+    "/login": path.join(publicDir, "login", "index.html"),
+    "/login/": path.join(publicDir, "login", "index.html"),
+    "/login/index.html": path.join(publicDir, "login", "index.html"),
+    "/cadastro": path.join(publicDir, "cadastro", "index.html"),
+    "/cadastro/": path.join(publicDir, "cadastro", "index.html"),
+    "/cadastro/index.html": path.join(publicDir, "cadastro", "index.html"),
+    "/register": path.join(publicDir, "register", "index.html"),
+    "/register/": path.join(publicDir, "register", "index.html"),
+    "/register/index.html": path.join(publicDir, "register", "index.html"),
+    "/verify": path.join(publicDir, "verify", "index.html"),
+    "/verify/": path.join(publicDir, "verify", "index.html"),
+    "/verify/index.html": path.join(publicDir, "verify", "index.html")
+  };
+  app.get(Object.keys(publicAuthPages), (req, res) => {
+    res.setHeader("Cache-Control", "no-store, max-age=0");
+    res.setHeader("Pragma", "no-cache");
+    res.sendFile(publicAuthPages[req.path]);
+  });
+  const canAccessProtectedPage = (pathname: string, principal: Principal): boolean => {
+    if (pathname === "/admin.html") return hasPermission(principal, "library.read");
+    if (pathname === "/settings.html") return hasPermission(principal, "admin.settings");
+    if (pathname === "/access.html") return canManageUsers(principal);
+    return canAccessAnalysisWorkspace(principal);
+  };
+  const protectedPages: Record<string, string> = {
+    "/app": path.join(publicDir, "app", "index.html"),
+    "/app/": path.join(publicDir, "app", "index.html"),
+    "/app/index.html": path.join(publicDir, "app", "index.html"),
+    "/admin.html": path.join(publicDir, "admin.html"),
+    "/settings.html": path.join(publicDir, "settings.html"),
+    "/access.html": path.join(publicDir, "access.html")
+  };
+  app.get(Object.keys(protectedPages), (req, res) => {
+    if (!dependencies.accessControl) { res.redirect(`/login?next=${encodeURIComponent(req.path)}`); return; }
+    void dependencies.accessControl.resolveSession(cookieFromHeader(req.headers.cookie, ACCESS_SESSION_COOKIE))
+      .then((session) => {
+        if (!session) { res.redirect(`/login?next=${encodeURIComponent(req.path)}`); return; }
+        if (!canAccessProtectedPage(req.path, session.principal)) {
+          res.status(403).send("Sua conta não tem permissão para acessar esta área do PlanVision.");
+          return;
+        }
+        res.sendFile(protectedPages[req.path]);
+      })
+      .catch(() => res.status(500).send("Não foi possível validar a sessão"));
+  });
+  // Guard the whole app subtree before static serving, including index.html
+  // aliases and any assets added under public/app in future.
+  app.use("/app", (req, res, next) => {
+    if (!dependencies.accessControl) {
+      res.redirect(`/login?next=${encodeURIComponent(req.originalUrl)}`);
+      return;
+    }
+    void dependencies.accessControl.resolveSession(cookieFromHeader(req.headers.cookie, ACCESS_SESSION_COOKIE))
+      .then((session) => {
+        if (!session) {
+          res.redirect(`/login?next=${encodeURIComponent(req.originalUrl)}`);
+          return;
+        }
+        if (!canAccessProtectedPage("/app", session.principal)) {
+          res.status(403).send("Sua conta não tem permissão para acessar análises no PlanVision.");
+          return;
+        }
+        next();
+      })
+      .catch(() => res.status(500).send("Não foi possível validar a sessão"));
+  });
   app.use(express.static(publicDir));
 
   app.get("/healthz", async (_req, res) => {
     res.json({ ok: true, service: "planvision" });
   });
 
-  // Login is deliberately outside the ordinary application-password gate.
-  // The rest of the administrative API is protected by its own signed cookie.
+  const sessionToken = (req: Request): string | undefined => cookieFromHeader(req.headers.cookie, ACCESS_SESSION_COOKIE);
+  const authClientKey = (req: Request): string => req.ip || req.socket.remoteAddress || "unknown";
+  const principalFrom = (res: Response): Principal | undefined => res.locals.principal as Principal | undefined;
+  const authenticatedActor = async (req: Request): Promise<Principal> => {
+    if (!dependencies.accessControl) throw new PlanvisionError("ACCESS_CONTROL_UNAVAILABLE", "A gestão de acesso exige banco de dados configurado", 503);
+    if (sessionToken(req) && !hasSameOrigin(req)) throw new PlanvisionError("CSRF_ORIGIN_REJECTED", "A origem da solicitação não corresponde à sessão autenticada", 403);
+    const session = await dependencies.accessControl.resolveSession(sessionToken(req));
+    if (!session) throw new PlanvisionError("AUTH_REQUIRED", "Entre no PlanVision para continuar", 401);
+    return session.principal;
+  };
+  const requirePermission = (permission: AccessPermission) => (_req: Request, res: Response, next: NextFunction): void => {
+    if (!dependencies.accessControl) { next(); return; }
+    const principal = principalFrom(res);
+    if (!principal) { res.status(401).json({ error: { code: "AUTH_REQUIRED", message: "Entre no PlanVision para continuar" } }); return; }
+    if (!hasPermission(principal, permission)) {
+      res.status(403).json({ error: { code: "ACCESS_DENIED", message: "Sua conta não tem acesso a esta função" } });
+      return;
+    }
+    next();
+  };
+
+  const emailAuthUnavailable = (res: Response): EmailAuthenticationService | undefined => {
+    if (!dependencies.emailAuthentication) {
+      res.status(503).json({ error: { code: "AUTHENTICATION_NOT_CONFIGURED", message: "A autenticação por e-mail não está configurada neste processo" } });
+      return undefined;
+    }
+    return dependencies.emailAuthentication;
+  };
+
+  app.post("/api/v1/auth/register", async (req, res) => {
+    const emailAuth = emailAuthUnavailable(res);
+    if (!emailAuth) return;
+    try {
+      const input = registerBodySchema.parse(req.body);
+      res.status(202).json(await emailAuth.beginRegistration(input, authClientKey(req)));
+    } catch (error) { sendAuthenticationError(res, error); }
+  });
+  app.post("/api/v1/auth/register/verify", async (req, res) => {
+    const emailAuth = emailAuthUnavailable(res);
+    if (!emailAuth) return;
+    try {
+      const input = authChallengeVerifySchema.parse(req.body);
+      res.json(await emailAuth.verifyRegistration(input.challengeId, input.code));
+    } catch (error) { sendAuthenticationError(res, error); }
+  });
+  app.post("/api/v1/auth/login/challenge", async (req, res) => {
+    const emailAuth = emailAuthUnavailable(res);
+    if (!emailAuth) return;
+    try {
+      const input = authLoginBodySchema.parse(req.body);
+      res.json(await emailAuth.beginLogin(input.username, input.password, authClientKey(req)));
+    } catch (error) { sendAuthenticationError(res, error); }
+  });
+  app.post("/api/v1/auth/login/verify", async (req, res) => {
+    const emailAuth = emailAuthUnavailable(res);
+    if (!emailAuth) return;
+    try {
+      const input = authChallengeVerifySchema.parse(req.body);
+      const result = await emailAuth.verifyLogin(input.challengeId, input.code, authClientKey(req));
+      res.cookie(ACCESS_SESSION_COOKIE, result.token, accessCookieOptions(process.env.NODE_ENV === "production"));
+      res.json({ authenticated: true, principal: result.session.principal, expiresAt: result.session.expiresAt });
+    } catch (error) { sendAuthenticationError(res, error); }
+  });
+
+  app.post("/api/v1/admin/access/users/:userId/email/challenge", async (req, res) => {
+    const emailAuth = emailAuthUnavailable(res);
+    if (!emailAuth) return;
+    try {
+      const actor = await authenticatedActor(req);
+      const input = emailUpdateSchema.parse(req.body);
+      res.status(202).json(await emailAuth.requestUserEmailUpdate(actor, routeParam(req.params.userId), input.email, authClientKey(req)));
+    } catch (error) { sendAuthenticationError(res, error); }
+  });
+  app.post("/api/v1/admin/access/users/:userId/email/verify", async (req, res) => {
+    const emailAuth = emailAuthUnavailable(res);
+    if (!emailAuth) return;
+    try {
+      const actor = await authenticatedActor(req);
+      const input = authChallengeVerifySchema.parse(req.body);
+      res.json({ user: await emailAuth.verifyUserEmailUpdate(actor, routeParam(req.params.userId), input.challengeId, input.code) });
+    } catch (error) { sendAuthenticationError(res, error); }
+  });
+
+  app.get("/api/v1/admin/access/registrations/pending", async (_req, res) => {
+    const emailAuth = emailAuthUnavailable(res);
+    if (!emailAuth) return;
+    try {
+      const actor = await authenticatedActor(_req);
+      res.json({ registrations: await emailAuth.listPendingRegistrations(actor) });
+    } catch (error) { sendAuthenticationError(res, error); }
+  });
+  app.post("/api/v1/admin/access/registrations/:userId/approve", async (req, res) => {
+    const emailAuth = emailAuthUnavailable(res);
+    if (!emailAuth) return;
+    try {
+      const actor = await authenticatedActor(req);
+      const input = registrationApprovalSchema.parse(req.body);
+      res.json({ user: await emailAuth.approveRegistration(actor, routeParam(req.params.userId), input) });
+    } catch (error) { sendAuthenticationError(res, error); }
+  });
+  app.post("/api/v1/admin/access/registrations/:userId/reject", async (req, res) => {
+    const emailAuth = emailAuthUnavailable(res);
+    if (!emailAuth) return;
+    try {
+      const actor = await authenticatedActor(req);
+      res.json({ user: await emailAuth.rejectRegistration(actor, routeParam(req.params.userId)) });
+    } catch (error) { sendAuthenticationError(res, error); }
+  });
+
+  // Password-only endpoints stay closed even when database or mail config is unavailable.
+  app.post("/api/v1/auth/session", (req, res) => {
+    res.status(410).json({ error: { code: "EMAIL_OTP_REQUIRED", message: "Use /api/v1/auth/login/challenge e /api/v1/auth/login/verify para entrar" } });
+  });
   app.post("/api/v1/admin/session", (req, res) => {
-    if (!dependencies.adminPassword) {
-      res.status(503).json({ error: { code: "ADMIN_AUTH_NOT_CONFIGURED", message: "ADMIN_PASSWORD está ausente ou ainda usa o valor de exemplo. Defina uma senha própria no .env e reinicie o PlanVision." } });
-      return;
-    }
-    const clientKey = req.ip || req.socket.remoteAddress || "unknown";
-    const now = Date.now();
-    const attempts = adminLoginFailures.get(clientKey);
-    if (attempts && attempts.resetAt > now && attempts.attempts >= 5) {
-      res.status(429).json({ error: { code: "ADMIN_LOGIN_RATE_LIMITED", message: "Muitas tentativas. Aguarde alguns minutos e tente novamente." } });
-      return;
-    }
-    const password = typeof req.body?.password === "string" ? req.body.password : "";
-    if (!password || !passwordsMatch(password, dependencies.adminPassword)) {
-      const next = attempts && attempts.resetAt > now ? attempts : { attempts: 0, resetAt: now + 15 * 60 * 1000 };
-      next.attempts += 1;
-      adminLoginFailures.set(clientKey, next);
-      res.status(401).json({ error: { code: "ADMIN_PASSWORD_INVALID", message: "A senha administrativa não confere" } });
-      return;
-    }
-    adminLoginFailures.delete(clientKey);
-    const secure = process.env.NODE_ENV === "production";
-    res.cookie(ADMIN_SESSION_COOKIE, adminCookieToken(dependencies.adminPassword), adminCookieOptions(secure));
-    res.json({ authenticated: true, expiresInSeconds: ADMIN_SESSION_TTL_MS / 1_000 });
+    res.status(410).json({ error: { code: "EMAIL_OTP_REQUIRED", message: "Use a autenticação de conta com código por e-mail" } });
   });
 
   app.use("/api", (req, res, next) => {
+    if (dependencies.accessControl) {
+      const publicAuthEndpoints = new Set([
+        "POST /v1/auth/register", "POST /v1/auth/register/verify",
+        "POST /v1/auth/login/challenge", "POST /v1/auth/login/verify",
+        "POST /v1/auth/session", "POST /v1/admin/session"
+      ]);
+      if (publicAuthEndpoints.has(`${req.method} ${req.path}`) || req.path === "/healthz") { next(); return; }
+      void dependencies.accessControl.resolveSession(sessionToken(req)).then((session) => {
+        if (!session) {
+          res.status(401).json({ error: { code: "AUTH_REQUIRED", message: "Entre no PlanVision para continuar" } });
+          return;
+        }
+        res.locals.principal = session.principal;
+        next();
+      }).catch(next);
+      return;
+    }
     if (req.path.startsWith("/v1/admin/")) { next(); return; }
     if (!dependencies.singleUserPassword || req.header("x-planvision-password") === dependencies.singleUserPassword) {
       next();
@@ -315,12 +568,153 @@ export function createApp(dependencies: ServerDependencies): express.Express {
     res.status(401).json({ error: { code: "AUTH_REQUIRED", message: "Informe a senha de acesso" } });
   });
 
-  app.use("/api/v1/admin", requireAdminSession(dependencies));
+  app.use("/api", (req, res, next) => {
+    if (["GET", "HEAD", "OPTIONS"].includes(req.method)) { next(); return; }
+    const hasCookieSession = Boolean(cookieFromHeader(req.headers.cookie, ACCESS_SESSION_COOKIE) || cookieFromHeader(req.headers.cookie, ADMIN_SESSION_COOKIE));
+    if (!hasCookieSession || hasSameOrigin(req)) { next(); return; }
+    res.status(403).json({ error: { code: "CSRF_ORIGIN_REJECTED", message: "A origem da solicitação não corresponde à sessão autenticada" } });
+  });
 
-  app.get("/api/v1/admin/session", (_req, res) => res.json({ authenticated: true }));
-  app.delete("/api/v1/admin/session", (_req, res) => {
-    res.clearCookie(ADMIN_SESSION_COOKIE, adminCookieOptions(process.env.NODE_ENV === "production"));
+  if (!dependencies.accessControl) app.use("/api/v1/admin", requireAdminSession(dependencies));
+
+  app.use("/api/v1/admin/settings", requirePermission("admin.settings"));
+  app.use("/api/v1/admin/symbols", (req, res, next) => {
+    const permission: AccessPermission = req.method === "GET" ? "library.read" : "library.write";
+    requirePermission(permission)(req, res, next);
+  });
+  app.use("/api/v1/admin/access", requirePermission("admin.users"));
+
+  app.use("/api/v1/analyses/:id", (req, res, next) => {
+    const actor = principalFrom(res);
+    if (!dependencies.accessControl || !actor) { next(); return; }
+    void dependencies.repo.getAnalysis(routeParam(req.params.id)).then(async (analysis) => {
+      if (!analysis) {
+        res.status(404).json({ error: { code: "ANALYSIS_NOT_FOUND", message: "Análise não encontrada" } });
+        return;
+      }
+      const ownerId = analysis.ownerUserId;
+      const isTeamMember = Boolean(ownerId && await dependencies.accessControl!.userManages(actor.id, ownerId));
+      const isRetryRequest = req.method === "POST" && req.path === "/retry";
+      const allowed = req.method === "GET"
+        ? canReadAnalysis(actor, ownerId, isTeamMember)
+        : isRetryRequest
+          ? canReadAnalysis(actor, ownerId, isTeamMember) && hasPermission(actor, "analyses.create")
+          : canReviewAnalysis(actor, ownerId, isTeamMember);
+      if (!allowed) {
+        res.status(403).json({ error: { code: "ANALYSIS_ACCESS_DENIED", message: "Você não tem acesso a esta análise" } });
+        return;
+      }
+      next();
+    }).catch(next);
+  });
+
+  const currentSessionHandler = async (req: Request, res: Response): Promise<void> => {
+    if (dependencies.accessControl) {
+      const session = await dependencies.accessControl.resolveSession(sessionToken(req));
+      if (!session) { res.status(401).json({ error: { code: "AUTH_REQUIRED", message: "Entre no PlanVision para continuar" } }); return; }
+      res.json({ authenticated: true, principal: session.principal, expiresAt: session.expiresAt });
+      return;
+    }
+    res.json({ authenticated: true });
+  };
+  const logoutHandler = async (req: Request, res: Response): Promise<void> => {
+    if (dependencies.accessControl) {
+      await dependencies.accessControl.logout(sessionToken(req));
+      res.clearCookie(ACCESS_SESSION_COOKIE, accessCookieOptions(process.env.NODE_ENV === "production"));
+    } else {
+      res.clearCookie(ADMIN_SESSION_COOKIE, adminCookieOptions(process.env.NODE_ENV === "production"));
+    }
     res.json({ authenticated: false });
+  };
+
+  app.get("/api/v1/auth/session", (req, res) => { void currentSessionHandler(req, res).catch((error) => sendError(res, error)); });
+  app.delete("/api/v1/auth/session", (req, res) => { void logoutHandler(req, res).catch((error) => sendError(res, error)); });
+  app.get("/api/v1/admin/session", (req, res) => { void currentSessionHandler(req, res).catch((error) => sendError(res, error)); });
+  app.delete("/api/v1/admin/session", (req, res) => { void logoutHandler(req, res).catch((error) => sendError(res, error)); });
+
+  app.get("/api/v1/auth/profile", (_req, res) => {
+    if (!dependencies.accessControl) { res.status(503).json({ error: { code: "ACCESS_CONTROL_UNAVAILABLE", message: "O perfil de usuário exige autenticação por conta" } }); return; }
+    const actor = principalFrom(res);
+    if (!actor) { res.status(401).json({ error: { code: "AUTH_REQUIRED", message: "Entre no PlanVision para continuar" } }); return; }
+    res.json({ profile: actor });
+  });
+  app.patch("/api/v1/auth/profile", async (req, res) => {
+    try {
+      if (!dependencies.accessControl) throw new PlanvisionError("ACCESS_CONTROL_UNAVAILABLE", "O perfil de usuário exige autenticação por conta", 503);
+      const actor = principalFrom(res);
+      if (!actor) throw new PlanvisionError("AUTH_REQUIRED", "Entre no PlanVision para continuar", 401);
+      const input = ownProfileSchema.parse(req.body);
+      res.json({ profile: await dependencies.accessControl.updateOwnProfile(actor, input.displayName) });
+    } catch (error) { sendError(res, error); }
+  });
+  app.put("/api/v1/auth/password", async (req, res) => {
+    try {
+      if (!dependencies.accessControl) throw new PlanvisionError("ACCESS_CONTROL_UNAVAILABLE", "A troca de senha exige autenticação por conta", 503);
+      const actor = principalFrom(res);
+      if (!actor) throw new PlanvisionError("AUTH_REQUIRED", "Entre no PlanVision para continuar", 401);
+      const input = ownPasswordSchema.parse(req.body);
+      await dependencies.accessControl.changeOwnPassword(actor, input.currentPassword, input.newPassword, sessionToken(req));
+      res.json({ saved: true, otherSessionsRevoked: true });
+    } catch (error) { sendError(res, error); }
+  });
+
+  app.get("/api/v1/admin/access/permissions", (_req, res) => res.json({ permissions: ACCESS_PERMISSIONS }));
+  app.get("/api/v1/admin/access/users", async (_req, res) => {
+    try {
+      if (!dependencies.accessControl) throw new PlanvisionError("ACCESS_CONTROL_UNAVAILABLE", "A gestão de usuários exige banco de dados configurado", 503);
+      const actor = principalFrom(res);
+      if (!actor) throw new PlanvisionError("AUTH_REQUIRED", "Entre no PlanVision para continuar", 401);
+      res.json({ users: await dependencies.accessControl.listUsers(actor) });
+    } catch (error) { sendError(res, error); }
+  });
+  app.post("/api/v1/admin/access/users", async (req, res) => {
+    try {
+      if (!dependencies.accessControl) throw new PlanvisionError("ACCESS_CONTROL_UNAVAILABLE", "A gestão de usuários exige banco de dados configurado", 503);
+      const actor = principalFrom(res);
+      if (!actor) throw new PlanvisionError("AUTH_REQUIRED", "Entre no PlanVision para continuar", 401);
+      const input = createAccessUserSchema.parse(req.body);
+      const created = await dependencies.accessControl.createUser(actor, {
+        ...input,
+        permissions: input.permissions.map((grant) => ({ permission: grant.permission as AccessPermission, canDelegate: grant.canDelegate }))
+      });
+      res.status(201).json({ user: created });
+    } catch (error) { sendError(res, error); }
+  });
+  app.put("/api/v1/admin/access/users/:userId/permissions/:permission", async (req, res) => {
+    try {
+      if (!dependencies.accessControl) throw new PlanvisionError("ACCESS_CONTROL_UNAVAILABLE", "A gestão de usuários exige banco de dados configurado", 503);
+      const actor = principalFrom(res);
+      if (!actor) throw new PlanvisionError("AUTH_REQUIRED", "Entre no PlanVision para continuar", 401);
+      const input = permissionGrantSchema.parse(req.body);
+      await dependencies.accessControl.setPermission(actor, routeParam(req.params.userId), routeParam(req.params.permission) as AccessPermission, input.canDelegate);
+      res.json({ saved: true });
+    } catch (error) { sendError(res, error); }
+  });
+  app.delete("/api/v1/admin/access/users/:userId/permissions/:permission", async (req, res) => {
+    try {
+      if (!dependencies.accessControl) throw new PlanvisionError("ACCESS_CONTROL_UNAVAILABLE", "A gestão de usuários exige banco de dados configurado", 503);
+      const actor = principalFrom(res);
+      if (!actor) throw new PlanvisionError("AUTH_REQUIRED", "Entre no PlanVision para continuar", 401);
+      await dependencies.accessControl.revokePermission(actor, routeParam(req.params.userId), routeParam(req.params.permission) as AccessPermission);
+      res.json({ saved: true });
+    } catch (error) { sendError(res, error); }
+  });
+  app.patch("/api/v1/admin/access/users/:userId/active", async (req, res) => {
+    try {
+      if (!dependencies.accessControl) throw new PlanvisionError("ACCESS_CONTROL_UNAVAILABLE", "A gestão de usuários exige banco de dados configurado", 503);
+      const actor = principalFrom(res);
+      if (!actor) throw new PlanvisionError("AUTH_REQUIRED", "Entre no PlanVision para continuar", 401);
+      const input = activeUserSchema.parse(req.body);
+      res.json({ user: await dependencies.accessControl.setUserActive(actor, routeParam(req.params.userId), input.active) });
+    } catch (error) { sendError(res, error); }
+  });
+  app.get("/api/v1/admin/access/audit", async (_req, res) => {
+    try {
+      if (!dependencies.accessControl) throw new PlanvisionError("ACCESS_CONTROL_UNAVAILABLE", "A auditoria de acessos exige banco de dados configurado", 503);
+      const actor = principalFrom(res);
+      if (!actor) throw new PlanvisionError("AUTH_REQUIRED", "Entre no PlanVision para continuar", 401);
+      res.json({ events: await dependencies.accessControl.listAudit(actor) });
+    } catch (error) { sendError(res, error); }
   });
 
   app.get("/api/v1/admin/settings", async (_req, res) => {
@@ -435,14 +829,56 @@ export function createApp(dependencies: ServerDependencies): express.Express {
     } catch (error) { sendError(res, error); }
   });
 
-  app.get("/api/v1/catalog/items", async (_req, res) => {
+  app.get("/api/v1/catalog/items", (req, res, next) => {
+    if (!dependencies.accessControl) { next(); return; }
+    const actor = principalFrom(res);
+    const canUseForAnalysis = Boolean(actor && ["analyses.create", "analyses.review_own", "analyses.review_team", "analyses.review_all", "analyses.read_all", "library.read"].some((permission) => hasPermission(actor, permission as AccessPermission)));
+    if (!canUseForAnalysis) { res.status(403).json({ error: { code: "ACCESS_DENIED", message: "Sua conta não pode consultar o catálogo operacional" } }); return; }
+    next();
+  }, async (_req, res) => {
     try {
       const catalog = await dependencies.repo.getCurrentCatalog();
       res.json({ version: catalog.version, items: catalog.items.map(publicCatalogItem) });
     } catch (error) { sendError(res, error); }
   });
 
-  app.post("/api/v1/analyses", uploadPdf, async (req, res) => {
+  app.get("/api/v1/analyses", async (req, res) => {
+    try {
+      const actor = principalFrom(res);
+      const query = analysisListQuerySchema.parse(req.query);
+      const { limit, offset } = query;
+      if (dependencies.accessControl) {
+        if (!actor || (!hasPermission(actor, "analyses.read_own") && !hasPermission(actor, "analyses.read_team") && !hasPermission(actor, "analyses.read_all"))) {
+          throw new PlanvisionError("ACCESS_DENIED", "Sua conta não pode consultar o histórico de análises", 403);
+        }
+      }
+      const filters: { ownerUserId?: string; ownerUserIds?: string[] } = {};
+      if (actor && dependencies.accessControl && !actor.superadmin && !hasPermission(actor, "analyses.read_all")) {
+        const canReadOwn = hasPermission(actor, "analyses.read_own");
+        const canReadTeam = hasPermission(actor, "analyses.read_team");
+        if (canReadTeam) {
+          filters.ownerUserIds = [
+            ...(canReadOwn ? [actor.id] : []),
+            ...await dependencies.accessControl.managedUserIds(actor.id)
+          ];
+        } else {
+          filters.ownerUserId = actor.id;
+        }
+      }
+      const [page, total] = await Promise.all([
+        dependencies.repo.listAnalysesPage({
+          ...filters,
+          limit,
+          offset,
+          ...(query.cursorId ? { cursor: { id: query.cursorId } } : {})
+        }),
+        dependencies.repo.countAnalyses(filters)
+      ]);
+      res.json({ ...page, nextCursor: page.nextCursor || null, total, limit, offset });
+    } catch (error) { sendError(res, error); }
+  });
+
+  app.post("/api/v1/analyses", requirePermission("analyses.create"), uploadPdf, async (req, res) => {
     try {
       const file = validatePdf(req.file);
       const name = typeof req.body.name === "string" && req.body.name.trim()
@@ -452,7 +888,7 @@ export function createApp(dependencies: ServerDependencies): express.Express {
       await dependencies.storage.saveUpload(id, file.originalname, file.buffer);
       const inputSha256 = await dependencies.storage.hashFile(path.join(dependencies.storage.jobDir(id), "original.pdf"));
       const currentCatalog = await dependencies.repo.getCurrentCatalog();
-      const analysis = await dependencies.repo.createAnalysis({ id, name, originalFilename: file.originalname, inputSha256, catalogVersion: currentCatalog.version });
+      const analysis = await dependencies.repo.createAnalysis({ id, ownerUserId: principalFrom(res)?.id, name, originalFilename: file.originalname, inputSha256, catalogVersion: currentCatalog.version });
       dependencies.logger.info("analysis_created", { analysisId: id, filename: file.originalname, bytes: file.size });
       try {
         await dependencies.enqueue(id);
@@ -481,11 +917,100 @@ export function createApp(dependencies: ServerDependencies): express.Express {
     }
   });
 
+  app.post("/api/v1/analyses/:id/retry", async (req, res) => {
+    const id = routeParam(req.params.id);
+    try {
+      const failedAnalysis = await dependencies.repo.getAnalysis(id);
+      if (!failedAnalysis) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
+      if (failedAnalysis.status !== "failed") {
+        throw new PlanvisionError("ANALYSIS_RETRY_NOT_ALLOWED", "Somente uma análise com falha pode ser reprocessada", 409);
+      }
+
+      const originalPdf = path.join(dependencies.storage.jobDir(id), "original.pdf");
+      if (!await dependencies.storage.exists(originalPdf)) {
+        throw new PlanvisionError("ANALYSIS_ORIGINAL_MISSING", "O PDF original desta análise não está disponível para reprocessamento", 409);
+      }
+      const originalHash = await dependencies.storage.hashFile(originalPdf);
+      if (originalHash.toLowerCase() !== failedAnalysis.inputSha256.toLowerCase()) {
+        throw new PlanvisionError("ANALYSIS_ORIGINAL_MISMATCH", "O PDF preservado não corresponde ao arquivo registrado nesta análise", 409);
+      }
+
+      const nextAttempt = (failedAnalysis.executionAttempt ?? 0) + 1;
+      await dependencies.prepareRetry?.(id, nextAttempt);
+      const analysis = await dependencies.repo.requestAnalysisRetry(id, principalFrom(res)?.id);
+      const executionAttempt = analysis.executionAttempt ?? nextAttempt;
+      try {
+        await dependencies.enqueue(id, executionAttempt);
+      } catch (error) {
+        const message = "O PDF foi validado, mas não foi possível iniciar o reprocessamento. A análise permanece disponível para uma nova tentativa.";
+        await dependencies.repo.failAnalysis(id, "QUEUE_ENQUEUE_FAILED", message, executionAttempt);
+        await appendAnalysisTraceEvent(dependencies.storage, id, "error", "analysis_retry_enqueue_failed", {
+          code: "QUEUE_ENQUEUE_FAILED",
+          message,
+          executionAttempt,
+          source: "api",
+          detail: safeOperationalMessage(error)
+        }).catch((traceError) => dependencies.logger.warn("analysis_trace_persist_failed", {
+          analysisId: id,
+          sourceEvent: "analysis_retry_enqueue_failed",
+          message: safeOperationalMessage(traceError)
+        }));
+        res.status(202).json({ analysis: await dependencies.repo.getAnalysis(id) });
+        return;
+      }
+      res.status(202).json({ analysis });
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
   app.get("/api/v1/analyses/:id", async (req, res) => {
     try {
       const analysis = await dependencies.repo.getAnalysis(req.params.id);
       if (!analysis) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
       res.json({ analysis });
+    } catch (error) { sendError(res, error); }
+  });
+
+  app.get("/api/v1/analyses/:id/dossier", async (req, res) => {
+    try {
+      const analysis = await dependencies.repo.getAnalysis(req.params.id);
+      if (!analysis) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
+      const events = await dependencies.repo.listAnalysisDossierEvents(req.params.id);
+      res.json({ analysis, events, memorial: buildAnalysisMemorial(analysis, events) });
+    } catch (error) { sendError(res, error); }
+  });
+
+  app.get("/api/v1/analyses/:id/dossier.md", async (req, res) => {
+    try {
+      const analysis = await dependencies.repo.getAnalysis(req.params.id);
+      if (!analysis) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
+      const events = await dependencies.repo.listAnalysisDossierEvents(req.params.id);
+      const safeName = analysis.name.normalize("NFKD").replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-|-$/g, "").slice(0, 80) || "analise";
+      res.setHeader("Content-Type", "text/markdown; charset=utf-8");
+      res.setHeader("Content-Disposition", `attachment; filename="memorial-${safeName}.md"`);
+      res.send(buildAnalysisMemorial(analysis, events));
+    } catch (error) { sendError(res, error); }
+  });
+
+  app.post("/api/v1/analyses/:id/dossier/reflection", async (req, res) => {
+    try {
+      const analysisId = routeParam(req.params.id);
+      const analysis = await dependencies.repo.getAnalysis(analysisId);
+      if (!analysis) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
+      assertAnalysisCanBeReflected(analysis);
+      const runtimeConfig = await getCurrentRuntimeConfig();
+      const muse = runtimeConfig?.muse || dependencies.muse || {
+        enabled: false, baseUrl: "https://api.meta.ai/v1", model: "", apiKey: undefined
+      };
+      const result = await generateAndRecordAnalysisReflection(
+        dependencies.repo,
+        analysis,
+        muse,
+        principalFrom(res)?.id,
+        generateDossierReflection
+      );
+      res.status(result.reused ? 200 : 201).json(result);
     } catch (error) { sendError(res, error); }
   });
 
@@ -534,9 +1059,16 @@ export function createApp(dependencies: ServerDependencies): express.Express {
     } catch (error) { sendError(res, error); }
   });
 
-  app.get("/api/v1/learning/feedback", async (req, res) => {
+  app.get("/api/v1/learning/feedback", requirePermission("learning.read"), async (req, res) => {
     try {
       const query = learningFeedbackQuerySchema.parse(req.query);
+      const actor = principalFrom(res);
+      if (dependencies.accessControl && actor && query.analysisId) {
+        const analysis = await dependencies.repo.getAnalysis(query.analysisId);
+        if (!analysis) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
+        const team = Boolean(analysis.ownerUserId && await dependencies.accessControl.userManages(actor.id, analysis.ownerUserId));
+        if (!canReadAnalysis(actor, analysis.ownerUserId, team)) throw new PlanvisionError("ANALYSIS_ACCESS_DENIED", "Você não pode consultar o feedback desta análise", 403);
+      }
       const result = await dependencies.repo.listReviewFeedback({
         analysisId: query.analysisId,
         effectiveOnly: query.effectiveOnly === "true",
@@ -629,7 +1161,7 @@ export function createApp(dependencies: ServerDependencies): express.Express {
     } catch (error) { sendError(res, error); }
   });
 
-  app.post("/api/v1/analyses/:id/candidates/:candidateId/create-symbol", symbolUpload.array("referenceImages", 1), async (req, res) => {
+  app.post("/api/v1/analyses/:id/candidates/:candidateId/create-symbol", requirePermission("library.write"), symbolUpload.array("referenceImages", 1), async (req, res) => {
     try {
       const analysisId = routeParam(req.params.id);
       const candidateId = routeParam(req.params.candidateId);
@@ -654,14 +1186,15 @@ export function createApp(dependencies: ServerDependencies): express.Express {
         analysisId,
         `Criar símbolo e classificar candidato: ${input.name}`,
         { action: "classify_candidate", targetType: "candidate", targetId: candidateId },
-        async () => {
-          const item = await dependencies.repo.createSymbolLibraryItem(input, images);
-          await dependencies.repo.addSymbolToAnalysisCatalog(analysisId, item.id);
-          const updatedCandidate = await dependencies.repo.updateCandidate(analysisId, candidateId, {
+        async (transaction) => {
+          const item = await transaction.createSymbolLibraryItem(input, images);
+          await transaction.addSymbolToAnalysisCatalog(item.id);
+          const updatedCandidate = await transaction.updateCandidate(candidateId, {
             action: "classify", itemId: item.id, bbox
           });
           return { item, candidate: updatedCandidate };
-        }
+        },
+        { actorUserId: principalFrom(res)?.id }
       );
       await finalizeReports(analysisId, dependencies.repo, dependencies.storage, dependencies.catalog);
       const catalog = await dependencies.repo.getCatalogForAnalysis(analysisId);
@@ -685,7 +1218,12 @@ export function createApp(dependencies: ServerDependencies): express.Express {
         req.params.id,
         input.action === "classify" ? "Classificar candidato" : "Descartar candidato",
         { action: input.action === "classify" ? "classify_candidate" : "reject_candidate", targetType: "candidate", targetId: req.params.candidateId },
-        () => dependencies.repo.updateCandidate(req.params.id, req.params.candidateId, input)
+        (transaction) => transaction.updateCandidate(req.params.candidateId, input),
+        {
+          actorUserId: principalFrom(res)?.id,
+          discardReasonCode: input.action === "reject" ? input.discardReasonCode : undefined,
+          discardReasonNote: input.action === "reject" ? input.discardReasonNote : undefined
+        }
       );
       await finalizeReports(req.params.id, dependencies.repo, dependencies.storage, dependencies.catalog);
       const catalog = await dependencies.repo.getCatalogForAnalysis(req.params.id);
@@ -700,12 +1238,17 @@ export function createApp(dependencies: ServerDependencies): express.Express {
   app.patch("/api/v1/analyses/:id/findings/:findingId", async (req, res) => {
     try {
       const input = updateFindingSchema.parse(req.body);
-      const finding = await withReviewHistory(
+      const finding = await withReviewHistory<Finding>(
         dependencies.repo,
         req.params.id,
         findingHistoryLabels[input.action],
         { action: input.action, targetType: "finding", targetId: req.params.findingId },
-        () => dependencies.repo.updateFinding(req.params.id, req.params.findingId, input)
+        (transaction) => transaction.updateFinding(req.params.findingId, input),
+        {
+          actorUserId: principalFrom(res)?.id,
+          discardReasonCode: input.action === "reject" ? input.discardReasonCode : undefined,
+          discardReasonNote: input.action === "reject" ? input.discardReasonNote : undefined
+        }
       );
       await finalizeReports(req.params.id, dependencies.repo, dependencies.storage, dependencies.catalog);
       const catalog = await dependencies.repo.getCatalogForAnalysis(req.params.id);
@@ -716,12 +1259,13 @@ export function createApp(dependencies: ServerDependencies): express.Express {
   app.post("/api/v1/analyses/:id/findings", async (req, res) => {
     try {
       const input = addFindingSchema.parse(req.body) as { sheetId: string; itemId: string; bbox: BBox };
-      const finding = await withReviewHistory(
+      const finding = await withReviewHistory<Finding>(
         dependencies.repo,
         req.params.id,
         "Adicionar ocorrência",
         { action: "add", targetType: "finding", targetId: (result) => result.id },
-        () => dependencies.repo.addFinding(req.params.id, input)
+        (transaction) => transaction.addFinding(input),
+        { actorUserId: principalFrom(res)?.id }
       );
       await finalizeReports(req.params.id, dependencies.repo, dependencies.storage, dependencies.catalog);
       const catalog = await dependencies.repo.getCatalogForAnalysis(req.params.id);
@@ -731,7 +1275,7 @@ export function createApp(dependencies: ServerDependencies): express.Express {
 
   app.post("/api/v1/analyses/:id/history/undo", async (req, res) => {
     try {
-      const history = await dependencies.repo.undoReviewHistory(req.params.id);
+      const history = await dependencies.repo.undoReviewHistory(req.params.id, principalFrom(res)?.id);
       await finalizeReports(req.params.id, dependencies.repo, dependencies.storage, dependencies.catalog);
       res.json({ history });
     } catch (error) { sendError(res, error); }
@@ -739,7 +1283,7 @@ export function createApp(dependencies: ServerDependencies): express.Express {
 
   app.post("/api/v1/analyses/:id/history/redo", async (req, res) => {
     try {
-      const history = await dependencies.repo.redoReviewHistory(req.params.id);
+      const history = await dependencies.repo.redoReviewHistory(req.params.id, principalFrom(res)?.id);
       await finalizeReports(req.params.id, dependencies.repo, dependencies.storage, dependencies.catalog);
       res.json({ history });
     } catch (error) { sendError(res, error); }
@@ -747,7 +1291,7 @@ export function createApp(dependencies: ServerDependencies): express.Express {
 
   app.post("/api/v1/analyses/:id/approve", async (req, res) => {
     try {
-      const analysis = await dependencies.repo.approveAnalysis(req.params.id);
+      const analysis = await dependencies.repo.approveAnalysis(req.params.id, principalFrom(res)?.id);
       await finalizeReports(req.params.id, dependencies.repo, dependencies.storage, dependencies.catalog);
       res.json({ analysis });
     } catch (error) { sendError(res, error); }

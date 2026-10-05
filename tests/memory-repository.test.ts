@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { MemoryRepository } from "../src/infrastructure/persistence/memory-repository";
+import { ReviewFeedbackDraft } from "../src/domain/types";
 import { catalog, output } from "./fixtures";
 
 function createRepository(): { repository: MemoryRepository; id: string } {
@@ -73,6 +74,44 @@ describe("MemoryRepository", () => {
     await repository.updateProgress(id, { status: "detecting", stage: "Comparando prancha 4 de 13", percent: 52 });
     await repository.failAnalysis(id, "QUEUE_JOB_STALLED", "O worker perdeu a comunicação");
     expect(await repository.getAnalysis(id)).toMatchObject({ status: "failed", progressPercent: 52, errorCode: "QUEUE_JOB_STALLED" });
+    const failure = (await repository.listAnalysisDossierEvents(id)).find((event) => event.eventType === "analysis_failed");
+    expect(failure?.payload).toMatchObject({ failedAtStage: "Comparando prancha 4 de 13", lastProgressPercent: 52 });
+  });
+
+  it("percorre o histórico por cursor sem repetir ou deslocar registros quando chega uma análise nova", async () => {
+    const repository = new MemoryRepository(catalog);
+    const originalIds = Array.from({ length: 5 }, () => randomUUID());
+    for (const id of originalIds) {
+      await repository.createAnalysis({ id, name: id, originalFilename: "planta.pdf", inputSha256: id, catalogVersion: catalog.version });
+    }
+
+    const firstPage = await repository.listAnalysesPage({ limit: 2 });
+    expect(firstPage.analyses).toHaveLength(2);
+    expect(firstPage.hasMore).toBe(true);
+    expect(firstPage.nextCursor).toBeDefined();
+
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const insertedId = randomUUID();
+    await repository.createAnalysis({ id: insertedId, name: insertedId, originalFilename: "nova.pdf", inputSha256: insertedId, catalogVersion: catalog.version });
+
+    const secondPage = await repository.listAnalysesPage({ limit: 2, cursor: firstPage.nextCursor });
+    const thirdPage = await repository.listAnalysesPage({ limit: 2, cursor: secondPage.nextCursor });
+    const traversedIds = [...firstPage.analyses, ...secondPage.analyses, ...thirdPage.analyses].map((analysis) => analysis.id);
+    expect(new Set(traversedIds).size).toBe(5);
+    expect(new Set(traversedIds)).toEqual(new Set(originalIds));
+    expect(traversedIds).not.toContain(insertedId);
+    expect(thirdPage.hasMore).toBe(false);
+  });
+
+  it("não usa cursor de outra equipe para avançar a página filtrada", async () => {
+    const repository = new MemoryRepository(catalog);
+    const ownId = randomUUID();
+    const otherId = randomUUID();
+    await repository.createAnalysis({ id: ownId, ownerUserId: "owner-a", name: "Minha", originalFilename: "a.pdf", inputSha256: "a", catalogVersion: catalog.version });
+    await repository.createAnalysis({ id: otherId, ownerUserId: "owner-b", name: "Outra", originalFilename: "b.pdf", inputSha256: "b", catalogVersion: catalog.version });
+
+    const page = await repository.listAnalysesPage({ ownerUserId: "owner-a", cursor: { id: otherId }, limit: 10 });
+    expect(page).toEqual({ analyses: [], hasMore: false });
   });
 
   it("reabre a revisão se uma ocorrência aprovada for alterada", async () => {
@@ -158,5 +197,54 @@ describe("MemoryRepository", () => {
     await repository.redoReviewHistory(id);
     expect((await repository.listFindings(id))[0].bbox).toMatchObject({ x: .4, y: .4, width: .05, height: .06 });
     expect(await repository.getReviewHistory(id)).toMatchObject({ canUndo: true, canRedo: false });
+  });
+
+  it("preserva motivo de descarte no feedback e no dossiê mesmo depois de desfazer", async () => {
+    const { repository, id } = createRepository();
+    await repository.createAnalysis({ id, name: "Auditoria", originalFilename: "planta.pdf", inputSha256: "sha-test", catalogVersion: catalog.version });
+    await repository.savePipelineOutput(id, output);
+    const finding = (await repository.listFindings(id))[0];
+    const before = await repository.getReviewSnapshot(id);
+    await repository.updateFinding(id, finding.id, {
+      action: "reject",
+      discardReasonCode: "outside_plan_area",
+      discardReasonNote: "Símbolo está no carimbo da prancha"
+    });
+    const after = await repository.getReviewSnapshot(id);
+    const feedback: ReviewFeedbackDraft = {
+      action: "reject",
+      targetType: "finding",
+      targetId: finding.id,
+      label: "false_positive",
+      rejectedItemId: finding.itemId,
+      discardReasonCode: "outside_plan_area",
+      discardReasonNote: "Símbolo está no carimbo da prancha",
+      features: { observedDescription: "marcação no carimbo", observedDescriptionSource: "local_geometry_and_text" }
+    };
+    await repository.recordReviewHistory(id, "Descartar ocorrência", before, after, feedback, "reviewer-1");
+
+    expect((await repository.listFindings(id))[0]).toMatchObject({
+      reviewStatus: "rejected",
+      discardReasonCode: "outside_plan_area",
+      discardReasonNote: "Símbolo está no carimbo da prancha"
+    });
+    expect((await repository.listReviewFeedback({ analysisId: id })).events[0]).toMatchObject({
+      actorUserId: "reviewer-1",
+      discardReasonCode: "outside_plan_area",
+      discardReasonNote: "Símbolo está no carimbo da prancha",
+      label: "false_positive"
+    });
+
+    await repository.undoReviewHistory(id, "reviewer-1");
+    const events = await repository.listAnalysisDossierEvents(id);
+    expect(events.map((event) => event.eventType)).toEqual([
+      "analysis_created", "pipeline_result_recorded", "human_review_action", "human_review_action"
+    ]);
+    expect((events[2].payload.after as { findings: Array<Record<string, unknown>> }).findings[0]).toMatchObject({
+      discardReasonCode: "outside_plan_area",
+      discardReasonNote: "Símbolo está no carimbo da prancha"
+    });
+    expect(events[2].payload.historyId).toBe(events[3].payload.historyId);
+    expect(events[3].actorUserId).toBe("reviewer-1");
   });
 });

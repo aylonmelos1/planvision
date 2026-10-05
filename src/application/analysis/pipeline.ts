@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import path from "node:path";
 import { mkdir } from "node:fs/promises";
-import { AnalysisRepository, BBox, CandidateAlternative, Catalog, CatalogItem, Evidence, Finding, HumanReviewedOccurrenceExample, PageRegionKind, PipelineOutput, PipelinePage, ProgressUpdate, VisionTile } from "../../domain/types";
+import { AnalysisProvenance, AnalysisRepository, BBox, CandidateAlternative, Catalog, CatalogItem, Evidence, Finding, HumanReviewedOccurrenceExample, PageRegionKind, PipelineOutput, PipelinePage, ProgressUpdate, VisionTile } from "../../domain/types";
 import { AppConfig } from "../../config/index";
 import { Storage } from "../../infrastructure/storage";
 import { buildCsv, buildMarkdown } from "../reports";
@@ -12,6 +12,7 @@ import { eligibleItemsForCandidate, matchProjectCode } from "../../adapters/ai/j
 import { PlanvisionError } from "../../domain/errors";
 import { AnalysisTraceLogger, LoggerLike, persistAnalysisTrace } from "../../infrastructure/logger";
 import { normalizeProgressUpdate } from "./progress";
+import { buildAnalysisProvenance } from "../dossier/analysis-provenance";
 
 const execFileAsync = promisify(execFile);
 
@@ -609,6 +610,12 @@ async function runInspection(analysisId: string, inputPath: string, storage: Sto
     durationMs: Date.now() - startedAt,
     mode: options.layoutOnly ? "page-layout" : "candidate-detection",
     pages: inspection.pages.length,
+    identifiedPageCount: inspection.pages.length,
+    identifiedPages: inspection.pages.slice(0, 12).map((page) => ({
+      pageNumber: page.pageNumber,
+      sheetType: page.sheetType,
+      candidates: page.visionTiles?.length || 0
+    })),
     candidates: inspection.pages.reduce((total, page) => total + (page.visionTiles?.length || 0), 0),
     candidatesWithVisualVectors: inspection.pages.reduce((total, page) => total + (page.visionTiles || []).filter((tile) => (tile.visualMatches?.length || 0) > 0).length, 0),
     visualMatchOptions: inspection.pages.reduce((total, page) => total + (page.visionTiles || []).reduce((pageTotal, tile) => pageTotal + (tile.visualMatches?.length || 0), 0), 0),
@@ -705,6 +712,7 @@ async function prepareSymbolPhotoReferences(
 }
 
 export async function finalizeReports(id: string, repo: AnalysisRepository, storage: Storage, _catalog?: Catalog): Promise<void> {
+  const reportStartedAt = Date.now();
   const analysis = await repo.getAnalysis(id);
   if (!analysis) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
   const catalog = await repo.getCatalogForAnalysis(id);
@@ -720,10 +728,10 @@ export async function finalizeReports(id: string, repo: AnalysisRepository, stor
   await repo.replaceArtifacts(id, [
     { kind: "csv", path: csvPath, sha256: await storage.hashFile(csvPath) },
     { kind: "md", path: markdownPath, sha256: await storage.hashFile(markdownPath) }
-  ]);
+  ], { durationMs: Date.now() - reportStartedAt });
 }
 
-export async function runAnalysis(id: string, repo: AnalysisRepository, storage: Storage, catalog: Catalog, config: AppConfig, logger: LoggerLike): Promise<void> {
+export async function runAnalysis(id: string, repo: AnalysisRepository, storage: Storage, catalog: Catalog, config: AppConfig, logger: LoggerLike, executionAttempt = 0): Promise<void> {
     const trace = new AnalysisTraceLogger(logger, id);
   try {
     const analysis = await repo.getAnalysis(id);
@@ -733,7 +741,7 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
     const updateProgress = async (update: ProgressUpdate): Promise<void> => {
       // Normalize fractional page spans before they reach the integer DB column.
       const normalizedUpdate = normalizeProgressUpdate(update);
-      await repo.updateProgress(id, normalizedUpdate);
+      await repo.updateProgress(id, normalizedUpdate, executionAttempt);
       trace.info("analysis_progress", normalizedUpdate);
       await persistAnalysisTrace(trace, id, storage, logger);
     };
@@ -745,11 +753,58 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
     const usingMuse = !usingJev && config.muse.enabled && !museIssue;
     const usingAi = usingJev || usingMuse;
     const layoutMuse = usingAi && config.muse.enabled && !museIssue ? new MuseSparkProvider(config.muse) : undefined;
+    const provenance = buildAnalysisProvenance(config, catalog, {
+      usingJev,
+      usingMuse,
+      museForPageSegmentation: Boolean(layoutMuse),
+      museAvailableForCandidateDescription: Boolean(usingJev && layoutMuse)
+    });
+    await repo.recordAnalysisExecutionStarted(id, provenance, executionAttempt);
+    const executionMetrics: NonNullable<AnalysisProvenance["execution"]> = {
+      pagesInspected: 0,
+      layoutPagesSubmitted: 0,
+      layoutPagesSucceeded: 0,
+      layoutScopesApplied: 0,
+      layoutCandidatesPreservedOnUncertainty: 0,
+      candidatesDetected: 0,
+      candidatesSentToMuseDescription: 0,
+      candidatesDescribedByMuse: 0,
+      candidatesSentToMuseClassification: 0,
+      museDecisionsReturned: 0,
+      candidatesSentToMuseFallback: 0,
+      candidatesSentToJev: 0,
+      jevDecisionsReturned: 0,
+      findingsReturned: 0,
+      candidatesReturned: 0,
+      stageDurationsMs: {
+        pdfInspection: 0,
+        pageSegmentation: 0,
+        localDetection: 0,
+        museVisualDescription: 0,
+        jevClassification: 0,
+        museClassification: 0,
+        legacyVisualFallback: 0
+      },
+      stageFailures: {
+        pageSegmentation: 0,
+        jevClassification: 0,
+        museClassification: 0,
+        legacyVisualFallback: 0
+      }
+    };
+    trace.info("analysis_execution_provenance_recorded", {
+      decisionProvider: provenance.models.decisionProvider,
+      catalogVersion: provenance.catalog.version,
+      museForPageSegmentation: provenance.models.muse.usedForPageSegmentation,
+      jevModel: provenance.models.jev.model,
+      museModel: provenance.models.muse.model
+    });
     await updateProgress({
       status: "inspecting",
       stage: layoutMuse ? "Preparando páginas para identificar planta, legenda e informações" : "Lendo estrutura do PDF",
       percent: 15
     });
+    const inspectionStartedAt = Date.now();
     const inspection = await runInspection(
       id,
       inputPath,
@@ -760,12 +815,15 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
       () => persistAnalysisTrace(trace, id, storage, logger),
       { layoutOnly: Boolean(layoutMuse) }
     );
+    executionMetrics.stageDurationsMs!.pdfInspection! += Date.now() - inspectionStartedAt;
     const localSheetTypes = new Map(inspection.pages.map((page) => [page.pageNumber, page.sheetType]));
     await persistAnalysisTrace(trace, id, storage, logger);
     const warnings = [...inspection.warnings];
     let provider = inspection.provider || "baseline-vector-cv";
     if (layoutMuse) {
       const layoutPages = inspection.pages.filter((page) => page.layoutPreviewPath || page.previewPath);
+      const pageSegmentationStartedAt = Date.now();
+      executionMetrics.layoutPagesSubmitted = layoutPages.length;
       trace.info("muse_page_layout_stage_started", { pages: layoutPages.length, beforeCandidateClassification: true });
       await persistAnalysisTrace(trace, id, storage, logger);
       await updateProgress({ status: "detecting", stage: "Muse lendo as páginas inteiras e separando planta, legenda, detalhes e informações", percent: 34 });
@@ -774,6 +832,7 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
         await persistAnalysisTrace(trace, id, storage, logger);
         try {
           const layout = await layoutMuse.analyzePageLayout(page, trace);
+          executionMetrics.layoutPagesSucceeded += 1;
           page.layoutPageType = layout.pageType;
           page.layoutConfidence = layout.confidence;
           page.scopeRegions = layout.regions;
@@ -790,6 +849,7 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
           }
           const scope = applyPageLayoutScope(page);
           if (!scope.applied) {
+            executionMetrics.layoutCandidatesPreservedOnUncertainty += scope.before;
             warnings.push(`Muse não delimitou com confiança a área de planta da prancha ${page.pageNumber}; ${scope.before} candidato(s) local(is) foram preservados para conferência.`);
             trace.info("muse_page_layout_uncertain", {
               page: page.pageNumber,
@@ -800,6 +860,7 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
               candidatesPreserved: scope.before
             });
           } else {
+            executionMetrics.layoutScopesApplied += 1;
             trace.info("muse_page_layout_completed", {
               page: page.pageNumber,
               pageType: layout.pageType,
@@ -815,6 +876,8 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
             });
           }
         } catch (error) {
+          executionMetrics.stageFailures!.pageSegmentation! += 1;
+          executionMetrics.layoutCandidatesPreservedOnUncertainty += page.visionTiles?.length || 0;
           const message = error instanceof Error ? error.message : "erro desconhecido";
           warnings.push(`Muse não conseguiu delimitar a prancha ${page.pageNumber}; os candidatos locais foram preservados para conferência: ${message}`);
           page.scopeApplied = false;
@@ -826,6 +889,7 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
           : "áreas mantidas para conferência";
         await updateProgress({ status: "detecting", stage: `Muse delimitou a prancha ${page.pageNumber} · ${pageState}`, percent });
       }
+      executionMetrics.stageDurationsMs!.pageSegmentation! += Date.now() - pageSegmentationStartedAt;
     }
     if (layoutMuse) {
       const targets = planDetectionTargets(inspection.pages, localSheetTypes);
@@ -838,6 +902,7 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
       await persistAnalysisTrace(trace, id, storage, logger);
       if (targets.pageNumbers.length > 0) {
         await updateProgress({ status: "detecting", stage: `Detector local procurando símbolos em ${targets.pageNumbers.length} prancha(s) delimitada(s)`, percent: 43 });
+        const localDetectionStartedAt = Date.now();
         const detected = await runInspection(
           id,
           inputPath,
@@ -848,6 +913,7 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
           () => persistAnalysisTrace(trace, id, storage, logger),
           { pageNumbers: targets.pageNumbers, forcePlanPages: targets.forcePlanPages, artifactName: "layout-detection" }
         );
+        executionMetrics.stageDurationsMs!.localDetection! += Date.now() - localDetectionStartedAt;
         const detectedPages = new Map(detected.pages.map((page) => [page.pageNumber, page]));
         for (const page of inspection.pages) {
           const detectedPage = detectedPages.get(page.pageNumber);
@@ -873,6 +939,8 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
         provider = detected.provider || provider;
       }
     }
+    executionMetrics.pagesInspected = inspection.pages.length;
+    executionMetrics.candidatesDetected = inspection.pages.reduce((sum, page) => sum + (page.visionTiles?.length || 0), 0);
     inspection.findings = inspection.findings.filter((finding) => {
       const page = inspection.pages.find((entry) => entry.pageNumber === finding.pageNumber);
       if (!page?.scopeApplied) return true;
@@ -930,6 +998,7 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
       const resolvedCandidateIds = new Set<string>();
       const planPages = inspection.pages.filter((candidate) => candidate.sheetType === "plan" && candidate.previewPath);
       let reviewedOccurrenceExamples: HumanReviewedOccurrenceExample[] = [];
+      let reviewedRejectionExamples: Awaited<ReturnType<typeof repo.listHumanReviewedRejectionExamples>> = [];
       if (jev && config.jev?.useHumanReviewedExamples !== false) {
         try {
           reviewedOccurrenceExamples = await repo.listHumanReviewedOccurrenceExamples({
@@ -944,6 +1013,21 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
           });
         } catch (error) {
           trace.warn("human_review_examples_unavailable", {
+            message: error instanceof Error ? error.message : "erro desconhecido"
+          });
+        }
+        try {
+          reviewedRejectionExamples = await repo.listHumanReviewedRejectionExamples({
+            excludeAnalysisId: id,
+            limitPerReason: 2
+          });
+          trace.info("human_review_rejection_examples_loaded", {
+            examples: reviewedRejectionExamples.length,
+            reasons: [...new Set(reviewedRejectionExamples.map((example) => example.reason))],
+            source: "effective_explicit_discard_reasons"
+          });
+        } catch (error) {
+          trace.warn("human_review_rejection_examples_unavailable", {
             message: error instanceof Error ? error.message : "erro desconhecido"
           });
         }
@@ -992,6 +1076,7 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
           await updateProgress({ status: "detecting", stage, percent });
         };
         if (museDescriptionEnabled && jev && muse) {
+          executionMetrics.candidatesSentToMuseDescription += pageEligibleTiles.length;
           await updateProgress({
             status: "detecting",
             stage: `Muse descrevendo forma global, aparência e detalhes de ${pageEligibleTiles.length} candidato(s) na prancha ${page.pageNumber}`,
@@ -1012,6 +1097,8 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
             const percent = Math.floor(pageStartPercent + descriptionProgress * museProgressSpan);
             await updateProgress({ status: "detecting", stage, percent });
           });
+          executionMetrics.stageDurationsMs!.museVisualDescription! += Date.now() - descriptionStartedAt;
+          executionMetrics.candidatesDescribedByMuse += visualProfiles.size;
           for (const tile of pageEligibleTiles) {
             const profile = visualProfiles.get(tile.id);
             if (profile) tile.visualProfile = profile;
@@ -1032,10 +1119,14 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
           percent: jevPageStartPercent
         });
         if (jev && pageEligibleTiles.length === 0) {
-          await jev.detect(page, decisionItems, trace, () => persistAnalysisTrace(trace, id, storage, logger), resolvedCandidateIds, onJevProgress, reviewedOccurrenceExamples);
+          const jevEmptyPageStartedAt = Date.now();
+          await jev.detect(page, decisionItems, trace, () => persistAnalysisTrace(trace, id, storage, logger), resolvedCandidateIds, onJevProgress, reviewedOccurrenceExamples, reviewedRejectionExamples);
+          executionMetrics.stageDurationsMs!.jevClassification! += Date.now() - jevEmptyPageStartedAt;
           await updateProgress({ status: "detecting", stage: `Prancha ${page.pageNumber} concluída`, percent: 45 + Math.floor(((pageIndex + 1) / Math.max(1, planPages.length)) * 30) });
           continue;
         }
+        if (jev) executionMetrics.candidatesSentToJev += pageEligibleTiles.length;
+        else executionMetrics.candidatesSentToMuseClassification += page.visionTiles?.length || 0;
         if (jev) jevWasInvoked = true;
         const pageStartedAt = Date.now();
         const providerName = usingJev ? "jev" : "muse";
@@ -1045,8 +1136,10 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
         let pageFailed = false;
         try {
           pageFindings = jev
-            ? await jev.detect(page, decisionItems, trace, () => persistAnalysisTrace(trace, id, storage, logger), resolvedCandidateIds, onJevProgress, reviewedOccurrenceExamples)
+            ? await jev.detect(page, decisionItems, trace, () => persistAnalysisTrace(trace, id, storage, logger), resolvedCandidateIds, onJevProgress, reviewedOccurrenceExamples, reviewedRejectionExamples)
             : await muse!.detect(page, decisionItems, references, trace, () => persistAnalysisTrace(trace, id, storage, logger), resolvedCandidateIds);
+          if (jev) executionMetrics.jevDecisionsReturned += pageFindings.length;
+          else executionMetrics.museDecisionsReturned += pageFindings.length;
           modelFindings.push(...pageFindings);
           trace.info(`${providerName}_page_completed`, {
             page: page.pageNumber,
@@ -1057,11 +1150,14 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
           await persistAnalysisTrace(trace, id, storage, logger);
         } catch (error) {
           pageFailed = true;
+          if (jev) executionMetrics.stageFailures!.jevClassification! += 1;
+          else executionMetrics.stageFailures!.museClassification! += 1;
           const message = error instanceof Error ? error.message : "erro desconhecido";
           warnings.push(`${usingJev ? "Jev" : "Muse Spark 1.3"} não respondeu na prancha ${page.pageNumber}: ${message}`);
           trace.warn(`${providerName}_page_failed`, { page: page.pageNumber, message });
           await persistAnalysisTrace(trace, id, storage, logger);
         }
+        executionMetrics.stageDurationsMs![jev ? "jevClassification" : "museClassification"]! += Date.now() - pageStartedAt;
 
         if (jev && muse) {
           const jevByCandidate = new Map(pageFindings.map((candidate) => [candidate.candidateId, candidate] as const));
@@ -1074,6 +1170,7 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
             return !decision || (!decision.itemId && !tile.visualProfile);
           });
           if (fallbackTiles.length > 0) {
+            executionMetrics.candidatesSentToMuseFallback += fallbackTiles.length;
             trace.info("muse_legacy_fallback_started", {
               page: page.pageNumber,
               requested: fallbackTiles.length,
@@ -1086,6 +1183,7 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
               stage: `Muse aplicando o formato visual anterior como fallback a ${fallbackTiles.length} candidato(s) sem decisão utilizável do Jev`,
               percent: Math.min(79, 45 + Math.floor(((pageIndex + 0.9) / Math.max(1, planPages.length)) * 30))
             });
+            const fallbackStartedAt = Date.now();
             try {
               const fallbackPage = { ...page, visionTiles: fallbackTiles };
               const legacySuggestions = await muse.detect(
@@ -1107,10 +1205,13 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
               });
               await persistAnalysisTrace(trace, id, storage, logger);
             } catch (fallbackError) {
+              executionMetrics.stageFailures!.legacyVisualFallback! += 1;
               const fallbackMessage = fallbackError instanceof Error ? fallbackError.message : "erro desconhecido";
               warnings.push(`O fallback visual anterior do Muse falhou na prancha ${page.pageNumber}: ${fallbackMessage}`);
               trace.warn("muse_legacy_fallback_failed", { page: page.pageNumber, requested: fallbackTiles.length, message: fallbackMessage });
               await persistAnalysisTrace(trace, id, storage, logger);
+            } finally {
+              executionMetrics.stageDurationsMs!.legacyVisualFallback! += Date.now() - fallbackStartedAt;
             }
           }
         }
@@ -1148,10 +1249,13 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
       unclassified: unclassifiedCandidates,
       findings: findings.length
     });
-    const output: PipelineOutput = { pages: inspection.pages, findings, candidates, activeItemIds: inspection.activeItemIds, warnings: [...new Set(warnings)], provider };
+    executionMetrics.findingsReturned = findings.length;
+    executionMetrics.candidatesReturned = candidates.length;
+    const completedProvenance: AnalysisProvenance = { ...provenance, execution: executionMetrics };
+    const output: PipelineOutput = { pages: inspection.pages, findings, candidates, activeItemIds: inspection.activeItemIds, warnings: [...new Set(warnings)], provider, provenance: completedProvenance };
     trace.info("pipeline_output_saving_started", { pages: output.pages.length, findings: output.findings.length, candidates: output.candidates?.length || 0 });
     await persistAnalysisTrace(trace, id, storage, logger);
-    await repo.savePipelineOutput(id, output);
+    await repo.savePipelineOutput(id, output, executionAttempt);
     trace.info("pipeline_output_saved", { pages: output.pages.length, findings: output.findings.length, candidates: output.candidates?.length || 0 });
     await persistAnalysisTrace(trace, id, storage, logger);
     trace.info("reports_generation_started");
@@ -1162,8 +1266,9 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
   } catch (error) {
     const code = error instanceof PlanvisionError ? error.code : "ANALYSIS_FAILED";
     const message = error instanceof Error ? error.message : "Falha desconhecida durante a análise";
-    await repo.failAnalysis(id, code, message);
-    trace.error("analysis_failed", { code, message });
+    const markedFailed = await repo.failAnalysis(id, code, message, executionAttempt);
+    if (markedFailed) trace.error("analysis_failed", { code, message, executionAttempt });
+    else trace.warn("analysis_failure_ignored_superseded_attempt", { code, executionAttempt });
   } finally {
     await persistAnalysisTrace(trace, id, storage, logger);
   }

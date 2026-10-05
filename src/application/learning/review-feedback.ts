@@ -4,7 +4,8 @@ import {
   ReviewFeedbackFeatures,
   ReviewFeedbackLabel,
   ReviewFeedbackTarget,
-  ReviewSnapshot
+  ReviewSnapshot,
+  DiscardReasonCode
 } from "../../domain/types";
 import { describeCandidateObservation } from "../../domain/candidate-observation";
 
@@ -43,6 +44,8 @@ export function buildReviewFeedbackDraft(input: {
   before: ReviewSnapshot;
   after: ReviewSnapshot;
   pageNumbersBySheetId?: Map<string, number>;
+  discardReasonCode?: DiscardReasonCode;
+  discardReasonNote?: string;
 }): ReviewFeedbackDraft | undefined {
   const { action, before, after } = input;
   const beforeFinding = input.targetType === "finding"
@@ -92,6 +95,8 @@ export function buildReviewFeedbackDraft(input: {
     proposedItemId: beforeItemId,
     confirmedItemId: negative ? undefined : afterItemId,
     rejectedItemId: negative ? beforeItemId : undefined,
+    discardReasonCode: negative ? input.discardReasonCode : undefined,
+    discardReasonNote: negative ? input.discardReasonNote?.trim() || undefined : undefined,
     proposedBbox: beforeBbox,
     correctedBbox: afterBbox,
     features: {

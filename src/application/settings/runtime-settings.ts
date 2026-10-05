@@ -5,7 +5,7 @@ import { decryptSettingSecret } from "../../infrastructure/settings-crypto";
 
 export type RuntimeSettingKind = "boolean" | "text" | "secret" | "select" | "integer" | "range";
 export type RuntimeSettingDefinition = {
-  key: string; envName: string; group: "analysis" | "jev" | "muse"; label: string; description: string;
+  key: string; envName: string; group: "analysis" | "jev" | "muse" | "auth"; label: string; description: string;
   kind: RuntimeSettingKind; min?: number; max?: number; step?: number; options?: string[]; allowCustom?: boolean;
 };
 
@@ -27,7 +27,11 @@ export const runtimeSettingDefinitions: RuntimeSettingDefinition[] = [
   { key: "MUSE_ENABLED", envName: "MUSE_ENABLED", group: "muse", label: "Usar Muse para leitura visual", description: "Ativa a leitura de imagens e recortes pelo Muse.", kind: "boolean" },
   { key: "MUSE_API_KEY", envName: "MUSE_API_KEY", group: "muse", label: "Chave da API Muse", description: "Criptografada no banco; nunca volta visível pela API.", kind: "secret" },
   { key: "MUSE_MODEL", envName: "MUSE_MODEL", group: "muse", label: "Modelo Muse", description: "Identificador do modelo de leitura visual.", kind: "select", options: ["muse-spark-1.3"], allowCustom: true },
-  { key: "MUSE_BASE_URL", envName: "MUSE_BASE_URL", group: "muse", label: "URL base Muse", description: "URL HTTP ou HTTPS da API visual.", kind: "text" }
+  { key: "MUSE_BASE_URL", envName: "MUSE_BASE_URL", group: "muse", label: "URL base Muse", description: "URL HTTP ou HTTPS da API visual.", kind: "text" },
+  { key: "AUTH_CHALLENGE_SECRET", envName: "AUTH_CHALLENGE_SECRET", group: "auth", label: "Segredo dos códigos de acesso", description: "Criptografado no banco; assina códigos e limites contra tentativas.", kind: "secret" },
+  { key: "AUTH_EMAIL_API_URL", envName: "AUTH_EMAIL_API_URL", group: "auth", label: "Endpoint de envio de e-mail", description: "API compatível com o formato de envio Resend. Novos códigos usam este endpoint.", kind: "text" },
+  { key: "AUTH_EMAIL_API_KEY", envName: "AUTH_EMAIL_API_KEY", group: "auth", label: "Chave da API de e-mail", description: "Criptografada no banco; nunca volta visível pela API.", kind: "secret" },
+  { key: "AUTH_EMAIL_FROM", envName: "AUTH_EMAIL_FROM", group: "auth", label: "Remetente dos códigos", description: "Endereço verificado pelo provedor, por exemplo PlanVision <acesso@seudominio.com.br>.", kind: "text" }
 ];
 
 export type RuntimeSettingView = RuntimeSettingDefinition & {
@@ -61,11 +65,12 @@ export function validateRuntimeSettingValue(key: string, value: unknown): string
   const text = value.trim();
   if (definition.kind === "secret" && !text) throw new PlanvisionError("INVALID_RUNTIME_SETTING", `${definition.label}: informe uma chave`, 400);
   if (definition.kind === "select" && !definition.allowCustom && !definition.options?.includes(text)) throw new PlanvisionError("INVALID_RUNTIME_SETTING", `${definition.label}: opção inválida`, 400);
-  if (key === "JEV_ENDPOINT" || key === "MUSE_BASE_URL") {
+  if (key === "JEV_ENDPOINT" || key === "MUSE_BASE_URL" || key === "AUTH_EMAIL_API_URL") {
     let url: URL;
     try { url = new URL(text); } catch { throw new PlanvisionError("INVALID_RUNTIME_SETTING", `${definition.label}: URL inválida`, 400); }
     if (key === "JEV_ENDPOINT" && url.protocol !== "https:") throw new PlanvisionError("INVALID_RUNTIME_SETTING", "O endpoint Jev precisa usar HTTPS", 400);
     if (key === "MUSE_BASE_URL" && url.protocol !== "https:" && url.protocol !== "http:") throw new PlanvisionError("INVALID_RUNTIME_SETTING", "A URL do Muse precisa usar HTTP ou HTTPS", 400);
+    if (key === "AUTH_EMAIL_API_URL" && url.protocol !== "https:") throw new PlanvisionError("INVALID_RUNTIME_SETTING", "O endpoint de envio de e-mail precisa usar HTTPS", 400);
   }
   return text;
 }
@@ -90,12 +95,21 @@ function configValue(config: AppConfig, key: string): string | number | boolean 
     case "MUSE_API_KEY": return config.muse.apiKey;
     case "MUSE_MODEL": return config.muse.model;
     case "MUSE_BASE_URL": return config.muse.baseUrl;
+    case "AUTH_CHALLENGE_SECRET": return config.emailAuth?.challengeSecret;
+    case "AUTH_EMAIL_API_URL": return config.emailAuth?.apiUrl;
+    case "AUTH_EMAIL_API_KEY": return config.emailAuth?.apiKey;
+    case "AUTH_EMAIL_FROM": return config.emailAuth?.from;
     default: return undefined;
   }
 }
 
 function withValue(config: AppConfig, key: string, value: string | number | boolean | undefined): AppConfig {
-  const next: AppConfig = { ...config, jev: config.jev ? { ...config.jev } : undefined, muse: { ...config.muse } };
+  const next: AppConfig = {
+    ...config,
+    jev: config.jev ? { ...config.jev } : undefined,
+    muse: { ...config.muse },
+    emailAuth: config.emailAuth ? { ...config.emailAuth } : { apiUrl: "https://api.resend.com/emails" }
+  };
   switch (key) {
     case "ANALYSIS_TIMEOUT_MS": next.analysisTimeoutMs = value as number; return next;
     case "MAX_PAGES": next.maxPages = value as number; return next;
@@ -118,6 +132,10 @@ function withValue(config: AppConfig, key: string, value: string | number | bool
     case "MUSE_API_KEY": next.muse.apiKey = value as string | undefined; break;
     case "MUSE_MODEL": next.muse.model = value as string; break;
     case "MUSE_BASE_URL": next.muse.baseUrl = value as string; break;
+    case "AUTH_CHALLENGE_SECRET": next.emailAuth.challengeSecret = value as string | undefined; break;
+    case "AUTH_EMAIL_API_URL": next.emailAuth.apiUrl = value as string; break;
+    case "AUTH_EMAIL_API_KEY": next.emailAuth.apiKey = value as string | undefined; break;
+    case "AUTH_EMAIL_FROM": next.emailAuth.from = value as string; break;
   }
   return next;
 }

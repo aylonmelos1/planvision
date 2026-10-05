@@ -99,6 +99,7 @@ body { margin:0; color:var(--ink); background:#f4f7fb; font:14px/1.5 Inter,ui-sa
 }
 
 /* Runtime configuration administration */
+.page-loading { max-width:960px; margin:34px auto; padding:18px 20px; border:1px solid var(--line); border-radius:12px; background:#fff; color:var(--soft); font-size:14px; }
 .settings-shell { max-width:960px; }
 .settings-heading { align-items:flex-end; }
 .settings-groups { display:grid; gap:18px; }

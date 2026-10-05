@@ -2,7 +2,6 @@
   "use strict";
   const $ = (id) => document.getElementById(id);
   const state = { items: [], editing: null, wizardStep: 0, imageDraft: null, imageDraftRequestId: 0 };
-  const loginView = $("login-view");
   const adminView = $("admin-view");
 
   function escapeHtml(value) {
@@ -23,23 +22,25 @@
     const contentType = response.headers.get("content-type") || "";
     const payload = contentType.includes("application/json") ? await response.json() : await response.text();
     if (!response.ok) {
-      if (response.status === 401 && url !== "/api/v1/admin/session") showLogin();
-      if (payload?.error?.code === "ADMIN_AUTH_NOT_CONFIGURED") $("login-setup-help").hidden = false;
+      if (response.status === 401) goToLogin();
       throw new Error(payload?.error?.message || "Não foi possível concluir a operação");
     }
     return payload;
   }
 
-  function showLogin() {
-    loginView.hidden = false;
-    adminView.hidden = true;
-    $("logout-button").hidden = true;
+  function goToLogin() {
+    const next = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    window.location.replace(`/login?next=${encodeURIComponent(next)}`);
   }
 
   function showAdmin() {
-    loginView.hidden = true;
+    $("session-loading").hidden = true;
     adminView.hidden = false;
     $("logout-button").hidden = false;
+  }
+
+  function canReadLibrary(principal) {
+    return Boolean(principal?.superadmin || principal?.permissions?.some((grant) => grant.permission === "library.read" || grant.permission === "library.write"));
   }
 
   function aliasesFromField() {
@@ -316,20 +317,6 @@
     $("versions-dialog").showModal();
   }
 
-  $("login-form").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    $("login-error").hidden = true;
-    try {
-      await api("/api/v1/admin/session", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: $("admin-password").value }) });
-      $("admin-password").value = "";
-      showAdmin();
-      await loadItems();
-    } catch (error) {
-      $("login-error").textContent = error.message;
-      $("login-error").hidden = false;
-    }
-  });
-
   $("create-item").addEventListener("click", () => {
     resetEditor();
     $("editor-kicker").textContent = "NOVO SÍMBOLO";
@@ -480,12 +467,15 @@
   $("show-inactive").addEventListener("change", () => loadItems().catch((error) => toast(error.message, true)));
   $("close-versions").addEventListener("click", () => $("versions-dialog").close());
   $("logout-button").addEventListener("click", async () => {
-    try { await api("/api/v1/admin/session", { method: "DELETE" }); } catch { /* a session may have expired already */ }
-    showLogin();
+    try { await api("/api/v1/auth/session", { method: "DELETE" }); } catch { /* a session may have expired already */ }
+    window.location.replace("/");
   });
 
-  api("/api/v1/admin/session").then(async () => { showAdmin(); await loadItems(); }).catch((error) => {
-    showLogin();
-    if (error.message.includes("ADMIN_PASSWORD")) $("login-setup-help").hidden = false;
+  api("/api/v1/auth/session").then(async ({ principal }) => {
+    if (!canReadLibrary(principal)) { window.location.replace("/app/"); return; }
+    showAdmin();
+    await loadItems();
+  }).catch(() => {
+    goToLogin();
   });
 })();

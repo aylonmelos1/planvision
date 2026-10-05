@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#102a43">
+    <link rel="icon" href="data:,">
+    <title>Acessos — PlanVision</title>
+    <link rel="stylesheet" href="/access.css">
+    <script defer src="/access.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="PlanVision início"><span class="brand-mark">⌁</span><span><strong>PlanVision</strong><small>Gestão de acesso</small></span></a>
+      <nav class="top-actions" aria-label="Navegação administrativa">
+        <a id="library-link" href="/admin.html" hidden>Biblioteca</a>
+        <a id="settings-link" href="/settings.html" hidden>Configurações de IA</a>
+        <a href="/">← Voltar à análise</a>
+        <button id="logout-button" type="button" hidden>Sair da sessão</button>
+      </nav>
+    </header>
+
+    <main class="page-shell">
+      <p id="session-loading" class="session-loading" role="status">Verificando sua sessão…</p>
+      <section id="access-view" hidden>
+        <div class="page-heading">
+          <div><p class="eyebrow">SESSÃO ADMINISTRATIVA</p><h1>Usuários e permissões</h1><p>Crie contas na sua hierarquia e delegue apenas os acessos autorizados. Cada alteração fica registrada.</p></div>
+          <div class="signed-in"><span id="current-user"></span><span id="current-role" class="role-pill"></span><span id="session-expiry" class="session-expiry"></span></div>
+        </div>
+
+        <div id="page-error" class="notice error-notice" role="alert" hidden></div>
+        <div id="page-status" class="notice success-notice" role="status" hidden></div>
+
+        <section class="panel profile-panel" aria-labelledby="profile-heading">
+          <div class="profile-summary">
+            <div class="profile-avatar" id="profile-initials" aria-hidden="true">PV</div>
+            <div class="profile-identity"><p class="eyebrow">MINHA CONTA</p><h2 id="profile-heading">Perfil e acessos</h2><p id="profile-description" class="panel-intro"></p></div>
+          </div>
+          <div class="profile-facts"><div><span>Nome</span><strong id="profile-name"></strong></div><div><span>Usuário</span><strong id="profile-username"></strong></div><div><span>Hierarquia</span><strong id="profile-manager"></strong></div></div>
+          <div class="profile-settings-grid">
+            <form id="profile-form" class="profile-settings-form">
+              <h3>Dados do perfil</h3>
+              <label for="profile-display-name">Nome de exibição<input id="profile-display-name" maxlength="120" autocomplete="name" required></label>
+              <button id="profile-save" class="quiet-button" type="submit">Salvar nome</button>
+            </form>
+            <form id="password-form" class="profile-settings-form">
+              <h3>Alterar senha</h3>
+              <label for="password-current">Senha atual<input id="password-current" type="password" maxlength="200" autocomplete="current-password" required></label>
+              <label for="password-new">Nova senha<input id="password-new" type="password" minlength="12" maxlength="200" autocomplete="new-password" required><small>Use pelo menos 12 caracteres. As outras sessões serão encerradas.</small></label>
+              <label for="password-confirm">Confirmar nova senha<input id="password-confirm" type="password" minlength="12" maxlength="200" autocomplete="new-password" required></label>
+              <button id="password-save" class="quiet-button" type="submit">Atualizar senha</button>
+            </form>
+          </div>
+          <p id="profile-settings-status" class="profile-settings-status" role="status" hidden></p>
+          <div class="profile-permissions"><div><h3>Acessos efetivos</h3><p class="panel-intro">Inclui permissões herdadas por este perfil.</p></div><div id="my-permissions" class="my-permissions"></div></div>
+        </section>
+
+        <div class="access-layout" data-access-management hidden>
+          <section class="panel users-panel" aria-labelledby="users-heading">
+            <div class="panel-heading">
+              <div><p class="eyebrow">CONTAS DA SUA HIERARQUIA</p><h2 id="users-heading">Usuários subordinados <span id="user-count" class="count-badge">0</span></h2></div>
+              <button id="show-create" class="primary-button" type="button">+ Criar usuário</button>
+            </div>
+
+            <form id="create-form" class="create-form" hidden>
+              <div class="create-heading"><div><h3>Novo usuário</h3><p>Escolha o acesso inicial. Senhas precisam ter pelo menos 12 caracteres; o primeiro código confirma o e-mail.</p></div><button id="cancel-create" class="quiet-button" type="button">Cancelar</button></div>
+              <div class="create-grid">
+                <label>Nome de exibição<input id="new-display-name" name="displayName" maxlength="120" required autocomplete="name"></label>
+                <label>Usuário<input id="new-username" name="username" minlength="2" maxlength="80" required autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+                <label>E-mail para confirmação em duas etapas<input id="new-email" name="email" type="email" maxlength="254" required autocomplete="email"><small>O usuário confirmará o endereço ao receber o primeiro código.</small></label>
+                <label>Senha inicial<input id="new-password" name="password" type="password" minlength="12" maxlength="200" required autocomplete="new-password"><small>A senha não será exibida novamente.</small></label>
+              </div>
+              <fieldset id="initial-permissions" class="initial-permissions"><legend>Acessos iniciais</legend><p class="field-hint">Conceda apenas permissões que você pode delegar. Os acessos podem ser alterados depois.</p><div id="initial-permission-list" class="initial-permission-list"></div></fieldset>
+              <p id="create-error" class="error-message" role="alert" hidden></p>
+              <div class="form-actions"><span id="create-progress" class="field-hint" aria-live="polite"></span><button id="create-submit" class="primary-button" type="submit">Criar conta</button></div>
+            </form>
+
+            <section id="registration-review" class="registration-review" aria-labelledby="registration-review-heading" hidden>
+              <div class="panel-heading"><div><p class="eyebrow">CADASTROS PÚBLICOS</p><h3 id="registration-review-heading">Aguardando aprovação <span id="registration-count" class="count-badge">0</span></h3><p class="panel-intro">Revise cada pedido, escolha um gestor e conceda somente os acessos necessários.</p></div><button id="refresh-registrations" class="quiet-button" type="button">Atualizar</button></div>
+              <p id="registrations-loading" class="loading-line" role="status" hidden>Carregando cadastros…</p>
+              <div id="registration-list" class="registration-list" aria-live="polite"></div>
+              <p id="registrations-empty" class="empty-inline" hidden>Nenhum cadastro aguardando aprovação.</p>
+            </section>
+
+            <div class="user-tools"><label for="user-search">Buscar usuário<input id="user-search" type="search" placeholder="Nome, usuário ou e-mail" autocomplete="off"></label><label for="user-status-filter">Situação<select id="user-status-filter"><option value="all">Todas</option><option value="active">Ativos</option><option value="inactive">Desativados</option></select></label></div>
+            <p id="users-loading" class="loading-line" role="status" hidden>Carregando usuários…</p>
+            <div id="users-list" class="users-list" aria-live="polite"></div>
+            <div id="users-empty" class="empty-state" hidden><span aria-hidden="true">♙</span><strong id="users-empty-title">Nenhum usuário subordinado</strong><p id="users-empty-copy">Crie uma conta para começar a delegar acessos.</p></div>
+          </section>
+
+          <aside class="panel permissions-panel" aria-labelledby="permissions-heading">
+            <p class="eyebrow">MATRIZ DE ACESSO</p>
+            <h2 id="permissions-heading">Permissões disponíveis</h2>
+            <p class="panel-intro">Permissões marcadas como delegáveis podem ser repassadas a usuários subordinados. A API valida cada alteração conforme sua própria alçada.</p>
+          <div id="permission-catalog" class="permission-catalog" aria-live="polite"></div>
+            <p id="permissions-empty" class="muted" hidden>O catálogo de permissões não está disponível para esta conta.</p>
+          </aside>
+        </div>
+
+        <section class="panel audit-panel" data-access-management hidden aria-labelledby="audit-heading">
+          <div class="panel-heading"><div><p class="eyebrow">RASTREABILIDADE</p><h2 id="audit-heading">Alterações de acesso</h2><p class="panel-intro">Registro recente de criação de contas, mudanças de permissões e ativações.</p></div><button id="refresh-audit" class="quiet-button" type="button">Atualizar histórico</button></div>
+          <p id="audit-loading" class="loading-line" role="status" hidden>Carregando alterações…</p>
+          <div id="audit-list" class="audit-list" aria-live="polite"></div>
+          <p id="audit-empty" class="empty-inline" hidden>Nenhuma alteração de acesso foi registrada.</p>
+        </section>
+      </section>
+    </main>
+
+    <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-title">
+      <form method="dialog"><p class="eyebrow">CONFIRMAÇÃO</p><h2 id="confirm-title">Confirmar alteração</h2><p id="confirm-copy"></p><div class="dialog-actions"><button id="confirm-cancel" class="quiet-button" value="cancel">Cancelar</button><button id="confirm-accept" class="danger-button" value="confirm">Confirmar</button></div></form>
+    </dialog>
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  </body>
+</html>

@@ -7,23 +7,19 @@
     const response = await fetch(url, { ...options, credentials: "same-origin", headers: { "Content-Type": "application/json", ...(options.headers || {}) } });
     const payload = response.headers.get("content-type")?.includes("application/json") ? await response.json() : {};
     if (!response.ok) {
-      if (response.status === 401 && url !== "/api/v1/admin/session") showLogin();
-      if (payload?.error?.code === "ADMIN_AUTH_NOT_CONFIGURED") $("login-setup-help").hidden = false;
+      if (response.status === 401) goToLogin();
       throw new Error(payload?.error?.message || "Não foi possível concluir a operação");
     }
     return payload;
   }
 
-  function showLogin(error = "") {
-    $("login-view").hidden = false;
-    $("settings-view").hidden = true;
-    $("logout-button").hidden = true;
-    $("login-error").textContent = error;
-    $("login-error").hidden = !error;
+  function goToLogin() {
+    const next = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    window.location.replace(`/login?next=${encodeURIComponent(next)}`);
   }
 
   function showSettings() {
-    $("login-view").hidden = true;
+    $("session-loading").hidden = true;
     $("settings-view").hidden = false;
     $("logout-button").hidden = false;
   }
@@ -174,7 +170,8 @@
     for (const [groupId, title, description] of [
       ["analysis", "Análise de plantas", "Limites e resolução da leitura local de PDFs."],
       ["jev", "Jev", "Classificação de candidatos e parâmetros de confiança."],
-      ["muse", "Muse", "Leitura visual de imagens e sugestões de cadastro."]
+      ["muse", "Muse", "Leitura visual de imagens e sugestões de cadastro."],
+      ["auth", "Acesso e e-mail", "Segredo dos códigos e provedor usado para login, cadastro e confirmação de e-mail."]
     ]) {
       const group = document.createElement("section");
       group.className = "settings-group";
@@ -218,7 +215,6 @@
       renderSettings(await api("/api/v1/admin/settings"));
       showSettings();
     } catch (error) {
-      if (!$("login-view").hidden) return;
       $("settings-error").textContent = error.message;
       $("settings-error").hidden = false;
     }
@@ -262,20 +258,15 @@
     }
   }
 
-  $("login-form").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    $("login-error").hidden = true;
-    try {
-      await api("/api/v1/admin/session", { method: "POST", body: JSON.stringify({ password: $("admin-password").value }) });
-      $("admin-password").value = "";
-      await loadSettings();
-    } catch (error) { showLogin(error.message); }
-  });
   $("save-settings").addEventListener("click", saveSettings);
   $("logout-button").addEventListener("click", async () => {
-    await api("/api/v1/admin/session", { method: "DELETE" }).catch(() => undefined);
-    showLogin();
+    await api("/api/v1/auth/session", { method: "DELETE" }).catch(() => undefined);
+    window.location.replace("/");
   });
 
-  api("/api/v1/admin/session").then(loadSettings).catch((error) => showLogin(error.message === "Entre na sessão administrativa para continuar" ? "" : error.message));
+  api("/api/v1/auth/session").then(({ principal }) => {
+    const canManageSettings = Boolean(principal?.superadmin || principal?.permissions?.some((grant) => grant.permission === "admin.settings"));
+    if (!canManageSettings) { window.location.replace("/app/"); return; }
+    return loadSettings();
+  }).catch(() => goToLogin());
 })();

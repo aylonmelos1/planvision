@@ -10,14 +10,32 @@ import { Storage } from "../infrastructure/storage";
 import { AnalysisRepository, Catalog } from "../domain/types";
 import { createLogger } from "../infrastructure/logger";
 import { loadRuntimeConfig } from "../application/settings/runtime-settings";
+import { AccessControlService } from "../application/access-control";
+import { PostgresAccessControlRepository } from "../infrastructure/persistence/postgres-access-control";
+import { assertRuntimeIdentityRequirements } from "./runtime-requirements";
+import { EmailAuthenticationService } from "../application/email-authentication";
+import { HttpEmailCodeSender } from "../infrastructure/email-code-sender";
 
 async function main(): Promise<void> {
+  assertRuntimeIdentityRequirements({
+    nodeEnvironment: process.env.NODE_ENV,
+    databaseConfigured: Boolean(config.databaseUrl),
+    bootstrapAdminConfigured: Boolean(config.adminPassword),
+    bootstrapAdminPasswordLength: config.adminPassword?.length,
+    bootstrapAdminEmailConfigured: Boolean(config.adminEmail),
+    emailChallengeSecretConfigured: Boolean(config.emailAuth?.challengeSecret && Buffer.byteLength(config.emailAuth.challengeSecret, "utf8") >= 32),
+    emailDeliveryConfigured: Boolean(config.emailAuth?.apiKey && config.emailAuth.from),
+    host: config.host,
+    singleUserPasswordConfigured: Boolean(config.singleUserPassword)
+  });
   const logger = createLogger("planvision");
   const catalog: Catalog = await loadCatalog(config.catalogPath);
   const storage = new Storage(config.storageRoot);
   await storage.init();
 
   let repo: AnalysisRepository;
+  let accessControl: AccessControlService | undefined;
+  let emailAuthentication: EmailAuthenticationService | undefined;
   let closeRepository = async (): Promise<void> => undefined;
   if (config.databaseUrl) {
     await ensurePostgresDatabase(config.databaseUrl, config.postgresAdminDatabase);
@@ -25,6 +43,19 @@ async function main(): Promise<void> {
     const postgres = new PostgresRepository(pool, catalog);
     await postgres.initialize();
     repo = postgres;
+    const accessRepository = new PostgresAccessControlRepository(pool);
+    accessControl = new AccessControlService(accessRepository);
+    emailAuthentication = new EmailAuthenticationService(
+      accessRepository,
+      new HttpEmailCodeSender(config.emailAuth || {}),
+      config.emailAuth?.challengeSecret
+    );
+    if (config.adminPassword) {
+      await accessControl.bootstrapSuperadmin(config.adminUsername, config.adminPassword, config.adminEmail);
+      logger.info("access_control_ready");
+    } else {
+      logger.warn("access_control_bootstrap_missing", "Defina ADMIN_PASSWORD para criar o primeiro administrador do banco");
+    }
     closeRepository = () => postgres.close();
     logger.info("database_ready");
   } else {
@@ -35,7 +66,7 @@ async function main(): Promise<void> {
   const getRuntimeConfig = () => loadRuntimeConfig(config, repo, config.settingsEncryptionKey);
   await getRuntimeConfig();
   const dispatcher = await createDispatcher(repo, storage, catalog, config, logger, getRuntimeConfig);
-  const app = createApp({ repo, storage, catalog, enqueue: dispatcher.enqueue, logger, singleUserPassword: config.singleUserPassword, adminPassword: config.adminPassword, maxUploadBytes: config.maxUploadBytes, muse: config.muse, runtimeConfig: config, getRuntimeConfig, databaseSettingsEnabled: Boolean(config.databaseUrl) });
+  const app = createApp({ repo, storage, catalog, enqueue: dispatcher.enqueue, prepareRetry: dispatcher.prepareRetry, logger, singleUserPassword: config.singleUserPassword, adminPassword: config.adminPassword, adminUsername: config.adminUsername, accessControl, emailAuthentication, maxUploadBytes: config.maxUploadBytes, muse: config.muse, runtimeConfig: config, getRuntimeConfig, databaseSettingsEnabled: Boolean(config.databaseUrl) });
   const server = app.listen(config.port, config.host, () => logger.info("server_ready", { address: `http://${config.host}:${config.port}` }));
 
   const shutdown = async (): Promise<void> => {

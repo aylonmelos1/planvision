@@ -8,7 +8,10 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/src/runtime/server.js",
     "worker": "tsx src/runtime/worker.ts",
+    "admin:recover": "tsx src/runtime/recover-superadmin.ts",
+    "mcp": "tsx src/runtime/mcp-server.ts",
     "analyze": "tsx src/runtime/analyze.ts",
+    "evaluate:references": "tsx src/runtime/evaluate-references.ts",
     "muse:check": "tsx src/runtime/muse-check.ts",
     "db:ensure": "tsx src/runtime/ensure-database.ts",
     "db:migrate": "tsx src/runtime/migrate.ts",
@@ -16,6 +19,8 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@modelcontextprotocol/server": "^2.3.1",
+    "bcryptjs": "^3.0.3",
     "bullmq": "^5.58.5",
     "dotenv": "^17.2.1",
     "express": "^5.1.0",

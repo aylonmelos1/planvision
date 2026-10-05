@@ -1,5 +1,5 @@
 import { describeCandidateObservation } from "./candidate-observation";
-import { HumanReviewedOccurrenceExample, ReviewFeedbackEvent } from "./types";
+import { HumanReviewedOccurrenceExample, HumanReviewedRejectionExample, ReviewFeedbackEvent } from "./types";
 
 const positiveLabels = new Set<HumanReviewedOccurrenceExample["label"]>([
   "class_confirmed",
@@ -42,5 +42,33 @@ export function toHumanReviewedOccurrenceExample(
     catalogVersion: event.catalogVersion,
     createdAt: event.createdAt,
     jevDecision
+  };
+}
+
+const usableRejectionReasons = new Set<HumanReviewedRejectionExample["reason"]>([
+  "not_security_item",
+  "outside_plan_area",
+  "detection_artifact"
+]);
+
+/** Only explicit, effective rejection labels become counterexamples for Jev. */
+export function toHumanReviewedRejectionExample(
+  event: ReviewFeedbackEvent
+): HumanReviewedRejectionExample | undefined {
+  if (
+    !event.effective ||
+    event.discarded ||
+    event.label !== "false_positive" ||
+    !["reject", "reject_candidate"].includes(event.action) ||
+    !event.discardReasonCode ||
+    !usableRejectionReasons.has(event.discardReasonCode as HumanReviewedRejectionExample["reason"])
+  ) return undefined;
+  const description = event.features.observedDescription || describeCandidateObservation(event.features);
+  if (!description) return undefined;
+  return {
+    description: description.slice(0, 800),
+    reason: event.discardReasonCode as HumanReviewedRejectionExample["reason"],
+    candidateKind: event.features.candidateKind,
+    candidateFamily: event.features.candidateFamily
   };
 }

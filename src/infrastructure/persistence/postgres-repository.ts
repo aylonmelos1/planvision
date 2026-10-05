@@ -6,16 +6,21 @@ import { catalogItemById } from "../catalog";
 import { qualifiesForAutomaticApproval } from "../../domain/confidence";
 import { PlanvisionError } from "../../domain/errors";
 import { currentReviewWarnings } from "../../application/review-warnings";
-import { toHumanReviewedOccurrenceExample } from "../../domain/review-learning";
+import { toHumanReviewedOccurrenceExample, toHumanReviewedRejectionExample } from "../../domain/review-learning";
 import { visualProfileFromCuratedText, parseVisualProfile } from "../../domain/visual-description";
 import {
   AddFindingInput,
+  AnalysisDossierEvent,
+  AnalysisDossierEventType,
+  AnalysisDossierReflection,
+  AnalysisProvenance,
   AnalysisCandidate,
   AnalysisRecord,
   AnalysisRepository,
   AnalysisSummary,
   Catalog,
   CreateAnalysisInput,
+  Evidence,
   Finding,
   PipelineOutput,
   ProgressUpdate,
@@ -23,9 +28,13 @@ import {
   ReviewFeedbackDraft,
   ReviewFeedbackEvent,
   ReviewFeedbackFilter,
+  DiscardReasonCode,
   HumanReviewedOccurrenceExample,
   HumanReviewedOccurrenceExampleQuery,
+  HumanReviewedRejectionExample,
+  HumanReviewedRejectionExampleQuery,
   ReviewSnapshot,
+  ReviewTransaction,
   ReviewStatus,
   RuntimeSettingRecord,
   Sheet,
@@ -71,7 +80,36 @@ function rowToFinding(row: Record<string, unknown>): Finding {
     source: row.source as Finding["source"],
     evidence: json<Finding["evidence"]>(row.evidence, {}),
     confidence: row.confidence as Finding["confidence"],
-    reviewStatus: row.review_status as Finding["reviewStatus"]
+    reviewStatus: row.review_status as Finding["reviewStatus"],
+    discardReasonCode: row.discard_reason_code ? String(row.discard_reason_code) as DiscardReasonCode : undefined,
+    discardReasonNote: row.discard_reason_note ? String(row.discard_reason_note) : undefined
+  };
+}
+
+function rowToDossierEvent(row: Record<string, unknown>): AnalysisDossierEvent {
+  return {
+    id: Number(row.id),
+    analysisId: String(row.analysis_id),
+    sequenceNumber: Number(row.sequence_number),
+    eventType: row.event_type as AnalysisDossierEventType,
+    actorUserId: row.actor_user_id ? String(row.actor_user_id) : undefined,
+    targetType: row.target_type ? row.target_type as AnalysisDossierEvent["targetType"] : undefined,
+    targetId: row.target_id ? String(row.target_id) : undefined,
+    payload: json<Record<string, unknown>>(row.payload, {}),
+    createdAt: new Date(String(row.created_at)).toISOString()
+  };
+}
+
+function dossierEvidence(evidence: Evidence): Evidence {
+  const { previewPath: _previewPath, ...safeEvidence } = evidence;
+  return JSON.parse(JSON.stringify(safeEvidence)) as Evidence;
+}
+
+function dossierSnapshot(snapshot: ReviewSnapshot): ReviewSnapshot {
+  return {
+    ...snapshot,
+    findings: snapshot.findings.map((finding) => ({ ...finding, evidence: dossierEvidence(finding.evidence) })),
+    candidates: snapshot.candidates.map((candidate) => ({ ...candidate, evidence: dossierEvidence(candidate.evidence) }))
   };
 }
 
@@ -86,7 +124,9 @@ function rowToCandidate(row: Record<string, unknown>): AnalysisCandidate {
     status: row.status as AnalysisCandidate["status"],
     evidence: json<AnalysisCandidate["evidence"]>(row.evidence, {}),
     alternatives: json<AnalysisCandidate["alternatives"]>(row.alternatives, []),
-    selectedItemId: row.selected_item_id ? String(row.selected_item_id) : undefined
+    selectedItemId: row.selected_item_id ? String(row.selected_item_id) : undefined,
+    discardReasonCode: row.discard_reason_code ? String(row.discard_reason_code) as DiscardReasonCode : undefined,
+    discardReasonNote: row.discard_reason_note ? String(row.discard_reason_note) : undefined
   };
 }
 
@@ -94,6 +134,7 @@ function rowToReviewFeedback(row: Record<string, unknown>): ReviewFeedbackEvent 
   return {
     id: String(row.id),
     analysisId: String(row.analysis_id),
+    actorUserId: row.actor_user_id ? String(row.actor_user_id) : undefined,
     historyId: row.history_id === null || row.history_id === undefined ? undefined : Number(row.history_id),
     action: row.action as ReviewFeedbackEvent["action"],
     targetType: row.target_type as ReviewFeedbackEvent["targetType"],
@@ -106,6 +147,8 @@ function rowToReviewFeedback(row: Record<string, unknown>): ReviewFeedbackEvent 
     proposedItemId: row.proposed_item_id ? String(row.proposed_item_id) : undefined,
     confirmedItemId: row.confirmed_item_id ? String(row.confirmed_item_id) : undefined,
     rejectedItemId: row.rejected_item_id ? String(row.rejected_item_id) : undefined,
+    discardReasonCode: row.discard_reason_code ? String(row.discard_reason_code) as DiscardReasonCode : undefined,
+    discardReasonNote: row.discard_reason_note ? String(row.discard_reason_note) : undefined,
     proposedBbox: json<ReviewFeedbackEvent["proposedBbox"]>(row.proposed_bbox, undefined),
     correctedBbox: json<ReviewFeedbackEvent["correctedBbox"]>(row.corrected_bbox, undefined),
     features: json<ReviewFeedbackEvent["features"]>(row.features, {}),
@@ -158,7 +201,7 @@ function versionInputValues(input: SymbolLibraryInput): unknown[] {
 }
 
 export class PostgresRepository implements AnalysisRepository {
-  public constructor(public readonly pool: Pool, private readonly catalog: Catalog) {}
+  public constructor(public readonly pool: Pool, private readonly catalog: Catalog, private readonly transactionClient?: PoolClient) {}
 
   async initialize(migrationsPath = path.resolve(process.cwd(), "migrations")): Promise<void> {
     const migrationDirectory = path.extname(migrationsPath) === ".sql" ? path.dirname(migrationsPath) : migrationsPath;
@@ -170,7 +213,12 @@ export class PostgresRepository implements AnalysisRepository {
       "002_review_learning.sql": ["review_feedback"],
       "003_symbol_library.sql": ["symbol_library_images", "symbol_library_versions", "symbol_library_catalog_releases", "symbol_library_state"],
       "004_review_example_lookup.sql": ["review_feedback_human_examples_idx"],
-      "005_runtime_settings.sql": ["runtime_settings"]
+      "005_runtime_settings.sql": ["runtime_settings"],
+      "007_user_access.sql": ["access_users", "access_sessions", "access_audit_events"],
+      "008_review_discard_reasons.sql": ["review_feedback_discard_reason_idx"],
+      "009_analysis_dossier_events.sql": ["analysis_dossier_events_order_idx"],
+      "013_email_authentication.sql": ["auth_challenges", "auth_rate_limits", "access_users_email_normalized_uq"],
+      "015_analysis_execution_attempt.sql": ["analyses"]
     };
     const migrationClient = await this.pool.connect();
     try {
@@ -382,10 +430,11 @@ export class PostgresRepository implements AnalysisRepository {
   }
 
   async createSymbolLibraryItem(input: SymbolLibraryInput, images: SymbolImageUpload[]): Promise<SymbolLibraryRecord> {
-    const client = await this.pool.connect();
+    const ownsTransaction = !this.transactionClient;
+    const client = this.transactionClient || await this.pool.connect();
     const itemId = `sym_${randomUUID()}`;
     try {
-      await client.query("BEGIN");
+      if (ownsTransaction) await client.query("BEGIN");
       const created = await client.query(
         `INSERT INTO catalog_items(id,catalog_version,name,description,visual_description,visual_profile,category,unit,measurement_type,aliases,origin,item_version,active)
          VALUES ($1,'symbol-library',$2,$3,$4,$5::jsonb,$6,$7,$8,$9::jsonb,'custom',1,TRUE) RETURNING *`,
@@ -396,18 +445,19 @@ export class PostgresRepository implements AnalysisRepository {
       const item = created.rows[0] as Record<string, unknown>;
       await this.insertSymbolVersion(client, itemId, 1, input, imageIds);
       await this.createCatalogRelease(client, `symbol-library-${Date.now()}-${randomUUID().slice(0, 8)}`, "Biblioteca de símbolos");
-      await client.query("COMMIT");
+      if (ownsTransaction) await client.query("COMMIT");
       return (await this.getSymbolLibrary(true)).find((entry) => entry.id === itemId)!;
     } catch (error) {
-      await client.query("ROLLBACK");
+      if (ownsTransaction) await client.query("ROLLBACK");
       throw error;
-    } finally { client.release(); }
+    } finally { if (ownsTransaction) client.release(); }
   }
 
   async addSymbolToAnalysisCatalog(analysisId: string, itemId: string): Promise<void> {
-    const client = await this.pool.connect();
+    const ownsTransaction = !this.transactionClient;
+    const client = this.transactionClient || await this.pool.connect();
     try {
-      await client.query("BEGIN");
+      if (ownsTransaction) await client.query("BEGIN");
       const analysis = await client.query("SELECT catalog_version FROM analyses WHERE id=$1 FOR UPDATE", [analysisId]);
       if (analysis.rowCount === 0) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
       const activeItem = await client.query("SELECT * FROM catalog_items WHERE id=$1 AND active=TRUE", [itemId]);
@@ -418,7 +468,7 @@ export class PostgresRepository implements AnalysisRepository {
       if (release.rowCount === 0) throw new PlanvisionError("CATALOG_SNAPSHOT_NOT_FOUND", "A versão da biblioteca desta análise não foi encontrada", 409);
       const items = json<Catalog["items"]>(release.rows[0].items, []);
       if (items.some((item) => item.id === itemId)) {
-        await client.query("COMMIT");
+        if (ownsTransaction) await client.query("COMMIT");
         return;
       }
 
@@ -429,11 +479,11 @@ export class PostgresRepository implements AnalysisRepository {
         [version, `Revisão humana da análise ${analysisId}`, JSON.stringify(extendedItems)]
       );
       await client.query("UPDATE analyses SET catalog_version=$2,updated_at=$3 WHERE id=$1", [analysisId, version, now()]);
-      await client.query("COMMIT");
+      if (ownsTransaction) await client.query("COMMIT");
     } catch (error) {
-      await client.query("ROLLBACK");
+      if (ownsTransaction) await client.query("ROLLBACK");
       throw error;
-    } finally { client.release(); }
+    } finally { if (ownsTransaction) client.release(); }
   }
 
   async updateSymbolLibraryItem(itemId: string, input: SymbolLibraryInput, images: SymbolImageUpload[]): Promise<SymbolLibraryRecord> {
@@ -549,13 +599,120 @@ export class PostgresRepository implements AnalysisRepository {
     await this.pool.end();
   }
 
-  async createAnalysis(input: CreateAnalysisInput): Promise<AnalysisRecord> {
-    await this.pool.query(
-      `INSERT INTO analyses (id, name, original_filename, input_sha256, status, progress_stage, progress_percent, requires_review, catalog_version)
-       VALUES ($1,$2,$3,$4,'queued','Aguardando análise',0,TRUE,$5)`,
-      [input.id, input.name, input.originalFilename, input.inputSha256, input.catalogVersion]
+  private async appendDossierEvent(
+    client: PoolClient,
+    analysisId: string,
+    eventType: AnalysisDossierEventType,
+    payload: Record<string, unknown>,
+    actorUserId?: string,
+    targetType?: AnalysisDossierEvent["targetType"],
+    targetId?: string
+  ): Promise<void> {
+    const analysis = await client.query("SELECT id FROM analyses WHERE id=$1 FOR UPDATE", [analysisId]);
+    if (analysis.rowCount === 0) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
+    const sequence = await client.query("SELECT COALESCE(MAX(sequence_number),0)::int+1 AS next FROM analysis_dossier_events WHERE analysis_id=$1", [analysisId]);
+    await client.query(
+      `INSERT INTO analysis_dossier_events(analysis_id,sequence_number,event_type,actor_user_id,target_type,target_id,payload)
+       VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb)`,
+      [analysisId, Number(sequence.rows[0].next), eventType, actorUserId ?? null, targetType ?? null, targetId ?? null, JSON.stringify(payload)]
     );
+  }
+
+  async createAnalysis(input: CreateAnalysisInput): Promise<AnalysisRecord> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        `INSERT INTO analyses (id, owner_user_id, name, original_filename, input_sha256, status, progress_stage, progress_percent, requires_review, catalog_version)
+         VALUES ($1,$2,$3,$4,$5,'queued','Aguardando análise',0,TRUE,$6)`,
+        [input.id, input.ownerUserId || null, input.name, input.originalFilename, input.inputSha256, input.catalogVersion]
+      );
+      await this.appendDossierEvent(client, input.id, "analysis_created", {
+        name: input.name,
+        originalFilename: input.originalFilename,
+        inputSha256: input.inputSha256,
+        catalogVersion: input.catalogVersion,
+        ownerUserId: input.ownerUserId || null
+      }, input.ownerUserId);
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
     return (await this.getAnalysis(input.id))!;
+  }
+
+  async listAnalyses(options: { ownerUserId?: string; ownerUserIds?: string[]; limit?: number; offset?: number } = {}): Promise<AnalysisRecord[]> {
+    const limit = Math.max(1, Math.min(200, Math.floor(options.limit || 50)));
+    const offset = Math.max(0, Math.floor(options.offset || 0));
+    const values: unknown[] = [];
+    const where: string[] = [];
+    if (options.ownerUserId !== undefined) { values.push(options.ownerUserId); where.push(`owner_user_id=$${values.length}`); }
+    else if (options.ownerUserIds !== undefined) { values.push(options.ownerUserIds); where.push(`owner_user_id=ANY($${values.length}::uuid[])`); }
+    values.push(limit, offset);
+    const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    const result = await this.pool.query(
+      `SELECT id FROM analyses ${whereSql} ORDER BY created_at DESC,id DESC LIMIT $${values.length - 1} OFFSET $${values.length}`,
+      values
+    );
+    const records = await Promise.all(result.rows.map((row) => this.getAnalysis(String((row as Record<string, unknown>).id))));
+    return records.filter((record): record is AnalysisRecord => Boolean(record));
+  }
+
+  async listAnalysesPage(options: { ownerUserId?: string; ownerUserIds?: string[]; limit?: number; offset?: number; cursor?: { id: string } } = {}): Promise<{ analyses: AnalysisRecord[]; hasMore: boolean; nextCursor?: { id: string } }> {
+    const limit = Math.max(1, Math.min(200, Math.floor(options.limit || 50)));
+    const offset = Math.max(0, Math.floor(options.offset || 0));
+    const values: unknown[] = [];
+    const where: string[] = [];
+    let cursorScope: string | undefined;
+    if (options.ownerUserId !== undefined) {
+      values.push(options.ownerUserId);
+      where.push(`owner_user_id=$${values.length}`);
+      cursorScope = `cursor_analysis.owner_user_id=$${values.length}`;
+    } else if (options.ownerUserIds !== undefined) {
+      values.push(options.ownerUserIds);
+      where.push(`owner_user_id=ANY($${values.length}::uuid[])`);
+      cursorScope = `cursor_analysis.owner_user_id=ANY($${values.length}::uuid[])`;
+    }
+    if (options.cursor) {
+      values.push(options.cursor.id);
+      const idParam = values.length;
+      where.push(`(created_at,id)<(SELECT cursor_analysis.created_at,cursor_analysis.id FROM analyses cursor_analysis WHERE cursor_analysis.id=$${idParam}::uuid${cursorScope ? ` AND ${cursorScope}` : ""})`);
+    }
+    values.push(limit + 1);
+    const limitParam = values.length;
+    values.push(offset);
+    const offsetParam = values.length;
+    const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    const result = await this.pool.query(
+      `SELECT id FROM analyses ${whereSql} ORDER BY created_at DESC,id DESC LIMIT $${limitParam} OFFSET $${offsetParam}`,
+      values
+    );
+    const pageRows = result.rows.slice(0, limit) as Array<Record<string, unknown>>;
+    const records = await Promise.all(pageRows.map((row) => this.getAnalysis(String(row.id))));
+    const analyses = records.filter((record): record is AnalysisRecord => Boolean(record));
+    const last = pageRows[pageRows.length - 1];
+    const hasMore = result.rows.length > limit;
+    return {
+      analyses,
+      hasMore,
+      ...(hasMore && last ? { nextCursor: { id: String(last.id) } } : {})
+    };
+  }
+
+  async countAnalyses(options: { ownerUserId?: string; ownerUserIds?: string[] } = {}): Promise<number> {
+    if (options.ownerUserId !== undefined) {
+      const result = await this.pool.query("SELECT count(*)::int AS total FROM analyses WHERE owner_user_id=$1", [options.ownerUserId]);
+      return Number(result.rows[0]?.total || 0);
+    }
+    if (options.ownerUserIds !== undefined) {
+      const result = await this.pool.query("SELECT count(*)::int AS total FROM analyses WHERE owner_user_id=ANY($1::uuid[])", [options.ownerUserIds]);
+      return Number(result.rows[0]?.total || 0);
+    }
+    const result = await this.pool.query("SELECT count(*)::int AS total FROM analyses");
+    return Number(result.rows[0]?.total || 0);
   }
 
   async getAnalysis(id: string): Promise<AnalysisRecord | undefined> {
@@ -574,6 +731,8 @@ export class PostgresRepository implements AnalysisRepository {
     const ambiguousCandidates = Number(row.ambiguous_candidates || 0);
     return {
       id: String(row.id),
+      executionAttempt: Number(row.execution_attempt || 0),
+      ownerUserId: row.owner_user_id ? String(row.owner_user_id) : undefined,
       name: String(row.name),
       originalFilename: String(row.original_filename),
       inputSha256: String(row.input_sha256),
@@ -602,28 +761,123 @@ export class PostgresRepository implements AnalysisRepository {
     };
   }
 
-  async updateProgress(id: string, update: ProgressUpdate): Promise<void> {
+  async updateProgress(id: string, update: ProgressUpdate, executionAttempt?: number): Promise<void> {
     const result = await this.pool.query(
       `UPDATE analyses SET status=$2, progress_stage=$3, progress_percent=$4,
-       requires_review=COALESCE($5, requires_review), updated_at=$6 WHERE id=$1`,
-      [id, update.status, update.stage, update.percent, update.requiresReview ?? null, now()]
+       requires_review=COALESCE($5, requires_review), updated_at=$6
+       WHERE id=$1 AND status IN ('queued','inspecting','detecting','validating')
+       AND ($7::integer IS NULL OR execution_attempt=$7)`,
+      [id, update.status, update.stage, update.percent, update.requiresReview ?? null, now(), executionAttempt ?? null]
     );
-    if (result.rowCount === 0) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
+    if (result.rowCount === 0) {
+      const current = await this.pool.query("SELECT execution_attempt FROM analyses WHERE id=$1", [id]);
+      if (!current.rowCount) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
+      if (executionAttempt !== undefined && Number(current.rows[0].execution_attempt || 0) !== executionAttempt) {
+        throw new PlanvisionError("ANALYSIS_EXECUTION_SUPERSEDED", "Esta execução foi substituída por uma tentativa mais recente", 409);
+      }
+      throw new PlanvisionError("ANALYSIS_EXECUTION_NOT_ACTIVE", "A análise não está em uma etapa de processamento", 409);
+    }
   }
 
-  async failAnalysis(id: string, code: string, message: string): Promise<void> {
-    await this.pool.query(
-      `UPDATE analyses SET status='failed', progress_stage='A análise não foi concluída', progress_percent=LEAST(progress_percent,99),
-       error_code=$2, error_message=$3, updated_at=$4 WHERE id=$1`, [id, code, message, now()]
-    );
+  async failAnalysis(id: string, code: string, message: string, executionAttempt?: number): Promise<boolean> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const previousProgress = await client.query("SELECT status, execution_attempt, progress_stage, progress_percent FROM analyses WHERE id=$1 FOR UPDATE", [id]);
+      if (!previousProgress.rowCount) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
+      if (executionAttempt !== undefined && Number(previousProgress.rows[0].execution_attempt || 0) !== executionAttempt) {
+        await client.query("COMMIT");
+        return false;
+      }
+      const currentStatus = String(previousProgress.rows[0].status);
+      const processing = ["queued", "inspecting", "detecting", "validating"].includes(currentStatus);
+      const reportFailure = executionAttempt !== undefined && currentStatus === "ready_for_review";
+      if (!processing && !reportFailure) {
+        await client.query("COMMIT");
+        return false;
+      }
+      const result = await client.query(
+        `UPDATE analyses SET status='failed', progress_stage='A análise não foi concluída', progress_percent=LEAST(progress_percent,99),
+         error_code=$2, error_message=$3, updated_at=$4 WHERE id=$1
+         AND (status IN ('queued','inspecting','detecting','validating') OR ($5::integer IS NOT NULL AND status='ready_for_review'))
+         AND ($5::integer IS NULL OR execution_attempt=$5)`, [id, code, message, now(), executionAttempt ?? null]
+      );
+      if (!result.rowCount) {
+        await client.query("COMMIT");
+        return false;
+      }
+      await this.appendDossierEvent(client, id, "analysis_failed", {
+        code,
+        failedAtStage: String(previousProgress.rows[0].progress_stage || ""),
+        lastProgressPercent: Number(previousProgress.rows[0].progress_percent || 0)
+      });
+      await client.query("COMMIT");
+      return true;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
-  async savePipelineOutput(id: string, output: PipelineOutput): Promise<void> {
+  async requestAnalysisRetry(id: string, actorUserId?: string): Promise<AnalysisRecord> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const previous = await client.query(
+        "SELECT status,execution_attempt,error_code,progress_stage,progress_percent FROM analyses WHERE id=$1 FOR UPDATE",
+        [id]
+      );
+      if (!previous.rowCount) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
+      if (String(previous.rows[0].status) !== "failed") {
+        throw new PlanvisionError("ANALYSIS_RETRY_NOT_ALLOWED", "Somente uma análise com falha pode ser reprocessada", 409);
+      }
+      const retries = await client.query(
+        "SELECT COUNT(*)::int AS total FROM analysis_dossier_events WHERE analysis_id=$1 AND event_type='analysis_retry_requested'",
+        [id]
+      );
+      const retryNumber = Number(previous.rows[0].execution_attempt || retries.rows[0]?.total || 0) + 1;
+      const result = await client.query(
+        `UPDATE analyses SET status='queued', progress_stage='Aguardando reprocessamento', progress_percent=0,
+         requires_review=TRUE, error_code=NULL, error_message=NULL, approved_at=NULL,
+         execution_attempt=$2, updated_at=$3 WHERE id=$1`,
+        [id, retryNumber, now()]
+      );
+      if (!result.rowCount) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
+      await client.query("DELETE FROM artifacts WHERE analysis_id=$1", [id]);
+      await this.appendDossierEvent(client, id, "analysis_retry_requested", {
+        retryNumber,
+        previousErrorCode: previous.rows[0].error_code || null,
+        previousProgressStage: String(previous.rows[0].progress_stage || ""),
+        previousProgressPercent: Number(previous.rows[0].progress_percent || 0)
+      }, actorUserId);
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+    const analysis = await this.getAnalysis(id);
+    if (!analysis) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
+    return analysis;
+  }
+
+  async savePipelineOutput(id: string, output: PipelineOutput, executionAttempt?: number): Promise<void> {
     const analysisCatalog = await this.getCatalogForAnalysis(id);
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
-      const pageIds = new Map<number, string>();
+    const pageIds = new Map<number, string>();
+      const execution = await client.query("SELECT status,execution_attempt FROM analyses WHERE id=$1 FOR UPDATE", [id]);
+      if (!execution.rowCount) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
+      if (executionAttempt !== undefined && Number(execution.rows[0].execution_attempt || 0) !== executionAttempt) {
+        throw new PlanvisionError("ANALYSIS_EXECUTION_SUPERSEDED", "Esta execução foi substituída por uma tentativa mais recente", 409);
+      }
+      if (!["queued", "inspecting", "detecting", "validating"].includes(String(execution.rows[0].status))) {
+        throw new PlanvisionError("ANALYSIS_EXECUTION_NOT_ACTIVE", "A análise não está em uma etapa de processamento", 409);
+      }
       await client.query("DELETE FROM review_history WHERE analysis_id=$1", [id]);
       await client.query("DELETE FROM findings WHERE analysis_id=$1", [id]);
       await client.query("DELETE FROM analysis_candidates WHERE analysis_id=$1", [id]);
@@ -669,6 +923,20 @@ export class PostgresRepository implements AnalysisRepository {
          requires_review=$2, active_item_ids=$3::jsonb, warnings=$4::jsonb, provider=$5, error_code=NULL, error_message=NULL, updated_at=$6 WHERE id=$1`,
         [id, requiresReview, JSON.stringify([...new Set(output.activeItemIds)]), JSON.stringify([...new Set(output.warnings)]), output.provider, now()]
       );
+      await this.appendDossierEvent(client, id, "pipeline_result_recorded", {
+        provider: output.provider,
+        provenance: output.provenance || null,
+        inputSha256: (await client.query("SELECT input_sha256 FROM analyses WHERE id=$1", [id])).rows[0]?.input_sha256,
+        catalogVersion: analysisCatalog.version,
+        activeItemIds: [...new Set(output.activeItemIds)],
+        warnings: [...new Set(output.warnings)],
+        sheets: output.pages.map(({ pageNumber, sheetType, name, widthPt, heightPt, rotation, countRegion, excludedRegions, layoutPageType, layoutConfidence, scopeApplied, scopeRegions }) => ({
+          pageNumber, sheetType, name, widthPt, heightPt, rotation, countRegion, excludedRegions, layoutPageType, layoutConfidence, scopeApplied,
+          scopeRegions: (scopeRegions || []).map(({ kind, bbox, confidence }) => ({ kind, bbox, confidence }))
+        })),
+        findings: output.findings.map((finding) => ({ ...finding, evidence: dossierEvidence(finding.evidence) })),
+        candidates: (output.candidates || []).map((candidate) => ({ ...candidate, evidence: dossierEvidence(candidate.evidence) }))
+      });
       await client.query("COMMIT");
     } catch (error) {
       await client.query("ROLLBACK");
@@ -713,6 +981,39 @@ export class PostgresRepository implements AnalysisRepository {
     return result.rowCount === 0 ? undefined : rowToFinding(result.rows[0]);
   }
 
+  async withReviewTransaction<T>(id: string, operation: (transaction: ReviewTransaction) => Promise<T>): Promise<T> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const analysis = await client.query("SELECT id FROM analyses WHERE id=$1 FOR UPDATE", [id]);
+      if (analysis.rowCount === 0) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
+
+      const boundPool = {
+        query: client.query.bind(client),
+        connect: async () => ({ query: client.query.bind(client), release: () => undefined })
+      } as unknown as Pool;
+      const repository = new PostgresRepository(boundPool, this.catalog, client);
+      const transaction: ReviewTransaction = {
+        getSnapshot: () => repository.getReviewSnapshot(id),
+        listSheets: () => repository.listSheets(id),
+        updateFinding: (findingId, input) => repository.updateFinding(id, findingId, input),
+        updateCandidate: (candidateId, input) => repository.updateCandidate(id, candidateId, input),
+        addFinding: (input) => repository.addFinding(id, input),
+        createSymbolLibraryItem: (input, images) => repository.createSymbolLibraryItem(input, images),
+        addSymbolToAnalysisCatalog: (itemId) => repository.addSymbolToAnalysisCatalog(id, itemId),
+        recordHistory: (label, before, after, feedback, actorUserId) => repository.recordReviewHistory(id, label, before, after, feedback, actorUserId)
+      };
+      const result = await operation(transaction);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   async updateFinding(id: string, findingId: string, input: UpdateFindingInput): Promise<Finding> {
     const current = await this.getFinding(id, findingId);
     if (!current) throw new PlanvisionError("FINDING_NOT_FOUND", "Ocorrência não encontrada", 404);
@@ -729,9 +1030,12 @@ export class PostgresRepository implements AnalysisRepository {
       if (!input.itemId) throw new PlanvisionError("ITEM_REQUIRED", "Escolha o item correto");
       catalogItemById(await this.getCatalogForAnalysis(id), input.itemId); itemId = input.itemId; reviewStatus = "corrected";
     }
+    const discardReasonCode = input.action === "reject" ? input.discardReasonCode ?? null : null;
+    const discardReasonNote = input.action === "reject" ? input.discardReasonNote?.trim() || null : null;
     await this.pool.query(
-      `UPDATE findings SET item_id=$3,bbox=$4::jsonb,review_status=$5,updated_at=$6 WHERE analysis_id=$1 AND id=$2`,
-      [id, findingId, itemId, JSON.stringify(bbox), reviewStatus, now()]
+      `UPDATE findings SET item_id=$3,bbox=$4::jsonb,review_status=$5,
+       discard_reason_code=$6,discard_reason_note=$7,updated_at=$8 WHERE analysis_id=$1 AND id=$2`,
+      [id, findingId, itemId, JSON.stringify(bbox), reviewStatus, discardReasonCode, discardReasonNote, now()]
     );
     await this.pool.query("UPDATE analyses SET status='ready_for_review',requires_review=TRUE,approved_at=NULL,updated_at=$2 WHERE id=$1 AND status='approved'", [id, now()]);
     await this.pool.query("INSERT INTO review_events (analysis_id,finding_id,action,payload) VALUES ($1,$2,$3,$4::jsonb)", [id, findingId, input.action, JSON.stringify(input)]);
@@ -748,16 +1052,18 @@ export class PostgresRepository implements AnalysisRepository {
     );
     const findingId = linked.rowCount ? String(linked.rows[0].id) : undefined;
     if (input.action === "reject") {
-      await this.pool.query("UPDATE analysis_candidates SET status='rejected',selected_item_id=NULL,updated_at=$3 WHERE analysis_id=$1 AND candidate_id=$2", [id, candidateId, now()]);
-      if (findingId) await this.pool.query("UPDATE findings SET review_status='rejected',updated_at=$3 WHERE analysis_id=$1 AND id=$2", [id, findingId, now()]);
+      const discardReasonCode = input.discardReasonCode ?? null;
+      const discardReasonNote = input.discardReasonNote?.trim() || null;
+      await this.pool.query("UPDATE analysis_candidates SET status='rejected',selected_item_id=NULL,discard_reason_code=$3,discard_reason_note=$4,updated_at=$5 WHERE analysis_id=$1 AND candidate_id=$2", [id, candidateId, discardReasonCode, discardReasonNote, now()]);
+      if (findingId) await this.pool.query("UPDATE findings SET review_status='rejected',discard_reason_code=$3,discard_reason_note=$4,updated_at=$5 WHERE analysis_id=$1 AND id=$2", [id, findingId, discardReasonCode, discardReasonNote, now()]);
     } else {
       if (!input.itemId) throw new PlanvisionError("ITEM_REQUIRED", "Escolha o item que corresponde ao candidato");
       catalogItemById(await this.getCatalogForAnalysis(id), input.itemId);
       const bbox = input.bbox || candidate.bbox;
       const alternatives = JSON.stringify([{ itemId: input.itemId, confidence: "alta", reason: "Classificado durante a conferência" }]);
-      await this.pool.query("UPDATE analysis_candidates SET status='classified',selected_item_id=$3,bbox=$4::jsonb,alternatives=$5::jsonb,updated_at=$6 WHERE analysis_id=$1 AND candidate_id=$2", [id, candidateId, input.itemId, JSON.stringify(bbox), alternatives, now()]);
+      await this.pool.query("UPDATE analysis_candidates SET status='classified',selected_item_id=$3,bbox=$4::jsonb,alternatives=$5::jsonb,discard_reason_code=NULL,discard_reason_note=NULL,updated_at=$6 WHERE analysis_id=$1 AND candidate_id=$2", [id, candidateId, input.itemId, JSON.stringify(bbox), alternatives, now()]);
       if (findingId) {
-        await this.pool.query("UPDATE findings SET item_id=$3,bbox=$4::jsonb,confidence='alta',review_status='corrected',updated_at=$5 WHERE analysis_id=$1 AND id=$2", [id, findingId, input.itemId, JSON.stringify(bbox), now()]);
+        await this.pool.query("UPDATE findings SET item_id=$3,bbox=$4::jsonb,confidence='alta',review_status='corrected',discard_reason_code=NULL,discard_reason_note=NULL,updated_at=$5 WHERE analysis_id=$1 AND id=$2", [id, findingId, input.itemId, JSON.stringify(bbox), now()]);
       } else {
         const newFindingId = randomUUID();
         await this.pool.query(
@@ -790,6 +1096,70 @@ export class PostgresRepository implements AnalysisRepository {
     return (await this.getFinding(id, findingId))!;
   }
 
+  async listAnalysisDossierEvents(id: string): Promise<AnalysisDossierEvent[]> {
+    const result = await this.pool.query("SELECT * FROM analysis_dossier_events WHERE analysis_id=$1 ORDER BY sequence_number", [id]);
+    return result.rows.map((row: Record<string, unknown>) => rowToDossierEvent(row));
+  }
+
+  async recordAnalysisExecutionStarted(id: string, provenance: AnalysisProvenance, executionAttempt?: number): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const result = await client.query("SELECT status,execution_attempt FROM analyses WHERE id=$1 FOR UPDATE", [id]);
+      if (!result.rowCount) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
+      const currentAttempt = Number(result.rows[0].execution_attempt || 0);
+      if (executionAttempt !== undefined && currentAttempt !== executionAttempt) {
+        throw new PlanvisionError("ANALYSIS_EXECUTION_SUPERSEDED", "Esta execução foi substituída por uma tentativa mais recente", 409);
+      }
+      if (!["queued", "inspecting", "detecting", "validating"].includes(String(result.rows[0].status))) {
+        throw new PlanvisionError("ANALYSIS_EXECUTION_NOT_ACTIVE", "A análise não está em uma etapa de processamento", 409);
+      }
+      await this.appendDossierEvent(client, id, "analysis_execution_started", { executionAttempt: currentAttempt, provenance });
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async recordAnalysisDossierReflection(
+    id: string,
+    reflection: AnalysisDossierReflection,
+    provider: string,
+    model: string,
+    basedOnSequenceNumber: number,
+    expectedLatestSequenceNumber: number,
+    actorUserId?: string
+  ): Promise<AnalysisDossierEvent> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const analysis = await client.query("SELECT id FROM analyses WHERE id=$1 FOR UPDATE", [id]);
+      if (analysis.rowCount === 0) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
+      const latest = await client.query("SELECT COALESCE(MAX(sequence_number),0)::int AS latest FROM analysis_dossier_events WHERE analysis_id=$1", [id]);
+      if (Number(latest.rows[0]?.latest || 0) !== expectedLatestSequenceNumber) {
+        throw new PlanvisionError("DOSSIER_REFLECTION_STALE", "A análise mudou enquanto a reflexão era gerada. Gere novamente para usar a conferência mais recente.", 409);
+      }
+      await this.appendDossierEvent(client, id, "ai_reflection_generated", {
+        provider,
+        model,
+        generatedAt: now(),
+        basedOnSequenceNumber,
+        reflection
+      }, actorUserId);
+      const result = await client.query("SELECT * FROM analysis_dossier_events WHERE analysis_id=$1 ORDER BY sequence_number DESC LIMIT 1", [id]);
+      await client.query("COMMIT");
+      return rowToDossierEvent(result.rows[0] as Record<string, unknown>);
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   async getReviewSnapshot(id: string): Promise<ReviewSnapshot> {
     const analysis = await this.getAnalysis(id);
     if (!analysis) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
@@ -805,13 +1175,14 @@ export class PostgresRepository implements AnalysisRepository {
     };
   }
 
-  async recordReviewHistory(id: string, label: string, before: ReviewSnapshot, after: ReviewSnapshot, feedback?: ReviewFeedbackDraft): Promise<void> {
+  async recordReviewHistory(id: string, label: string, before: ReviewSnapshot, after: ReviewSnapshot, feedback?: ReviewFeedbackDraft, actorUserId?: string): Promise<void> {
     if (JSON.stringify(before) === JSON.stringify(after)) return;
     const analysis = await this.getAnalysis(id);
     if (!analysis) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
-    const client = await this.pool.connect();
+    const ownsTransaction = !this.transactionClient;
+    const client = this.transactionClient || await this.pool.connect();
     try {
-      await client.query("BEGIN");
+      if (ownsTransaction) await client.query("BEGIN");
       await client.query(
         `UPDATE review_feedback SET effective=FALSE,discarded=TRUE
          WHERE analysis_id=$1 AND history_id IN (SELECT id FROM review_history WHERE analysis_id=$1 AND undone=TRUE AND discarded=FALSE)`,
@@ -819,9 +1190,9 @@ export class PostgresRepository implements AnalysisRepository {
       );
       await client.query("UPDATE review_history SET discarded=TRUE WHERE analysis_id=$1 AND undone=TRUE AND discarded=FALSE", [id]);
       const history = await client.query(
-        `INSERT INTO review_history (analysis_id,label,before_state,after_state,undone)
-         VALUES ($1,$2,$3::jsonb,$4::jsonb,FALSE) RETURNING id`,
-        [id, label, JSON.stringify(before), JSON.stringify(after)]
+        `INSERT INTO review_history (analysis_id,actor_user_id,label,before_state,after_state,undone)
+         VALUES ($1,$2,$3,$4::jsonb,$5::jsonb,FALSE) RETURNING id`,
+        [id, actorUserId ?? null, label, JSON.stringify(before), JSON.stringify(after)]
       );
       const historyId = Number(history.rows[0].id);
       if (feedback) {
@@ -832,35 +1203,43 @@ export class PostgresRepository implements AnalysisRepository {
         await client.query(
           `INSERT INTO review_feedback (
              id,analysis_id,history_id,action,target_type,target_id,sheet_id,page_number,finding_id,candidate_id,label,
-           proposed_item_id,confirmed_item_id,rejected_item_id,proposed_bbox,corrected_bbox,features,
-           catalog_version,input_sha256,provider,model_choice,model_confidence,class_support,effective,discarded
+             proposed_item_id,confirmed_item_id,rejected_item_id,discard_reason_code,discard_reason_note,proposed_bbox,corrected_bbox,features,
+             catalog_version,input_sha256,provider,model_choice,model_confidence,class_support,actor_user_id,effective,discarded
          ) VALUES (
-             $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16::jsonb,$17::jsonb,
-             $18,$19,$20,$21,$22,$23,TRUE,FALSE
+             $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17::jsonb,$18::jsonb,$19::jsonb,
+             $20,$21,$22,$23,$24,$25,$26,TRUE,FALSE
            )`,
           [
             randomUUID(), id, historyId, feedback.action, feedback.targetType, feedback.targetId,
             feedback.sheetId ?? null, feedback.pageNumber ?? null,
             feedback.findingId ?? null, feedback.candidateId ?? null, feedback.label,
             feedback.proposedItemId ?? null, feedback.confirmedItemId ?? null, feedback.rejectedItemId ?? null,
+            feedback.discardReasonCode ?? null, feedback.discardReasonNote?.trim() || null,
             JSON.stringify(feedback.proposedBbox ?? null), JSON.stringify(feedback.correctedBbox ?? null), JSON.stringify(feedback.features),
             analysis.catalogVersion, analysis.inputSha256, analysis.provider ?? null, feedback.features.jevChoice ?? null,
-            feedback.features.modelConfidence ?? null, feedback.features.confidenceScore ?? null
+            feedback.features.modelConfidence ?? null, feedback.features.confidenceScore ?? null, actorUserId ?? null
           ]
         );
       }
+      await this.appendDossierEvent(client, id, "human_review_action", {
+        historyId,
+        label,
+        before: dossierSnapshot(before),
+        after: dossierSnapshot(after),
+        feedback: feedback ? JSON.parse(JSON.stringify(feedback)) as Record<string, unknown> : null
+      }, actorUserId, feedback?.targetType, feedback?.targetId);
       await client.query(
         `DELETE FROM review_history
          WHERE analysis_id=$1
            AND id NOT IN (SELECT id FROM review_history WHERE analysis_id=$1 ORDER BY id DESC LIMIT 100)`,
         [id]
       );
-      await client.query("COMMIT");
+      if (ownsTransaction) await client.query("COMMIT");
     } catch (error) {
-      await client.query("ROLLBACK");
+      if (ownsTransaction) await client.query("ROLLBACK");
       throw error;
     } finally {
-      client.release();
+      if (ownsTransaction) client.release();
     }
   }
 
@@ -879,12 +1258,12 @@ export class PostgresRepository implements AnalysisRepository {
     };
   }
 
-  async undoReviewHistory(id: string): Promise<ReviewHistoryState> {
-    return this.applyReviewHistory(id, "undo");
+  async undoReviewHistory(id: string, actorUserId?: string): Promise<ReviewHistoryState> {
+    return this.applyReviewHistory(id, "undo", actorUserId);
   }
 
-  async redoReviewHistory(id: string): Promise<ReviewHistoryState> {
-    return this.applyReviewHistory(id, "redo");
+  async redoReviewHistory(id: string, actorUserId?: string): Promise<ReviewHistoryState> {
+    return this.applyReviewHistory(id, "redo", actorUserId);
   }
 
   async listReviewFeedback(filters: ReviewFeedbackFilter = {}): Promise<{ events: ReviewFeedbackEvent[]; total: number }> {
@@ -934,7 +1313,36 @@ export class PostgresRepository implements AnalysisRepository {
     });
   }
 
-  async approveAnalysis(id: string): Promise<AnalysisRecord> {
+  async listHumanReviewedRejectionExamples(query: HumanReviewedRejectionExampleQuery): Promise<HumanReviewedRejectionExample[]> {
+    const limitPerReason = Math.min(3, Math.max(1, query.limitPerReason || 2));
+    const allowedReasons = ["not_security_item", "outside_plan_area", "detection_artifact"];
+    const result = await this.pool.query(
+      `WITH ranked AS (
+         SELECT f.*,
+                row_number() OVER (PARTITION BY f.discard_reason_code ORDER BY f.created_at DESC,f.id DESC) AS reason_rank
+         FROM review_feedback f
+         WHERE f.analysis_id <> $1
+           AND f.action IN ('reject','reject_candidate')
+           AND f.label='false_positive'
+           AND f.discard_reason_code = ANY($2::text[])
+           AND f.effective=TRUE AND f.discarded=FALSE
+           AND (
+             COALESCE(f.features->>'observedDescription','') <> ''
+             OR COALESCE(f.features->>'shapeDescription','') <> ''
+             OR COALESCE(f.features->>'expandedShapeDescription','') <> ''
+             OR COALESCE(f.features->'spatialTextRelations','[]'::jsonb) <> '[]'::jsonb
+           )
+       )
+       SELECT * FROM ranked WHERE reason_rank <= $3 ORDER BY created_at DESC,id DESC`,
+      [query.excludeAnalysisId, allowedReasons, limitPerReason]
+    );
+    return result.rows.flatMap((row: Record<string, unknown>) => {
+      const example = toHumanReviewedRejectionExample(rowToReviewFeedback(row));
+      return example ? [example] : [];
+    });
+  }
+
+  async approveAnalysis(id: string, actorUserId?: string): Promise<AnalysisRecord> {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
@@ -946,7 +1354,20 @@ export class PostgresRepository implements AnalysisRepository {
       const pendingCandidates = await client.query("SELECT count(*)::int AS count FROM analysis_candidates WHERE analysis_id=$1 AND status IN ('unclassified','ambiguous')", [id]);
       if (Number(pendingCandidates.rows[0].count) > 0) throw new PlanvisionError("CANDIDATE_REVIEW_REQUIRED", "Ainda há candidatos visuais sem classificação ou com conflito");
       await client.query("UPDATE findings SET review_status='accepted',updated_at=$2 WHERE analysis_id=$1 AND review_status='suggested'", [id, now()]);
-      await client.query("UPDATE analyses SET status='approved',progress_stage='Análise aprovada',requires_review=FALSE,approved_at=$2,updated_at=$2 WHERE id=$1", [id, now()]);
+      const approvedAt = now();
+      await client.query("UPDATE analyses SET status='approved',progress_stage='Análise aprovada',requires_review=FALSE,approved_at=$2,updated_at=$2 WHERE id=$1", [id, approvedAt]);
+      const counts = await client.query(`SELECT count(*)::int AS total,
+        count(*) FILTER (WHERE review_status IN ('accepted','corrected'))::int AS accepted,
+        count(*) FILTER (WHERE review_status='rejected')::int AS rejected
+        FROM findings WHERE analysis_id=$1`, [id]);
+      const candidateCount = await client.query("SELECT count(*)::int AS total FROM analysis_candidates WHERE analysis_id=$1", [id]);
+      await this.appendDossierEvent(client, id, "analysis_approved", {
+        approvedAt,
+        totalFindings: Number(counts.rows[0].total),
+        acceptedFindings: Number(counts.rows[0].accepted),
+        rejectedFindings: Number(counts.rows[0].rejected),
+        candidateCount: Number(candidateCount.rows[0].total)
+      }, actorUserId);
       await client.query("COMMIT");
       return (await this.getAnalysis(id))!;
     } catch (error) {
@@ -957,13 +1378,31 @@ export class PostgresRepository implements AnalysisRepository {
     }
   }
 
-  async replaceArtifacts(id: string, artifacts: { kind: "csv" | "md"; path: string; sha256: string }[]): Promise<void> {
-    for (const artifact of artifacts) {
-      await this.pool.query(
-        `INSERT INTO artifacts (id,analysis_id,kind,path,sha256) VALUES ($1,$2,$3,$4,$5)
-         ON CONFLICT (analysis_id,kind) DO UPDATE SET path=EXCLUDED.path,sha256=EXCLUDED.sha256,created_at=now()`,
-        [randomUUID(), id, artifact.kind, artifact.path, artifact.sha256]
-      );
+  async replaceArtifacts(id: string, artifacts: { kind: "csv" | "md"; path: string; sha256: string }[], metadata: { durationMs?: number } = {}): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const analysis = await client.query("SELECT status FROM analyses WHERE id=$1 FOR UPDATE", [id]);
+      if (!analysis.rowCount) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
+      for (const artifact of artifacts) {
+        await client.query(
+          `INSERT INTO artifacts (id,analysis_id,kind,path,sha256) VALUES ($1,$2,$3,$4,$5)
+           ON CONFLICT (analysis_id,kind) DO UPDATE SET path=EXCLUDED.path,sha256=EXCLUDED.sha256,created_at=now()`,
+          [randomUUID(), id, artifact.kind, artifact.path, artifact.sha256]
+        );
+      }
+      await this.appendDossierEvent(client, id, "reports_generated", {
+        generatedAt: now(),
+        statusAtGeneration: String(analysis.rows[0].status),
+        durationMs: metadata.durationMs,
+        artifacts: artifacts.map(({ kind, sha256 }) => ({ kind, sha256 }))
+      });
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
     }
   }
 
@@ -972,11 +1411,33 @@ export class PostgresRepository implements AnalysisRepository {
     return result.rowCount === 0 ? undefined : { path: String(result.rows[0].path), sha256: String(result.rows[0].sha256) };
   }
 
-  private async applyReviewHistory(id: string, direction: "undo" | "redo"): Promise<ReviewHistoryState> {
+  private async getReviewSnapshotWithClient(client: PoolClient, id: string): Promise<ReviewSnapshot> {
+    const analysisResult = await client.query("SELECT status,progress_stage,progress_percent,requires_review,approved_at FROM analyses WHERE id=$1", [id]);
+    if (analysisResult.rowCount === 0) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
+    const [findingResult, candidateResult] = await Promise.all([
+      client.query("SELECT * FROM findings WHERE analysis_id=$1 ORDER BY created_at,id", [id]),
+      client.query("SELECT * FROM analysis_candidates WHERE analysis_id=$1 ORDER BY created_at,candidate_id", [id])
+    ]);
+    const analysis = analysisResult.rows[0] as Record<string, unknown>;
+    return {
+      findings: findingResult.rows.map((row: Record<string, unknown>) => rowToFinding(row)),
+      candidates: candidateResult.rows.map((row: Record<string, unknown>) => rowToCandidate(row)),
+      status: analysis.status as AnalysisRecord["status"],
+      progressStage: String(analysis.progress_stage),
+      progressPercent: Number(analysis.progress_percent),
+      requiresReview: Boolean(analysis.requires_review),
+      approvedAt: analysis.approved_at ? new Date(String(analysis.approved_at)).toISOString() : undefined
+    };
+  }
+
+  private async applyReviewHistory(id: string, direction: "undo" | "redo", actorUserId?: string): Promise<ReviewHistoryState> {
     if (!(await this.getAnalysis(id))) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      const lockedAnalysis = await client.query("SELECT id FROM analyses WHERE id=$1 FOR UPDATE", [id]);
+      if (lockedAnalysis.rowCount === 0) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
+      const before = await this.getReviewSnapshotWithClient(client, id);
       const result = await client.query(
         `SELECT id,before_state,after_state
          FROM review_history
@@ -994,6 +1455,12 @@ export class PostgresRepository implements AnalysisRepository {
       await this.restoreReviewSnapshot(client, id, snapshot);
       await client.query("UPDATE review_history SET undone=$3 WHERE analysis_id=$1 AND id=$2", [id, row.id, direction === "undo"]);
       await this.refreshReviewFeedback(client, id, Number(row.id));
+      await this.appendDossierEvent(client, id, "human_review_action", {
+        label: `${direction === "undo" ? "Desfazer" : "Refazer"}: ação ${String(row.id)}`,
+        historyId: Number(row.id),
+        before: dossierSnapshot(before),
+        after: dossierSnapshot(snapshot)
+      }, actorUserId);
       await client.query("COMMIT");
       return this.getReviewHistory(id);
     } catch (error) {
@@ -1033,17 +1500,17 @@ export class PostgresRepository implements AnalysisRepository {
     await client.query("DELETE FROM analysis_candidates WHERE analysis_id=$1", [id]);
     for (const candidate of snapshot.candidates) {
       await client.query(
-        `INSERT INTO analysis_candidates (id,analysis_id,page_id,candidate_id,bbox,context_bbox,status,evidence,alternatives,selected_item_id)
-         VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8::jsonb,$9::jsonb,$10)`,
+        `INSERT INTO analysis_candidates (id,analysis_id,page_id,candidate_id,bbox,context_bbox,status,evidence,alternatives,selected_item_id,discard_reason_code,discard_reason_note)
+         VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8::jsonb,$9::jsonb,$10,$11,$12)`,
         [candidate.id, id, candidate.sheetId, candidate.candidateId, JSON.stringify(candidate.bbox), JSON.stringify(candidate.contextBbox ?? null), candidate.status,
-          JSON.stringify(candidate.evidence), JSON.stringify(candidate.alternatives), candidate.selectedItemId ?? null]
+          JSON.stringify(candidate.evidence), JSON.stringify(candidate.alternatives), candidate.selectedItemId ?? null, candidate.discardReasonCode ?? null, candidate.discardReasonNote ?? null]
       );
     }
     for (const finding of snapshot.findings) {
       await client.query(
-        `INSERT INTO findings (id,analysis_id,page_id,item_id,bbox,source,evidence,confidence,review_status)
-         VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7::jsonb,$8,$9)`,
-        [finding.id, id, finding.sheetId, finding.itemId, JSON.stringify(finding.bbox), finding.source, JSON.stringify(finding.evidence), finding.confidence, finding.reviewStatus]
+        `INSERT INTO findings (id,analysis_id,page_id,item_id,bbox,source,evidence,confidence,review_status,discard_reason_code,discard_reason_note)
+         VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7::jsonb,$8,$9,$10,$11)`,
+        [finding.id, id, finding.sheetId, finding.itemId, JSON.stringify(finding.bbox), finding.source, JSON.stringify(finding.evidence), finding.confidence, finding.reviewStatus, finding.discardReasonCode ?? null, finding.discardReasonNote ?? null]
       );
     }
     await client.query(

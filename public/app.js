@@ -4,6 +4,7 @@
   const state = {
     analysisId: null,
     analysis: null,
+    principal: null,
     sheets: [],
     findings: [],
     candidates: [],
@@ -20,6 +21,18 @@
     previewUrl: null,
     pollTimer: null,
     backgroundTimer: null,
+    backgroundAnalyses: [],
+    backgroundTotal: 0,
+    backgroundOffset: 0,
+    backgroundCursor: null,
+    backgroundHasMore: false,
+    backgroundPageSize: 20,
+    backgroundSource: "server",
+    backgroundError: "",
+    backgroundLoading: false,
+    backgroundArtifactAvailability: {},
+    backgroundArtifactProbeVersion: 0,
+    currentArtifactProbeVersion: 0,
     toastTimer: null,
     zoom: 1,
     pan: null,
@@ -36,7 +49,11 @@
     fullscreenPreviousDocumentCollapsed: null,
     fullscreenPreviousReviewCollapsed: null,
     fullscreenToastParent: null,
-    fullscreenToastNextSibling: null
+    fullscreenToastNextSibling: null,
+    discardReasonResolver: null,
+    dossierReflectionAnalysisId: null,
+    dossierReflection: null,
+    retryingAnalysis: false
   };
 
   const $ = (selector) => document.querySelector(selector);
@@ -54,22 +71,84 @@
 
   class ApiError extends Error { constructor(message, code, status) { super(message); this.code = code; this.status = status; } }
 
+  function principalHas(permission) {
+    const principal = state.principal;
+    if (!principal) return false;
+    if (principal.superadmin) return true;
+    const implied = {
+      "analyses.create": ["analyses.read_own"],
+      "library.write": ["library.read"],
+      "analyses.review_own": ["analyses.read_own"],
+      "analyses.review_team": ["analyses.read_team"],
+      "analyses.review_all": ["analyses.read_all"]
+    };
+    return (principal.permissions || []).some((grant) => grant.permission === permission || (implied[grant.permission] || []).includes(permission));
+  }
+
+  function renderAccessNavigation() {
+    if (byId("library-entry-link")) byId("library-entry-link").hidden = !principalHas("library.read");
+    if (byId("settings-entry-link")) byId("settings-entry-link").hidden = !principalHas("admin.settings");
+    if (byId("users-entry-link")) byId("users-entry-link").hidden = !(principalHas("admin.users") && principalHas("access.delegate"));
+    if (byId("logout-button")) byId("logout-button").hidden = !state.principal;
+    if (byId("start-button")) {
+      byId("start-button").disabled = Boolean(state.principal && !principalHas("analyses.create"));
+      byId("start-button").title = byId("start-button").disabled ? "Sua conta não tem permissão para criar análises." : "";
+    }
+  }
+
+  function redirectToLogin() {
+    if (window.location.pathname.startsWith("/login")) return;
+    const path = window.location.pathname.replace(/\/+$/, "") || "/app";
+    const next = `${path}${window.location.search}${window.location.hash}`;
+    window.location.replace(`/login?next=${encodeURIComponent(next)}`);
+  }
+
   function authHeaders() {
-    const password = sessionStorage.getItem("planvision-password");
-    return password ? { "x-planvision-password": password } : {};
+    return {};
   }
 
   async function request(url, options = {}, retry = true) {
     const headers = { ...authHeaders(), ...(options.headers || {}) };
-    const response = await fetch(url, { ...options, headers });
+    const response = await fetch(url, { ...options, headers, credentials: "same-origin" });
     if (response.status === 401 && retry) {
-      const password = window.prompt("Informe a senha de acesso do PlanVision:");
-      if (password) { sessionStorage.setItem("planvision-password", password); return request(url, options, false); }
+      redirectToLogin();
+      throw new ApiError("Sua sessão expirou. Entre novamente para continuar.", "AUTH_REQUIRED", 401);
     }
     const contentType = response.headers.get("content-type") || "";
-    const body = contentType.includes("application/json") ? await response.json() : await response.text();
+    const isHead = String(options.method || "GET").toUpperCase() === "HEAD";
+    const body = isHead ? null : contentType.includes("application/json") ? await response.json() : await response.text();
     if (!response.ok) throw new ApiError(body?.error?.message || "Não foi possível concluir a operação", body?.error?.code, response.status);
     return body;
+  }
+
+  async function downloadApiFile(url, fallbackName) {
+    const requestOptions = { credentials: "same-origin", headers: authHeaders() };
+    const response = await fetch(url, requestOptions);
+    if (response.status === 401) {
+      redirectToLogin();
+      return;
+    }
+    if (!response.ok) {
+      const contentType = response.headers.get("content-type") || "";
+      const body = contentType.includes("application/json")
+        ? await response.json().catch(() => ({}))
+        : { error: { message: await response.text().catch(() => "") } };
+      throw new ApiError(body?.error?.message || "O arquivo não está disponível agora.", body?.error?.code, response.status);
+    }
+    const blobUrl = URL.createObjectURL(await response.blob());
+    const disposition = response.headers.get("content-disposition") || "";
+    const encodedFilename = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
+    const filename = encodedFilename
+      ? decodeURIComponent(encodedFilename)
+      : disposition.match(/filename="?([^";]+)"?/i)?.[1] || fallbackName || "download";
+    const anchor = document.createElement("a");
+    anchor.href = blobUrl;
+    anchor.download = filename;
+    anchor.hidden = true;
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
   }
 
   function showToast(message) {
@@ -220,12 +299,16 @@
 
   function showWork() {
     clearTimeout(state.backgroundTimer);
+    state.backgroundArtifactProbeVersion += 1;
+    state.backgroundArtifactAvailability = Object.fromEntries(Object.entries(state.backgroundArtifactAvailability).filter(([, value]) => !value?.checking));
     startScreen.hidden = true;
     workScreen.hidden = false;
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   function showStart() {
+    state.currentArtifactProbeVersion += 1;
+    state.backgroundArtifactAvailability = Object.fromEntries(Object.entries(state.backgroundArtifactAvailability).filter(([, value]) => !value?.checking));
     workScreen.hidden = true;
     startScreen.hidden = false;
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -370,38 +453,234 @@
     return ({ queued: ["Na fila", "QUE NA FILA", "status-queued"], inspecting: ["Lendo PDF", "LENDO PDF", "status-inspecting"], detecting: ["Encontrando símbolos", "LOCALIZANDO SÍMBOLOS", "status-detecting"], validating: ["Preparando revisão", "PREPARANDO REVISÃO", "status-validating"], ready_for_review: ["Pronto para conferir", "PRONTO PARA CONFERÊNCIA", "status-ready"], approved: ["Aprovado", "APROVADO", "status-approved"], failed: ["Falhou", "ATENÇÃO", "status-failed"] })[status] || [status, "ANÁLISE", "status-queued"];
   }
 
-  function backgroundDescription(analysis) {
-    if (analysis.status === "unavailable") return ["Não foi possível atualizar agora", "O registro continua salvo; clique para tentar abrir novamente."];
-    const [label] = statusInfo(analysis.status);
-    if (processingStatuses.includes(analysis.status)) return [`${label} em segundo plano`, `${analysis.progressStage} · você pode voltar quando estiver pronto.`];
-    if (analysis.status === "ready_for_review") return ["Pronta para conferência", "Abra para revisar as marcações antes de aprovar."];
-    if (analysis.status === "approved") return ["Relatórios liberados", "Abra para baixar a planilha e o relatório."];
-    return ["Análise com atenção", "Abra para ver o erro e enviar o arquivo novamente."];
+  function historyState(analysis) {
+    if (processingStatuses.includes(analysis.status)) {
+      const phase = statusInfo(analysis.status)[0];
+      const stage = analysis.progressStage ? ` · ${analysis.progressStage}` : "";
+      return { label: "Em andamento", detail: `${phase}${stage}`, tone: "running" };
+    }
+    if (analysis.status === "ready_for_review") return { label: "Pronta para conferir", detail: "Revise as marcações e aprove para liberar os relatórios.", tone: "ready" };
+    if (analysis.status === "approved") return { label: "Aprovada", detail: "A conferência foi concluída.", tone: "approved" };
+    if (analysis.status === "failed") return { label: "Falhou", detail: analysis.errorMessage || "Abra a análise para consultar o motivo e as opções disponíveis.", tone: "failed" };
+    return { label: "Status não reconhecido", detail: "Abra o registro para consultar a situação atual.", tone: "unknown" };
   }
 
-  async function refreshBackgroundCard() {
-    if (startScreen.hidden) return;
-    clearTimeout(state.backgroundTimer);
-    const card = byId("background-card");
+  function historyReportStatus(analysis) {
+    if (analysis.status === "approved") {
+      const availability = state.backgroundArtifactAvailability[analysis.id];
+      if (!availability || availability.checking) return { label: "Verificando relatórios", detail: "Consultando os arquivos no servidor", tone: "unknown" };
+      const availableCount = [availability.csv, availability.md].filter((available) => available === true).length;
+      if (availableCount === 2) return { label: "Relatórios disponíveis", detail: "Planilha e relatório confirmados no servidor", tone: "available" };
+      if (availableCount === 1) return { label: "Relatórios incompletos", detail: "Um arquivo foi localizado; o outro não foi confirmado", tone: "unavailable" };
+      if (availability.csv === false && availability.md === false) return { label: "Relatórios não localizados", detail: "O servidor não encontrou CSV nem MD", tone: "unavailable" };
+      return { label: "Disponibilidade não confirmada", detail: "Atualize para verificar novamente", tone: "unknown" };
+    }
+    if (analysis.status === "ready_for_review") return { label: "Relatórios pendentes", detail: "Aguardam conferência e aprovação", tone: "pending" };
+    if (analysis.status === "failed") return { label: "Relatórios indisponíveis", detail: "O processamento falhou", tone: "unavailable" };
+    if (processingStatuses.includes(analysis.status)) return { label: "Relatórios pendentes", detail: "Disponíveis após conferência e aprovação", tone: "pending" };
+    return { label: "Disponibilidade não informada", detail: "Consulte o registro da análise", tone: "unknown" };
+  }
+
+  async function probeHistoryArtifact(analysisId, kind) {
+    try {
+      await request(`/api/v1/analyses/${encodeURIComponent(analysisId)}/artifacts/${kind}`, { method: "HEAD" });
+      return true;
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return false;
+      return null;
+    }
+  }
+
+  async function verifyHistoryArtifactAvailability() {
+    const probeVersion = ++state.backgroundArtifactProbeVersion;
+    for (const [analysisId, availability] of Object.entries(state.backgroundArtifactAvailability)) {
+      if (availability?.checking) delete state.backgroundArtifactAvailability[analysisId];
+    }
+    const analyses = state.backgroundAnalyses.filter((analysis) => analysis.status === "approved");
+    const pending = analyses.filter((analysis) => !state.backgroundArtifactAvailability[analysis.id]);
+    for (let index = 0; index < pending.length; index += 4) {
+      const batch = pending.slice(index, index + 4);
+      batch.forEach((analysis) => { state.backgroundArtifactAvailability[analysis.id] = { checking: true, csv: null, md: null }; });
+      if (!startScreen.hidden) renderBackgroundHistory();
+      await Promise.all(batch.map(async (analysis) => {
+        const [csv, md] = await Promise.all([
+          probeHistoryArtifact(analysis.id, "csv"),
+          probeHistoryArtifact(analysis.id, "md")
+        ]);
+        if (probeVersion === state.backgroundArtifactProbeVersion) {
+          state.backgroundArtifactAvailability[analysis.id] = { checking: false, csv, md };
+        }
+      }));
+      if (probeVersion !== state.backgroundArtifactProbeVersion) return;
+      if (startScreen.hidden) return;
+      renderBackgroundHistory();
+    }
+  }
+
+  async function verifyCurrentReportAvailability() {
+    const analysisId = state.analysisId;
+    if (!analysisId || state.analysis?.status !== "approved") return;
+    const existing = state.backgroundArtifactAvailability[analysisId];
+    if (existing && !existing.checking) return;
+    const probeVersion = ++state.currentArtifactProbeVersion;
+    state.backgroundArtifactAvailability[analysisId] = { checking: true, csv: null, md: null };
+    renderResults();
+    renderSummary();
+    const [csv, md] = await Promise.all([
+      probeHistoryArtifact(analysisId, "csv"),
+      probeHistoryArtifact(analysisId, "md")
+    ]);
+    if (state.analysisId !== analysisId || probeVersion !== state.currentArtifactProbeVersion) return;
+    state.backgroundArtifactAvailability[analysisId] = { checking: false, csv, md };
+    renderResults();
+    renderSummary();
+  }
+
+  function formatAnalysisDate(value) {
+    const date = value ? new Date(value) : null;
+    return date && !Number.isNaN(date.getTime())
+      ? date.toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })
+      : "Data não informada";
+  }
+
+  function renderBackgroundHistory() {
     const list = byId("background-list");
-    const ids = readAnalysisIds();
-    if (!ids.length) { card.hidden = true; list.innerHTML = ""; return; }
-    const records = (await Promise.all(ids.slice(0, 5).map(async (id) => {
-      try { return (await request(`/api/v1/analyses/${id}`)).analysis; }
-      catch (error) {
-        if (error instanceof ApiError && error.status === 404) { forgetAnalysis(id); return null; }
-        return { id, name: "Análise salva", status: "unavailable" };
-      }
-    }))).filter(Boolean);
-    if (startScreen.hidden) return;
-    if (!records.length) { card.hidden = true; list.innerHTML = ""; return; }
+    const records = state.backgroundAnalyses;
+    const count = byId("background-count");
+    const empty = byId("background-empty");
+    const error = byId("background-error");
+    const loadMore = byId("load-more-analyses");
+    const pageStatus = byId("background-pagination-status");
+
+    count.textContent = state.backgroundLoading && !records.length
+      ? "Carregando análises…"
+      : state.backgroundSource === "local"
+        ? `${records.length} análise(s) lembrada(s) neste navegador`
+        : `${state.backgroundTotal} ${state.backgroundTotal === 1 ? "análise" : "análises"} no histórico`;
+    error.textContent = state.backgroundError;
+    error.hidden = !state.backgroundError;
+    empty.hidden = records.length > 0;
+    empty.textContent = state.backgroundLoading && !records.length
+      ? "Carregando o histórico…"
+      : state.backgroundError && !records.length
+        ? "O histórico não está disponível agora. Tente atualizar novamente."
+        : "Nenhuma análise encontrada. Envie uma planta em PDF para começar.";
+
     list.innerHTML = records.map((analysis) => {
-      const [label, help] = backgroundDescription(analysis);
-      return `<div class="background-item"><div class="background-item-copy"><strong>${escapeHtml(analysis.name)}</strong><small>${escapeHtml(label)} · ${escapeHtml(help)}</small></div><button class="small-button" type="button" data-open-analysis="${escapeAttr(analysis.id)}">Acompanhar →</button></div>`;
+      const current = historyState(analysis);
+      const reports = historyReportStatus(analysis);
+      const approved = analysis.status === "approved";
+      const progress = Number.isFinite(Number(analysis.progressPercent))
+        ? Math.max(0, Math.min(99, Number(analysis.progressPercent)))
+        : 0;
+      const progressMarkup = processingStatuses.includes(analysis.status)
+        ? `<div class="background-progress" role="progressbar" aria-label="Progresso informado" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}"><span style="width:${progress}%"></span></div>`
+        : "";
+      const availability = state.backgroundArtifactAvailability[analysis.id];
+      const reportLinks = approved && availability && !availability.checking
+        ? `${availability.csv === true ? `<a class="history-file-link" href="/api/v1/analyses/${encodeURIComponent(analysis.id)}/artifacts/csv" download data-api-download data-download-fallback="${escapeAttr((analysis.name || "analise") + "-quantificacao.csv")}">Planilha CSV</a>` : ""}${availability.md === true ? `<a class="history-file-link" href="/api/v1/analyses/${encodeURIComponent(analysis.id)}/artifacts/md" download data-api-download data-download-fallback="${escapeAttr((analysis.name || "analise") + "-relatorio.md")}">Relatório MD</a>` : ""}`
+        : "";
+      const reportActions = `${reportLinks}<span class="history-report-note">${escapeHtml(reports.detail)}</span>`;
+      return `<article class="background-item">
+        <div class="background-item-main">
+          <div class="background-item-heading"><strong title="${escapeAttr(analysis.name || "Planta sem nome")}">${escapeHtml(analysis.name || "Planta sem nome")}</strong><span class="history-status-pill ${current.tone}">${escapeHtml(current.label)}</span></div>
+          <p class="background-item-file" title="${escapeAttr(analysis.originalFilename || "")}">${escapeHtml(analysis.originalFilename || "Arquivo PDF")}</p>
+          <p class="background-item-created">Criada em ${escapeHtml(formatAnalysisDate(analysis.createdAt))}</p>
+          <p class="background-item-detail">${escapeHtml(current.detail)}</p>
+          <div class="background-report-row"><span class="history-status-pill report-${reports.tone}">${escapeHtml(reports.label)}</span>${reportActions}</div>
+          ${progressMarkup}
+        </div>
+        <div class="background-item-actions">
+          <button class="small-button" type="button" data-open-analysis="${escapeAttr(analysis.id)}">Abrir análise</button>
+          <a class="history-file-link" href="/api/v1/analyses/${encodeURIComponent(analysis.id)}/dossier.md" download data-api-download data-download-fallback="${escapeAttr("memorial-" + analysis.id + ".md")}">Memorial</a>
+        </div>
+      </article>`;
     }).join("");
-    card.hidden = false;
-    if (records.some((analysis) => processingStatuses.includes(analysis.status))) {
-      state.backgroundTimer = setTimeout(() => refreshBackgroundCard().catch(() => undefined), 5000);
+
+    pageStatus.textContent = state.backgroundSource === "local"
+      ? "A lista persistente da conta não respondeu."
+      : `Exibindo ${Math.min(state.backgroundOffset, state.backgroundTotal)} de ${state.backgroundTotal}.`;
+    loadMore.hidden = state.backgroundSource !== "server" || !state.backgroundHasMore;
+    loadMore.disabled = state.backgroundLoading;
+    loadMore.textContent = state.backgroundLoading ? "Carregando…" : "Carregar mais análises";
+    byId("refresh-history-button").disabled = state.backgroundLoading;
+    byId("refresh-history-button").textContent = state.backgroundLoading ? "Atualizando…" : "Atualizar";
+  }
+
+  async function refreshBackgroundCard({ append = false, preserveLoaded = false, checkArtifacts = false } = {}) {
+    if (startScreen.hidden || state.backgroundLoading) return;
+    clearTimeout(state.backgroundTimer);
+    state.backgroundLoading = true;
+    state.backgroundError = "";
+    if (checkArtifacts) {
+      state.backgroundArtifactProbeVersion += 1;
+      state.backgroundArtifactAvailability = {};
+    }
+    renderBackgroundHistory();
+    const offset = append ? state.backgroundOffset : 0;
+    const cursor = append ? state.backgroundCursor : null;
+    try {
+      const params = new URLSearchParams({ limit: String(state.backgroundPageSize) });
+      if (cursor) {
+        params.set("cursorId", cursor.id);
+      } else if (offset > 0) {
+        params.set("offset", String(offset));
+      }
+      const payload = await request(`/api/v1/analyses?${params.toString()}`);
+      if (startScreen.hidden) return;
+      const page = Array.isArray(payload.analyses) ? payload.analyses : [];
+      state.backgroundSource = "server";
+      state.backgroundTotal = Number.isFinite(Number(payload.total)) ? Number(payload.total) : page.length;
+      if (append) {
+        const knownIds = new Set(state.backgroundAnalyses.map((analysis) => analysis.id));
+        state.backgroundAnalyses.push(...page.filter((analysis) => !knownIds.has(analysis.id)));
+        state.backgroundOffset = state.backgroundAnalyses.length;
+        state.backgroundCursor = payload.nextCursor || null;
+        state.backgroundHasMore = Boolean(payload.hasMore);
+      } else if (preserveLoaded) {
+        const previouslyHadMore = state.backgroundHasMore;
+        const refreshedIds = new Set(page.map((analysis) => analysis.id));
+        const previouslyLoaded = state.backgroundAnalyses.filter((analysis) => !refreshedIds.has(analysis.id));
+        state.backgroundAnalyses = [...page, ...previouslyLoaded];
+        state.backgroundAnalyses.sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id));
+        state.backgroundOffset = state.backgroundAnalyses.length;
+        const oldest = state.backgroundAnalyses[state.backgroundAnalyses.length - 1];
+        state.backgroundCursor = oldest ? { id: oldest.id } : payload.nextCursor || null;
+        state.backgroundHasMore = Boolean(payload.hasMore || previouslyHadMore || state.backgroundOffset < state.backgroundTotal);
+      } else {
+        state.backgroundAnalyses = page;
+        state.backgroundOffset = page.length;
+        state.backgroundCursor = payload.nextCursor || null;
+        state.backgroundHasMore = Boolean(payload.hasMore);
+      }
+    } catch (requestError) {
+      if (startScreen.hidden) return;
+      state.backgroundError = requestError?.message || "Não foi possível consultar o histórico da conta.";
+      if (!append && !preserveLoaded) {
+        const ids = readAnalysisIds();
+        const cached = (await Promise.all(ids.map(async (id) => {
+          try { return (await request(`/api/v1/analyses/${encodeURIComponent(id)}`)).analysis; }
+          catch (error) {
+            if (error instanceof ApiError && error.status === 404) forgetAnalysis(id);
+            return null;
+          }
+        }))).filter(Boolean);
+        state.backgroundAnalyses = cached;
+        state.backgroundTotal = cached.length;
+        state.backgroundOffset = cached.length;
+        state.backgroundCursor = null;
+        state.backgroundHasMore = false;
+        state.backgroundSource = "local";
+      }
+    } finally {
+      state.backgroundLoading = false;
+      if (!startScreen.hidden) {
+        renderBackgroundHistory();
+        void verifyHistoryArtifactAvailability();
+        if (state.backgroundSource === "server" && state.backgroundAnalyses.some((analysis) => processingStatuses.includes(analysis.status))) {
+          state.backgroundTimer = setTimeout(() => void refreshBackgroundCard({ preserveLoaded: true }), 5000);
+        }
+      }
     }
   }
 
@@ -427,10 +706,20 @@
     try {
       await reloadData();
     } catch (error) {
+      if (error instanceof ApiError && error.status === 404) {
+        forgetAnalysis(id);
+        const url = new URL(window.location.href);
+        if (url.searchParams.get("analysis") === id) {
+          url.searchParams.delete("analysis");
+          window.history.replaceState({}, "", url);
+        }
+      }
       state.analysisId = null;
       state.analysis = null;
       showStart();
-      showToast(`A análise continua salva em Recentes. ${error.message || "Não foi possível reabri-la agora."}`);
+      showToast(error instanceof ApiError && error.status === 404
+        ? "Esta análise não está mais disponível. O histórico foi atualizado."
+        : `Não foi possível reabrir esta análise agora. ${error.message || "Tente novamente em instantes."}`);
     }
   }
 
@@ -641,6 +930,9 @@
     byId("analysis-error-help").textContent = error.help;
     byId("analysis-error-code").textContent = analysis.errorCode ? `Código interno: ${analysis.errorCode}` : "";
     byId("analysis-error-code").hidden = !analysis.errorCode;
+    byId("retry-button").disabled = state.retryingAnalysis;
+    byId("retry-button").textContent = state.retryingAnalysis ? "Preparando nova tentativa…" : "Reprocessar PDF preservado";
+    if (failed) byId("analysis-error-help").textContent = "O PDF original foi preservado. Reprocesse esta análise sem enviá-lo novamente.";
     renderWarnings(); renderSummary(); renderResults();
   }
 
@@ -661,15 +953,7 @@
 
   async function loadImage(image, url) {
     try {
-      if (!sessionStorage.getItem("planvision-password")) {
-        image.src = url;
-        if (image.decode) await image.decode().catch(() => undefined);
-        return;
-      }
-      const response = await fetch(url, { headers: authHeaders() });
-      if (!response.ok) throw new Error("preview");
-      const blob = await response.blob();
-      image.src = URL.createObjectURL(blob);
+      image.src = url;
       if (image.decode) await image.decode().catch(() => undefined);
     } catch { image.removeAttribute("src"); }
   }
@@ -1024,9 +1308,9 @@
   function bindFindingList(list) {
     list.querySelectorAll(".finding-card:not(.candidate-card)").forEach((card) => card.addEventListener("click", (event) => { if (event.target.closest("button, select")) return; state.selectedFindingId = card.dataset.cardId; renderMarkers(); renderFindings(); }));
     list.querySelectorAll(".candidate-card").forEach((card) => card.addEventListener("click", (event) => { if (event.target.closest("button, select")) return; state.selectedCandidateId = card.dataset.candidateCardId; state.selectedFindingId = null; renderMarkers(); renderFindings(); }));
-    list.querySelectorAll("[data-action]").forEach((button) => button.addEventListener("click", (event) => { event.stopPropagation(); updateFinding(button.dataset.findingId, button.dataset.action); }));
+    list.querySelectorAll("[data-action]").forEach((button) => button.addEventListener("click", (event) => { event.stopPropagation(); void updateFinding(button.dataset.findingId, button.dataset.action); }));
     list.querySelectorAll("[data-reclassify]").forEach((select) => select.addEventListener("change", (event) => { event.stopPropagation(); if (select.value) updateFinding(select.dataset.findingId, "reclassify", { itemId: select.value }); }));
-    list.querySelectorAll("[data-candidate-action]").forEach((button) => button.addEventListener("click", (event) => { event.stopPropagation(); updateCandidate(button.dataset.candidateId, button.dataset.candidateAction); }));
+    list.querySelectorAll("[data-candidate-action]").forEach((button) => button.addEventListener("click", (event) => { event.stopPropagation(); void updateCandidate(button.dataset.candidateId, button.dataset.candidateAction); }));
     list.querySelectorAll("[data-candidate-classify]").forEach((select) => select.addEventListener("change", (event) => {
       event.stopPropagation();
       if (!select.value) return;
@@ -1067,9 +1351,11 @@
     reviewBreakdown.hidden = breakdown.length === 0;
 
     const visibleFindings = state.showAll ? all : pendingFindings;
+    const reviewedCandidates = state.showAll ? currentCandidates().filter((candidate) => candidate.status === "rejected") : [];
     const visible = [
       ...visibleFindings.map((finding) => ({ type: "finding", value: finding })),
-      ...pendingCandidates.map((candidate) => ({ type: "candidate", value: candidate }))
+      ...pendingCandidates.map((candidate) => ({ type: "candidate", value: candidate })),
+      ...reviewedCandidates.map((candidate) => ({ type: "candidate", value: candidate }))
     ];
     const list = byId("finding-list");
     byId("finding-empty").hidden = visible.length !== 0;
@@ -1142,6 +1428,25 @@
     return details.length ? `<small class="visual-evidence">${escapeHtml(details.join(". "))}</small>` : "";
   }
 
+  function discardReasonText(code) {
+    return ({
+      not_security_item: "Não é um item de segurança",
+      outside_plan_area: "Fora da área útil da planta",
+      duplicate: "Item duplicado",
+      detection_artifact: "Artefato ou detecção incorreta",
+      wrong_class: "Classe sugerida incorreta",
+      uncertain: "Não foi possível confirmar",
+      other: "Outro motivo"
+    })[code] || "Sem motivo informado";
+  }
+
+  function discardReasonMarkup(record) {
+    if (!record.discardReasonCode && !record.discardReasonNote) return "";
+    const label = record.discardReasonCode ? discardReasonText(record.discardReasonCode) : "Sem categoria";
+    const note = record.discardReasonNote ? ` · ${escapeHtml(record.discardReasonNote)}` : "";
+    return `<div class="discard-reason-note"><strong>Motivo registrado:</strong> ${escapeHtml(label)}${note}</div>`;
+  }
+
   function findingCard(finding) {
     const status = finding.reviewStatus === "accepted" && finding.evidence?.autoApproved
       ? "Aprovada automaticamente · alta confiança"
@@ -1159,11 +1464,12 @@
     const confidenceTitle = Number.isFinite(score)
       ? `${estimatedScore !== undefined ? "Nota operacional estimada para este registro antigo" : "Nota operacional de apoio à classificação"}: ${scoreLabel}. Não representa taxa de acerto calibrada.`
       : "Não há nota numérica persistida para esta ocorrência.";
-    return `<article class="finding-card ${finding.reviewStatus} ${finding.id === state.selectedFindingId ? "selected" : ""}" data-card-id="${escapeAttr(finding.id)}"><div class="finding-top"><div><strong>${escapeHtml(finding.item?.name || finding.itemId)}</strong><small>${escapeHtml(status)} · ${escapeHtml(sourceLabel)}</small></div><span class="confidence ${finding.confidence}" title="${escapeAttr(confidenceTitle)}"><span>${escapeHtml(finding.confidence)}</span>${confidenceScore}</span></div><div class="finding-reason">${escapeHtml(finding.evidence?.reason || "Sugestão encontrada na planta")}</div>${visualEvidenceLine(finding.evidence)}<div class="finding-actions">${finding.reviewStatus !== "accepted" && finding.reviewStatus !== "corrected" ? `<button type="button" data-action="accept" data-finding-id="${escapeAttr(finding.id)}">✓ Aceitar</button>` : ""}${finding.reviewStatus !== "rejected" ? `<button type="button" class="reject-action" data-action="reject" data-finding-id="${escapeAttr(finding.id)}">× Descartar</button><button type="button" data-action="move" data-finding-id="${escapeAttr(finding.id)}">⌖ Corrigir posição</button><button type="button" data-action="resize" data-finding-id="${escapeAttr(finding.id)}">▣ Ajustar área</button>` : ""}<select class="reclassify-select" data-reclassify="true" data-finding-id="${escapeAttr(finding.id)}" aria-label="Reclassificar item"><option value="">Reclassificar item…</option>${choices}</select></div></article>`;
+    return `<article class="finding-card ${finding.reviewStatus} ${finding.id === state.selectedFindingId ? "selected" : ""}" data-card-id="${escapeAttr(finding.id)}"><div class="finding-top"><div><strong>${escapeHtml(finding.item?.name || finding.itemId)}</strong><small>${escapeHtml(status)} · ${escapeHtml(sourceLabel)}</small></div><span class="confidence ${finding.confidence}" title="${escapeAttr(confidenceTitle)}"><span>${escapeHtml(finding.confidence)}</span>${confidenceScore}</span></div><div class="finding-reason">${escapeHtml(finding.evidence?.reason || "Sugestão encontrada na planta")}</div>${discardReasonMarkup(finding)}${visualEvidenceLine(finding.evidence)}<div class="finding-actions">${finding.reviewStatus !== "accepted" && finding.reviewStatus !== "corrected" ? `<button type="button" data-action="accept" data-finding-id="${escapeAttr(finding.id)}">✓ Aceitar</button>` : ""}${finding.reviewStatus !== "rejected" ? `<button type="button" class="reject-action" data-action="reject" data-finding-id="${escapeAttr(finding.id)}">× Descartar</button><button type="button" data-action="move" data-finding-id="${escapeAttr(finding.id)}">⌖ Corrigir posição</button><button type="button" data-action="resize" data-finding-id="${escapeAttr(finding.id)}">▣ Ajustar área</button>` : ""}<select class="reclassify-select" data-reclassify="true" data-finding-id="${escapeAttr(finding.id)}" aria-label="Reclassificar item"><option value="">Reclassificar item…</option>${choices}</select></div></article>`;
   }
 
   function candidateCard(candidate) {
     const ambiguous = candidate.status === "ambiguous";
+    const rejected = candidate.status === "rejected";
     const alternatives = (candidate.alternatives || []).map((alternative) => alternative.item?.name || alternative.itemId).filter(Boolean);
     const choices = catalogOptions(reviewCatalogItems(candidate));
     const evidence = candidate.evidence || {};
@@ -1186,7 +1492,9 @@
       ? `Possível correspondência: ${escapeHtml(bestAlternative.item?.name || bestAlternative.itemId)}${scoreLabel ? ` · apoio ${scoreLabel}` : ""}.`
       : "Sem correspondência IT4 com apoio suficiente; escolha uma opção ou descarte.";
     const codeLabel = candidate.evidence?.anchorText ? `Rótulo próximo: ${candidate.evidence.anchorText}` : "Candidato detectado na planta";
-    return `<article class="finding-card candidate-card ${ambiguous ? "ambiguous" : "unclassified"} ${candidate.candidateId === state.selectedCandidateId ? "selected" : ""}" data-candidate-card-id="${escapeAttr(candidate.candidateId)}"><div class="finding-top"><div><strong>${ambiguous ? "Classificação ambígua" : "Candidato sem classificação"}</strong><small>${escapeHtml(codeLabel)}</small></div><span class="confidence ${confidence}" title="${escapeAttr(confidenceTitle)}"><span>${confidence}</span>${scoreLabel ? `<b class="confidence-score">${scoreLabel}</b>` : ""}</span></div><div class="finding-reason">${suggestion}</div>${visualEvidenceLine(evidence)}<div class="finding-actions"><select class="reclassify-select" data-candidate-classify="true" data-candidate-id="${escapeAttr(candidate.candidateId)}" aria-label="Escolher item para o candidato"><option value="">Escolher item…</option><option value="__create_symbol__">＋ Criar item a partir deste símbolo…</option>${choices}</select><button type="button" class="reject-action" data-candidate-action="reject" data-candidate-id="${escapeAttr(candidate.candidateId)}">Descartar</button></div></article>`;
+    const candidateStatus = rejected ? "Candidato descartado" : ambiguous ? "Classificação ambígua" : "Candidato sem classificação";
+    const reviewControls = rejected ? "" : `<div class="finding-actions"><select class="reclassify-select" data-candidate-classify="true" data-candidate-id="${escapeAttr(candidate.candidateId)}" aria-label="Escolher item para o candidato"><option value="">Escolher item…</option><option value="__create_symbol__">＋ Criar item a partir deste símbolo…</option>${choices}</select><button type="button" class="reject-action" data-candidate-action="reject" data-candidate-id="${escapeAttr(candidate.candidateId)}">Descartar</button></div>`;
+    return `<article class="finding-card candidate-card ${rejected ? "rejected" : ambiguous ? "ambiguous" : "unclassified"} ${candidate.candidateId === state.selectedCandidateId ? "selected" : ""}" data-candidate-card-id="${escapeAttr(candidate.candidateId)}"><div class="finding-top"><div><strong>${candidateStatus}</strong><small>${escapeHtml(codeLabel)}</small></div><span class="confidence ${confidence}" title="${escapeAttr(confidenceTitle)}"><span>${confidence}</span>${scoreLabel ? `<b class="confidence-score">${scoreLabel}</b>` : ""}</span></div><div class="finding-reason">${suggestion}</div>${discardReasonMarkup(candidate)}${visualEvidenceLine(evidence)}${reviewControls}</article>`;
   }
 
   function resetResizeState() {
@@ -1243,16 +1551,39 @@
     if (action === "resize") { beginResize(findingId); return; }
     if (state.resizeFindingId) { resetResizeState(); clearViewerMode(); }
     if (action === "move") { state.moveFindingId = findingId; setViewerMode("Clique na posição correta na planta"); showToast("Agora clique na posição correta da ocorrência."); return; }
-    try { await request(`/api/v1/analyses/${state.analysisId}/findings/${findingId}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, ...extra }) }); await reloadData(); showToast(action === "reject" ? "Ocorrência descartada." : "Ocorrência atualizada."); } catch (error) { showToast(error.message); }
+    try {
+      const discard = action === "reject" ? await askDiscardReason() : {};
+      if (discard === null) return;
+      await request(`/api/v1/analyses/${state.analysisId}/findings/${findingId}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, ...extra, ...discard }) });
+      await reloadData();
+      showToast(action === "reject" ? "Ocorrência descartada e registrada no histórico." : "Ocorrência atualizada.");
+    } catch (error) { showToast(error.message); }
   }
 
   async function updateCandidate(candidateId, action, itemId) {
     try {
-      await request(`/api/v1/analyses/${state.analysisId}/candidates/${encodeURIComponent(candidateId)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, ...(itemId ? { itemId } : {}) }) });
+      const discard = action === "reject" ? await askDiscardReason() : {};
+      if (discard === null) return;
+      await request(`/api/v1/analyses/${state.analysisId}/candidates/${encodeURIComponent(candidateId)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, ...(itemId ? { itemId } : {}), ...discard }) });
       state.selectedCandidateId = null;
       await reloadData();
-      showToast(action === "reject" ? "Candidato descartado." : "Candidato classificado e incluído na revisão.");
+      showToast(action === "reject" ? "Candidato descartado e registrado no histórico." : "Candidato classificado e incluído na revisão.");
     } catch (error) { showToast(error.message); }
+  }
+
+  function askDiscardReason() {
+    return new Promise((resolve) => {
+      state.discardReasonResolver = resolve;
+      byId("discard-reason").value = "";
+      byId("discard-note").value = "";
+      byId("discard-dialog").showModal();
+    });
+  }
+
+  function settleDiscardReason(value) {
+    const resolve = state.discardReasonResolver;
+    state.discardReasonResolver = null;
+    if (resolve) resolve(value);
   }
 
   function boundedUnit(value) { return Math.max(0, Math.min(1, value)); }
@@ -1413,6 +1744,10 @@
     byId("symbol-create-dialog").showModal();
     try {
       const response = await fetch(sheet.previewUrl, { headers: authHeaders() });
+      if (response.status === 401) {
+        redirectToLogin();
+        return;
+      }
       if (!response.ok) throw new Error("Não foi possível carregar a prancha para ajustar o recorte.");
       const blob = await response.blob();
       if (state.symbolCreate !== editor) return;
@@ -1640,6 +1975,7 @@
     state.traceMeta = { ...emptyTraceMeta(), ...tracePayload };
     if (!state.currentSheetId || !state.sheets.some((sheet) => sheet.id === state.currentSheetId)) state.currentSheetId = state.sheets[0]?.id || null;
     renderAnalysis(); renderTrace(); renderSheets(); await renderViewer({ preserveView: true }); renderFindings();
+    if (state.analysis.status === "approved") void verifyCurrentReportAvailability();
     await loadHistory();
     if (processingStatuses.includes(state.analysis.status)) schedulePoll(); else clearTimeout(state.pollTimer);
   }
@@ -1708,6 +2044,7 @@
     reports_generation_started: "Gerando relatórios",
     reports_generated: "Relatórios gerados",
     queue_job_active: "Worker assumiu o processamento",
+    analysis_queue_recovered: "Análise recuperada e reenfileirada",
     analysis_worker_heartbeat: "Worker ainda processando a análise",
     queue_job_stalled: "Worker perdeu a comunicação",
     queue_job_failed: "Falha registrada na fila",
@@ -1772,18 +2109,94 @@
     byId("summary-items").textContent = String(reportItemIds.length);
     byId("summary-sheets").textContent = String(summary.countedSheets);
     byId("summary-state").textContent = approved ? "Aprovado" : summary.pendingReview || pendingCandidates ? "Revisar" : "Pronto";
-    byId("summary-state-help").textContent = approved ? "Relatórios liberados" : summary.pendingReview ? `${summary.pendingReview} para conferir${highConfidenceJev ? ` · ${highConfidenceJev} Jev alta confiança` : ""}` : pendingCandidates ? `${pendingCandidates} ponto(s) precisam de decisão` : "Aprovação ainda necessária";
+    const reportAvailability = state.backgroundArtifactAvailability[state.analysisId];
+    byId("summary-state-help").textContent = approved
+      ? reportAvailability?.csv === true && reportAvailability?.md === true
+        ? "Relatórios disponíveis"
+        : reportAvailability?.checking || !reportAvailability
+          ? "Verificando arquivos"
+          : "Disponibilidade não confirmada"
+      : summary.pendingReview
+        ? `${summary.pendingReview} para conferir${highConfidenceJev ? ` · ${highConfidenceJev} Jev alta confiança` : ""}`
+        : pendingCandidates
+          ? `${pendingCandidates} ponto(s) precisam de decisão`
+          : "Aprovação ainda necessária";
   }
 
   function renderResults() {
     const ready = ["ready_for_review", "approved"].includes(state.analysis?.status); byId("results-section").hidden = !ready; if (!ready) return;
     const approved = state.analysis.status === "approved";
     byId("results-title").textContent = approved ? "Resumo para download" : "Prévia da quantificação";
-    byId("results-help").textContent = approved ? "Os arquivos refletem somente as ocorrências aceitas ou corrigidas." : "Os números abaixo são sugestões. Confira as marcações e aprove a análise para liberar os arquivos.";
+    const availability = state.backgroundArtifactAvailability[state.analysisId];
+    if (!approved) {
+      byId("results-help").textContent = "Os números abaixo são sugestões. Confira as marcações; os relatórios ficam pendentes até a aprovação.";
+    } else if (!availability || availability.checking) {
+      byId("results-help").textContent = "A análise foi aprovada. Verificando no servidor se a planilha e o relatório estão disponíveis.";
+    } else if (availability.csv === true && availability.md === true) {
+      byId("results-help").textContent = "Os arquivos foram localizados no servidor e refletem somente as ocorrências aprovadas ou corrigidas.";
+    } else if (availability.csv === true || availability.md === true) {
+      byId("results-help").textContent = "Um dos relatórios foi localizado. O outro ainda não foi encontrado no servidor.";
+    } else if (availability.csv === false && availability.md === false) {
+      byId("results-help").textContent = "O servidor não localizou os arquivos de relatório desta análise aprovada.";
+    } else {
+      byId("results-help").textContent = "A análise foi aprovada, mas a disponibilidade dos arquivos não pôde ser confirmada.";
+    }
     const body = byId("results-body");
     const reportItemIds = [...new Set([...(state.analysis.activeItemIds || []), ...state.findings.filter((finding) => finding.reviewStatus !== "rejected").map((finding) => finding.itemId)])];
     body.innerHTML = reportItemIds.map((itemId) => { const item = state.catalog.find((candidate) => candidate.id === itemId); const total = state.findings.filter((finding) => finding.itemId === itemId && finding.reviewStatus !== "rejected").length; const line = item?.measurementType === "line_area"; return `<tr><td>${escapeHtml(item?.name || itemId)}</td><td>${escapeHtml(item?.category || "")}</td><td>${escapeHtml(item?.unit || "")}</td><td>${line ? "—" : total}</td><td class="table-status ${approved ? "approved" : ""}">${line ? "Revisar medição" : approved ? "Aprovado" : "Rascunho"}</td></tr>`; }).join("");
-    const base = `/api/v1/analyses/${state.analysisId}/artifacts`; byId("csv-link").href = `${base}/csv`; byId("md-link").href = `${base}/md`; byId("csv-link").hidden = !approved; byId("md-link").hidden = !approved;
+    const base = `/api/v1/analyses/${state.analysisId}`;
+    byId("dossier-link").href = `${base}/dossier.md`;
+    byId("dossier-link").hidden = false;
+    byId("dossier-reflection-button").hidden = Boolean(state.principal && ![
+      "analyses.review_own", "analyses.review_team", "analyses.review_all"
+    ].some(principalHas));
+    if (state.dossierReflectionAnalysisId !== state.analysisId) {
+      state.dossierReflectionAnalysisId = state.analysisId;
+      state.dossierReflection = null;
+      void loadDossierReflection();
+    }
+    byId("csv-link").href = `${base}/artifacts/csv`;
+    byId("md-link").href = `${base}/artifacts/md`;
+    byId("csv-link").hidden = !approved || availability?.csv !== true;
+    byId("md-link").hidden = !approved || availability?.md !== true;
+  }
+
+  function renderDossierReflection() {
+    const section = byId("dossier-reflection");
+    const record = state.dossierReflection;
+    section.hidden = !record;
+    byId("dossier-reflection-button").textContent = record ? "Atualizar reflexão" : "Gerar reflexão da IA";
+    if (!record) return;
+    byId("dossier-reflection-summary").textContent = record.reflection?.summary || "A reflexão não trouxe um resumo.";
+    const eventNumber = Number(record.basedOnSequenceNumber || 0);
+    const citations = Array.isArray(record.reflection?.sourceEventSequenceNumbers)
+      ? record.reflection.sourceEventSequenceNumbers.map((sequence) => "#" + sequence).join(", ")
+      : "sem citações";
+    byId("dossier-reflection-meta").textContent = (record.provider || "IA") + " · " + (record.model || "modelo sem nome") + " · cita " + citations + " · baseada nos eventos até " + eventNumber;
+    const renderList = (id, items) => {
+      const list = byId(id);
+      const values = Array.isArray(items) ? items : [];
+      list.replaceChildren(...(values.length ? values : ["Nenhum ponto registrado."]).map((value) => {
+        const item = document.createElement("li");
+        item.textContent = String(value);
+        return item;
+      }));
+    };
+    renderList("dossier-reflection-observations", record.reflection?.observations);
+    renderList("dossier-reflection-opportunities", record.reflection?.improvementOpportunities);
+    renderList("dossier-reflection-limitations", record.reflection?.limitations);
+  }
+
+  async function loadDossierReflection() {
+    const analysisId = state.analysisId;
+    if (!analysisId) return;
+    try {
+      const payload = await request("/api/v1/analyses/" + analysisId + "/dossier");
+      if (state.analysisId !== analysisId) return;
+      const event = [...(payload.events || [])].reverse().find((entry) => entry.eventType === "ai_reflection_generated");
+      state.dossierReflection = event?.payload || null;
+      renderDossierReflection();
+    } catch { /* o dossiê continua disponível para download mesmo sem carregar a reflexão */ }
   }
 
   uploadForm.addEventListener("submit", async (event) => {
@@ -1799,7 +2212,49 @@
   byId("new-analysis-button").addEventListener("click", () => { clearTimeout(state.pollTimer); state.analysisId = null; state.analysis = null; state.findings = []; state.candidates = []; state.history = { canUndo: false, canRedo: false, undoLabel: null, redoLabel: null, busy: false }; state.traceEvents = []; state.traceMeta = emptyTraceMeta(); state.sheets = []; state.currentSheetId = null; state.selectedCandidateId = null; state.zoom = 1; state.pan = null; state.drag = null; resetResizeState(); clearViewerMode(); renderHistory(); fileInput.value = ""; byId("project-name").value = ""; byId("file-title").textContent = "Arraste o PDF aqui"; byId("file-subtitle").textContent = "ou clique para escolher um arquivo"; showStart(); });
   byId("continue-later-button").addEventListener("click", () => { clearTimeout(state.pollTimer); state.moveFindingId = null; state.addItemId = null; resetResizeState(); clearViewerMode(); showStart(); showToast("Tudo certo — a análise continua no servidor. Você pode voltar quando quiser."); });
   byId("background-list").addEventListener("click", (event) => { const button = event.target.closest("[data-open-analysis]"); if (button) void openAnalysis(button.dataset.openAnalysis); });
-  byId("retry-button").addEventListener("click", () => { if (state.analysisId) reloadData().then(() => showToast("Situação atualizada.")).catch((error) => showToast(error.message)); });
+  document.addEventListener("click", (event) => {
+    const link = event.target instanceof Element ? event.target.closest("a[data-api-download]") : null;
+    if (!link || link.hidden) return;
+    event.preventDefault();
+    void downloadApiFile(link.href, link.dataset.downloadFallback).catch((error) => showToast(error.message || "Não foi possível baixar o arquivo."));
+  });
+  byId("refresh-history-button").addEventListener("click", () => void refreshBackgroundCard({ checkArtifacts: true }));
+  byId("load-more-analyses").addEventListener("click", () => void refreshBackgroundCard({ append: true }));
+  byId("retry-button").addEventListener("click", async () => {
+    if (!state.analysisId) return;
+    if (state.analysis?.status !== "failed") {
+      await reloadData().then(() => showToast("Situação atualizada.")).catch((error) => showToast(error.message));
+      return;
+    }
+    const button = byId("retry-button");
+    state.retryingAnalysis = true;
+    button.disabled = true;
+    button.textContent = "Preparando nova tentativa…";
+    try {
+      await request(`/api/v1/analyses/${encodeURIComponent(state.analysisId)}/retry`, { method: "POST" });
+      await reloadData();
+      showToast("Análise reenfileirada. O PDF original continua preservado.");
+    } catch (error) {
+      showToast(error.message || "Não foi possível reprocessar esta análise.");
+    } finally {
+      state.retryingAnalysis = false;
+      button.disabled = false;
+    }
+  });
+  byId("dossier-reflection-button").addEventListener("click", async () => {
+    const button = byId("dossier-reflection-button");
+    button.disabled = true;
+    button.textContent = "Muse refletindo…";
+    try {
+      const payload = await request("/api/v1/analyses/" + state.analysisId + "/dossier/reflection", { method: "POST" });
+      state.dossierReflection = payload.event?.payload || null;
+      renderDossierReflection();
+      showToast(payload.reused ? "A reflexão atual já estava registrada." : "Reflexão do Muse registrada no dossiê.");
+    } catch (error) {
+      showToast(error.message || "Não foi possível gerar a reflexão do Muse.");
+      button.textContent = state.dossierReflection ? "Atualizar reflexão" : "Gerar reflexão da IA";
+    } finally { button.disabled = false; }
+  });
   byId("trace-panel").addEventListener("toggle", () => { if (byId("trace-panel").open) void loadTrace(); });
   byId("filter-pending").addEventListener("click", () => { state.showAll = false; byId("filter-pending").classList.add("active"); byId("filter-all").classList.remove("active"); renderFindings(); });
   byId("filter-all").addEventListener("click", () => { state.showAll = true; byId("filter-all").classList.add("active"); byId("filter-pending").classList.remove("active"); renderFindings(); });
@@ -1920,6 +2375,17 @@
   byId("add-occurrence-button").addEventListener("click", () => { if (!state.currentSheetId) { showToast("Escolha uma prancha antes de adicionar um item."); return; } const select = byId("add-item"); const items = reviewCatalogItems(); select.innerHTML = catalogOptions(items); if (!items.length) { showToast("O catálogo IT4 ainda não foi carregado."); return; } byId("add-dialog").showModal(); });
   byId("close-dialog").addEventListener("click", () => byId("add-dialog").close()); byId("cancel-add").addEventListener("click", () => byId("add-dialog").close());
   byId("add-form").addEventListener("submit", (event) => { event.preventDefault(); state.addItemId = byId("add-item").value; byId("add-dialog").close(); setViewerMode("Arraste para delimitar o símbolo na planta"); showToast("Clique e arraste ao redor do símbolo. Um clique simples marca uma área pequena."); });
+  byId("discard-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const note = byId("discard-note").value.trim();
+    const selectedCode = byId("discard-reason").value;
+    const discard = selectedCode || note ? { discardReasonCode: selectedCode || "other", ...(note ? { discardReasonNote: note } : {}) } : {};
+    settleDiscardReason(discard);
+    byId("discard-dialog").close();
+  });
+  byId("discard-cancel").addEventListener("click", () => byId("discard-dialog").close());
+  byId("discard-close").addEventListener("click", () => byId("discard-dialog").close());
+  byId("discard-dialog").addEventListener("close", () => settleDiscardReason(null));
   byId("symbol-create-close").addEventListener("click", () => byId("symbol-create-dialog").close());
   byId("symbol-create-cancel").addEventListener("click", () => byId("symbol-create-dialog").close());
   byId("symbol-create-dialog").addEventListener("click", (event) => { if (event.target === byId("symbol-create-dialog")) byId("symbol-create-dialog").close(); });
@@ -2024,8 +2490,21 @@
   function escapeHtml(value) { return String(value ?? "").replace(/[&<>'"]/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[character]); }
   function escapeAttr(value) { return escapeHtml(value); }
 
-  const rememberedAnalysis = new URLSearchParams(window.location.search).get("analysis") || localStorage.getItem(analysisStorageKey) || readAnalysisIds()[0];
-  if (rememberedAnalysis) {
-    void openAnalysis(rememberedAnalysis);
-  } else void refreshBackgroundCard();
+  byId("logout-button").addEventListener("click", async () => {
+    await fetch("/api/v1/auth/session", { method: "DELETE", credentials: "same-origin", headers: authHeaders() }).catch(() => undefined);
+    state.principal = null;
+    renderAccessNavigation();
+    window.location.assign("/login?next=%2Fapp");
+  });
+
+  void fetch("/api/v1/auth/session", { credentials: "same-origin" }).then(async (response) => {
+    if (response.status === 401) { redirectToLogin(); return; }
+    if (!response.ok) { showToast("Não foi possível verificar sua sessão. Atualize a página para tentar novamente."); return; }
+    const payload = await response.json();
+    state.principal = payload.principal || null;
+    renderAccessNavigation();
+    const rememberedAnalysis = new URLSearchParams(window.location.search).get("analysis") || localStorage.getItem(analysisStorageKey) || readAnalysisIds()[0];
+    if (rememberedAnalysis) void openAnalysis(rememberedAnalysis);
+    else void refreshBackgroundCard();
+  }).catch(() => undefined);
 })();

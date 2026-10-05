@@ -12,6 +12,7 @@ export type Confidence = "alta" | "media" | "baixa";
 export type ReviewStatus = "suggested" | "accepted" | "corrected" | "rejected";
 export type ReviewFeedbackAction = "accept" | "reject" | "move" | "resize" | "reclassify" | "classify_candidate" | "reject_candidate" | "add";
 export type ReviewFeedbackTarget = "finding" | "candidate";
+export type DiscardReasonCode = "not_security_item" | "outside_plan_area" | "duplicate" | "detection_artifact" | "wrong_class" | "uncertain" | "other";
 export type ReviewFeedbackLabel = "class_confirmed" | "class_corrected" | "false_positive" | "localization_corrected" | "manual_positive";
 export type DetectionSource = "vector" | "ocr" | "cv" | "muse" | "jev" | "manual";
 export type CandidateDetectionMethod = "project_code" | "safety_color" | "pdf_vector_geometry";
@@ -271,6 +272,8 @@ export type Finding = {
   evidence: Evidence;
   confidence: Confidence;
   reviewStatus: ReviewStatus;
+  discardReasonCode?: DiscardReasonCode;
+  discardReasonNote?: string;
 };
 
 export type CandidateAlternative = {
@@ -296,6 +299,8 @@ export type AnalysisCandidate = {
   evidence: Evidence;
   alternatives: CandidateAlternative[];
   selectedItemId?: string;
+  discardReasonCode?: DiscardReasonCode;
+  discardReasonNote?: string;
 };
 
 export type AnalysisSummary = {
@@ -311,6 +316,9 @@ export type AnalysisSummary = {
 
 export type AnalysisRecord = {
   id: string;
+  /** Monotonic generation used to prevent stale workers overwriting retries. */
+  executionAttempt?: number;
+  ownerUserId?: string;
   name: string;
   originalFilename: string;
   inputSha256: string;
@@ -329,8 +337,156 @@ export type AnalysisRecord = {
   summary: AnalysisSummary;
 };
 
+export type AnalysisDossierEventType = "analysis_created" | "analysis_execution_started" | "pipeline_result_recorded" | "human_review_action" | "analysis_approved" | "analysis_failed" | "analysis_retry_requested" | "ai_reflection_generated" | "reports_generated";
+
+/** Configuração não secreta efetivamente usada numa execução. */
+export type AnalysisProvenance = {
+  schemaVersion: "planvision.analysis-provenance.v1";
+  capturedAt: string;
+  application: { version: string; buildId?: string };
+  catalog: {
+    version: string;
+    source: string;
+    items: Array<{ id: string; version: number; origin: "it4" | "custom" }>;
+  };
+  pipeline: {
+    detector: "planvision-vector-cv.v1";
+    previewDpi: number;
+    visionDpi: number;
+    maxPages: number;
+    timeoutMs: number;
+    pageSegmentation: "muse_content_regions" | "local_only";
+    uncertainScopePolicy: "preserve_candidates_for_review";
+  };
+  models: {
+    decisionProvider: "jev" | "muse" | "baseline";
+    jev: {
+      enabled: boolean;
+      configured: boolean;
+      model?: string;
+      batchSize?: number;
+      timeoutMs?: number;
+      humanReviewedExamplesEnabled?: boolean;
+      autoAcceptMinConfidence?: number;
+      autoAcceptMinProbability?: number;
+    };
+    muse: {
+      enabled: boolean;
+      configured: boolean;
+      model?: string;
+      usedForPageSegmentation: boolean;
+      availableForCandidateDescription: boolean;
+    };
+  };
+  contracts: {
+    candidateDetector: "planvision.vector-cv.v1";
+    pageSegmentation: "planvision.page-layout.v1";
+    visualDescription: "planvision.visual-description.v1";
+    jevDecision: "planvision.jev-decision.v1";
+  };
+  execution?: {
+    pagesInspected: number;
+    layoutPagesSubmitted: number;
+    layoutPagesSucceeded: number;
+    layoutScopesApplied: number;
+    layoutCandidatesPreservedOnUncertainty: number;
+    candidatesDetected: number;
+    candidatesSentToMuseDescription: number;
+    candidatesDescribedByMuse: number;
+    candidatesSentToMuseClassification: number;
+    museDecisionsReturned: number;
+    candidatesSentToMuseFallback: number;
+    candidatesSentToJev: number;
+    jevDecisionsReturned: number;
+    findingsReturned: number;
+    candidatesReturned: number;
+    stageDurationsMs?: {
+      pdfInspection?: number;
+      pageSegmentation?: number;
+      localDetection?: number;
+      museVisualDescription?: number;
+      jevClassification?: number;
+      museClassification?: number;
+      legacyVisualFallback?: number;
+    };
+    stageFailures?: {
+      pageSegmentation?: number;
+      jevClassification?: number;
+      museClassification?: number;
+      legacyVisualFallback?: number;
+    };
+  };
+};
+
+export type AnalysisDossierReflection = {
+  summary: string;
+  observations: string[];
+  improvementOpportunities: string[];
+  limitations: string[];
+  sourceEventSequenceNumbers: number[];
+};
+
+export type DossierReflectionFacts = {
+  analysis: {
+    status: string;
+    statusEventSequenceNumber?: number;
+    catalogVersion: string;
+    provider: string;
+    progressPercent: number;
+    summary: {
+      totalFindings: number;
+      acceptedFindings: number;
+      pendingReview: number;
+      activeItems: number;
+      countedSheets: number;
+      unclassifiedCandidates: number;
+      ambiguousCandidates: number;
+    };
+  };
+  pipeline: {
+    evidenceSequenceNumber?: number;
+    sheetTypes: Record<string, number>;
+    findingConfidence: Record<string, number>;
+    autoApprovedFindings: number;
+    candidateStatuses: Record<string, number>;
+    warningsCount: number;
+  };
+  humanReview: {
+    actionCounts: Partial<Record<ReviewFeedbackAction, number>>;
+    discardReasonCounts: Partial<Record<DiscardReasonCode, number>>;
+    recordedActions: number;
+    historyInterpretation: "event_volume_not_net_state";
+    recentActions: Array<{
+      sequenceNumber: number;
+      action: ReviewFeedbackAction;
+      discardReasonCode?: DiscardReasonCode;
+      proposedItemId?: string;
+      confirmedItemId?: string;
+      rejectedItemId?: string;
+      modelConfidence?: number;
+      confidenceScore?: number;
+    }>;
+  };
+  evidenceSequenceNumbers: number[];
+  evidenceBoundary: string;
+};
+
+/** Registro cronológico de auditoria, separado da pilha reversível de undo/redo. */
+export type AnalysisDossierEvent = {
+  id: number;
+  analysisId: string;
+  sequenceNumber: number;
+  eventType: AnalysisDossierEventType;
+  actorUserId?: string;
+  targetType?: ReviewFeedbackTarget;
+  targetId?: string;
+  payload: Record<string, unknown>;
+  createdAt: string;
+};
+
 export type CreateAnalysisInput = {
   id: string;
+  ownerUserId?: string;
   name: string;
   originalFilename: string;
   inputSha256: string;
@@ -341,12 +497,16 @@ export type UpdateFindingInput = {
   action: "accept" | "reject" | "move" | "resize" | "reclassify";
   itemId?: string;
   bbox?: BBox;
+  discardReasonCode?: DiscardReasonCode;
+  discardReasonNote?: string;
 };
 
 export type UpdateCandidateInput = {
   action: "classify" | "reject";
   itemId?: string;
   bbox?: BBox;
+  discardReasonCode?: DiscardReasonCode;
+  discardReasonNote?: string;
 };
 
 export type AddFindingInput = {
@@ -392,10 +552,13 @@ export type ReviewFeedbackDraft = {
   pageNumber?: number;
   findingId?: string;
   candidateId?: string;
+  actorUserId?: string;
   label: ReviewFeedbackLabel;
   proposedItemId?: string;
   confirmedItemId?: string;
   rejectedItemId?: string;
+  discardReasonCode?: DiscardReasonCode;
+  discardReasonNote?: string;
   proposedBbox?: BBox;
   correctedBbox?: BBox;
   features: ReviewFeedbackFeatures;
@@ -449,6 +612,18 @@ export type HumanReviewedOccurrenceExampleQuery = {
   itemIds: string[];
   excludeAnalysisId: string;
   limitPerItem?: number;
+};
+
+export type HumanReviewedRejectionReason = Extract<DiscardReasonCode, "not_security_item" | "outside_plan_area" | "detection_artifact">;
+export type HumanReviewedRejectionExample = {
+  description: string;
+  reason: HumanReviewedRejectionReason;
+  candidateKind?: Evidence["candidateKind"];
+  candidateFamily?: Evidence["candidateFamily"];
+};
+export type HumanReviewedRejectionExampleQuery = {
+  excludeAnalysisId: string;
+  limitPerReason?: number;
 };
 
 /** Persisted application setting. Secret values are stored only as authenticated ciphertext. */
@@ -513,6 +688,7 @@ export type PipelineOutput = {
   activeItemIds: string[];
   warnings: string[];
   provider: string;
+  provenance?: AnalysisProvenance;
 };
 
 export type ProgressUpdate = {
@@ -520,6 +696,13 @@ export type ProgressUpdate = {
   stage: string;
   percent: number;
   requiresReview?: boolean;
+};
+
+export type AnalysisListCursor = { id: string };
+export type AnalysisListPage = {
+  analyses: AnalysisRecord[];
+  hasMore: boolean;
+  nextCursor?: AnalysisListCursor;
 };
 
 export interface AnalysisRepository {
@@ -536,26 +719,46 @@ export interface AnalysisRepository {
   getSymbolLibraryImage(imageId: string): Promise<SymbolReferenceImage & { bytes: Uint8Array }>;
   getSymbolReferenceImages(imageIds: string[]): Promise<SymbolReferenceImage[]>;
   createAnalysis(input: CreateAnalysisInput): Promise<AnalysisRecord>;
+  listAnalyses(options?: { ownerUserId?: string; ownerUserIds?: string[]; limit?: number; offset?: number }): Promise<AnalysisRecord[]>;
+  listAnalysesPage(options?: { ownerUserId?: string; ownerUserIds?: string[]; limit?: number; offset?: number; cursor?: AnalysisListCursor }): Promise<AnalysisListPage>;
+  countAnalyses(options?: { ownerUserId?: string; ownerUserIds?: string[] }): Promise<number>;
   getAnalysis(id: string): Promise<AnalysisRecord | undefined>;
-  updateProgress(id: string, update: ProgressUpdate): Promise<void>;
-  failAnalysis(id: string, code: string, message: string): Promise<void>;
-  savePipelineOutput(id: string, output: PipelineOutput): Promise<void>;
+  requestAnalysisRetry(id: string, actorUserId?: string): Promise<AnalysisRecord>;
+  updateProgress(id: string, update: ProgressUpdate, executionAttempt?: number): Promise<void>;
+  failAnalysis(id: string, code: string, message: string, executionAttempt?: number): Promise<boolean>;
+  savePipelineOutput(id: string, output: PipelineOutput, executionAttempt?: number): Promise<void>;
   getActiveItemIds(id: string): Promise<string[]>;
   listSheets(id: string): Promise<Sheet[]>;
   listFindings(id: string, filters?: { sheetId?: string; itemId?: string; reviewStatus?: ReviewStatus }): Promise<Finding[]>;
   listCandidates(id: string, filters?: { sheetId?: string; status?: CandidateStatus }): Promise<AnalysisCandidate[]>;
   getFinding(id: string, findingId: string): Promise<Finding | undefined>;
+  recordAnalysisExecutionStarted(id: string, provenance: AnalysisProvenance, executionAttempt?: number): Promise<void>;
+  withReviewTransaction<T>(id: string, operation: (transaction: ReviewTransaction) => Promise<T>): Promise<T>;
   updateFinding(id: string, findingId: string, input: UpdateFindingInput): Promise<Finding>;
   updateCandidate(id: string, candidateId: string, input: UpdateCandidateInput): Promise<AnalysisCandidate>;
   addFinding(id: string, input: AddFindingInput): Promise<Finding>;
+  listAnalysisDossierEvents(id: string): Promise<AnalysisDossierEvent[]>;
+  recordAnalysisDossierReflection(id: string, reflection: AnalysisDossierReflection, provider: string, model: string, basedOnSequenceNumber: number, expectedLatestSequenceNumber: number, actorUserId?: string): Promise<AnalysisDossierEvent>;
   getReviewSnapshot(id: string): Promise<ReviewSnapshot>;
-  recordReviewHistory(id: string, label: string, before: ReviewSnapshot, after: ReviewSnapshot, feedback?: ReviewFeedbackDraft): Promise<void>;
+  recordReviewHistory(id: string, label: string, before: ReviewSnapshot, after: ReviewSnapshot, feedback?: ReviewFeedbackDraft, actorUserId?: string): Promise<void>;
   listReviewFeedback(filters?: ReviewFeedbackFilter): Promise<{ events: ReviewFeedbackEvent[]; total: number }>;
   listHumanReviewedOccurrenceExamples(query: HumanReviewedOccurrenceExampleQuery): Promise<HumanReviewedOccurrenceExample[]>;
+  listHumanReviewedRejectionExamples(query: HumanReviewedRejectionExampleQuery): Promise<HumanReviewedRejectionExample[]>;
   getReviewHistory(id: string): Promise<ReviewHistoryState>;
-  undoReviewHistory(id: string): Promise<ReviewHistoryState>;
-  redoReviewHistory(id: string): Promise<ReviewHistoryState>;
-  approveAnalysis(id: string): Promise<AnalysisRecord>;
-  replaceArtifacts(id: string, artifacts: { kind: "csv" | "md"; path: string; sha256: string }[]): Promise<void>;
+  undoReviewHistory(id: string, actorUserId?: string): Promise<ReviewHistoryState>;
+  redoReviewHistory(id: string, actorUserId?: string): Promise<ReviewHistoryState>;
+  approveAnalysis(id: string, actorUserId?: string): Promise<AnalysisRecord>;
+  replaceArtifacts(id: string, artifacts: { kind: "csv" | "md"; path: string; sha256: string }[], metadata?: { durationMs?: number }): Promise<void>;
   getArtifact(id: string, kind: "csv" | "md"): Promise<{ path: string; sha256: string } | undefined>;
+}
+
+export interface ReviewTransaction {
+  getSnapshot(): Promise<ReviewSnapshot>;
+  listSheets(): Promise<Sheet[]>;
+  updateFinding(findingId: string, input: UpdateFindingInput): Promise<Finding>;
+  updateCandidate(candidateId: string, input: UpdateCandidateInput): Promise<AnalysisCandidate>;
+  addFinding(input: AddFindingInput): Promise<Finding>;
+  createSymbolLibraryItem(input: SymbolLibraryInput, images: SymbolImageUpload[]): Promise<SymbolLibraryRecord>;
+  addSymbolToAnalysisCatalog(itemId: string): Promise<void>;
+  recordHistory(label: string, before: ReviewSnapshot, after: ReviewSnapshot, feedback?: ReviewFeedbackDraft, actorUserId?: string): Promise<void>;
 }

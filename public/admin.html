@@ -12,22 +12,11 @@
   <body>
     <header class="topbar">
       <a class="brand" href="/" aria-label="PlanVision início"><span class="brand-mark">⌁</span><span><strong>PlanVision</strong><small>Biblioteca de símbolos</small></span></a>
-      <div class="top-actions"><a href="/settings.html">Configurações</a><a href="/">← Voltar à análise</a><button id="logout-button" type="button" hidden>Sair da sessão</button></div>
+      <div class="top-actions"><a href="/access.html">Usuários</a><a href="/settings.html">Configurações</a><a href="/">← Voltar à análise</a><button id="logout-button" type="button" hidden>Sair da sessão</button></div>
     </header>
 
     <main class="page-shell">
-      <section id="login-view" class="login-card" hidden>
-        <p class="eyebrow">SESSÃO ADMINISTRATIVA</p>
-        <h1>Entre para administrar a biblioteca</h1>
-        <p>Os símbolos ativos ficam disponíveis para as próximas análises. As versões já usadas continuam registradas.</p>
-        <form id="login-form">
-          <label for="admin-password">Senha administrativa</label>
-          <input id="admin-password" name="password" type="password" autocomplete="current-password" required>
-          <p id="login-error" class="error-message" role="alert" hidden></p>
-          <button class="primary-button" type="submit">Abrir sessão</button>
-        </form>
-        <p id="login-setup-help" class="setup-help" hidden>Defina <code>ADMIN_PASSWORD</code> com uma senha própria no arquivo <code>.env</code>. O valor de exemplo <code>change-me</code> é ignorado. Depois, reinicie o PlanVision.</p>
-      </section>
+      <p id="session-loading" class="page-loading" role="status">Validando sua sessão…</p>
 
       <section id="admin-view" hidden>
         <div class="page-heading">

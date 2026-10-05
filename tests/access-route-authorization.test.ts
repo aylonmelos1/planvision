@@ -1,0 +1,98 @@
+import { mkdtemp } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import { AccessControlService } from "../src/application/access-control";
+import { Principal } from "../src/domain/access-control";
+import { MemoryRepository } from "../src/infrastructure/persistence/memory-repository";
+import { Storage } from "../src/infrastructure/storage";
+import { createApp } from "../src/interfaces/http/server";
+import { catalog } from "./fixtures";
+
+const at = "2026-10-05T00:00:00.000Z";
+function account(id: string, grants: Principal["permissions"] = []): Principal {
+  return {
+    id, username: id, displayName: id, active: true, superadmin: false,
+    registrationStatus: "approved", createdAt: at, permissions: grants
+  };
+}
+function grant(permission: Principal["permissions"][number]["permission"], canDelegate = false): Principal["permissions"][number] {
+  return { permission, canDelegate, grantedAt: at };
+}
+
+describe("segregação de rotas por permissão", () => {
+  it("limita as páginas de análise, biblioteca, configurações e gestão de acesso ao papel correspondente", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "planvision-access-pages-"));
+    const storage = new Storage(root); await storage.init();
+    const principals = new Map<string, Principal>([
+      ["analyst", account("analyst", [grant("analyses.create")])],
+      ["librarian", account("librarian", [grant("library.read")])],
+      ["settings", account("settings", [grant("admin.settings")])],
+      ["manager", account("manager", [grant("admin.users", true), grant("access.delegate")])]
+    ]);
+    const accessControl = {
+      resolveSession: vi.fn(async (token?: string) => {
+        const principal = token ? principals.get(token) : undefined;
+        return principal ? { principal, expiresAt: "2026-10-05T08:00:00.000Z" } : undefined;
+      })
+    } as unknown as AccessControlService;
+    const app = createApp({
+      repo: new MemoryRepository(catalog), storage, catalog, accessControl,
+      enqueue: async () => undefined,
+      logger: { info: () => undefined, warn: () => undefined, error: () => undefined }
+    });
+    const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => { const instance = app.listen(0, () => resolve(instance)); });
+    const address = server.address(); if (!address || typeof address === "string") throw new Error("server address unavailable");
+    const base = `http://127.0.0.1:${address.port}`;
+    const getPage = (token: string, pathname: string) => fetch(`${base}${pathname}`, { headers: { cookie: `planvision_session=${token}` } });
+    try {
+      expect((await getPage("analyst", "/app")).status).toBe(200);
+      expect((await getPage("analyst", "/admin.html")).status).toBe(403);
+      expect((await getPage("analyst", "/settings.html")).status).toBe(403);
+      expect((await getPage("analyst", "/access.html")).status).toBe(403);
+
+      expect((await getPage("librarian", "/admin.html")).status).toBe(200);
+      expect((await getPage("librarian", "/app")).status).toBe(403);
+      expect((await getPage("librarian", "/access.html")).status).toBe(403);
+
+      expect((await getPage("settings", "/settings.html")).status).toBe(200);
+      expect((await getPage("settings", "/admin.html")).status).toBe(403);
+      expect((await getPage("manager", "/access.html")).status).toBe(200);
+      expect((await getPage("manager", "/settings.html")).status).toBe(403);
+
+      const libraryApi = await fetch(`${base}/api/v1/admin/symbols`, { headers: { cookie: "planvision_session=analyst" } });
+      expect(libraryApi.status).toBe(403);
+      const libraryApiAllowed = await fetch(`${base}/api/v1/admin/symbols`, { headers: { cookie: "planvision_session=librarian" } });
+      expect(libraryApiAllowed.status).toBe(200);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("recusa usuários autenticados sem capacidade de análise na raiz e em assets internos", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "planvision-analysis-page-"));
+    const storage = new Storage(root); await storage.init();
+    const principal = account("reports-only", [grant("learning.read")]);
+    const accessControl = {
+      resolveSession: vi.fn(async (token?: string) => token === "reports-session"
+        ? { principal, expiresAt: "2026-10-05T08:00:00.000Z" }
+        : undefined)
+    } as unknown as AccessControlService;
+    const app = createApp({
+      repo: new MemoryRepository(catalog), storage, catalog, accessControl,
+      enqueue: async () => undefined,
+      logger: { info: () => undefined, warn: () => undefined, error: () => undefined }
+    });
+    const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => { const instance = app.listen(0, () => resolve(instance)); });
+    const address = server.address(); if (!address || typeof address === "string") throw new Error("server address unavailable");
+    const base = `http://127.0.0.1:${address.port}`;
+    try {
+      for (const pathname of ["/app", "/app/", "/app/index.html", "/app/unknown.js"]) {
+        const response = await fetch(`${base}${pathname}`, { headers: { cookie: "planvision_session=reports-session" } });
+        expect(response.status, pathname).toBe(403);
+      }
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});

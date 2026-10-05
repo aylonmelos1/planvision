@@ -25,7 +25,7 @@ O código de produto está separado por responsabilidade em [`src/`](src/):
 - `interfaces/http/`: API e servidor web;
 - `runtime/`: pontos de entrada para servidor, worker, análise local e migrações.
 
-Os limites e as regras de dependência estão em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md). A biblioteca e as versões estão detalhadas em [`docs/BIBLIOTECA_SIMBOLOS.md`](docs/BIBLIOTECA_SIMBOLOS.md). O fluxo em etapas está em [`docs/fluxo-analise-planvision.html`](docs/fluxo-analise-planvision.html), e a especificação com o estado de implementação está em [`docs/ESPECIFICACAO_FLUXO_ANALISE_PLANVISION.md`](docs/ESPECIFICACAO_FLUXO_ANALISE_PLANVISION.md).
+Os limites e as regras de dependência estão em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md), incluindo a seção sobre biblioteca e versões de símbolos. O fluxo em etapas está em [`docs/fluxo-analise-planvision.html`](docs/fluxo-analise-planvision.html), e a especificação com o estado de implementação está em [`docs/ESPECIFICACAO_FLUXO_ANALISE_PLANVISION.md`](docs/ESPECIFICACAO_FLUXO_ANALISE_PLANVISION.md).
 
 ## Executar localmente
 
@@ -49,9 +49,15 @@ O worker Python usa Poppler quando disponível. PyMuPDF, OpenCV e Tesseract são
 
 ## Acompanhamento e falhas
 
-O servidor escreve logs estruturados em JSON no terminal, com o nome da etapa, análise, prancha, lote, duração e worker responsável. A trilha da análise também é gravada continuamente em `data/jobs/<analysis-id>/artifacts/analysis-trace.jsonl`; ela não espera o PDF inteiro terminar para aparecer. Durante uma chamada longa ao Muse, são emitidos heartbeats periódicos.
+Os logs operacionais usam `tslog`. Configure `LOG_FORMAT=json` ou `LOG_FORMAT=pretty` no `.env` (o padrão continua sendo `json`) e defina o nível mínimo com `LOG_LEVEL` (`SILLY`, `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR` ou `FATAL`; o padrão é `INFO`). Valores inválidos interrompem a inicialização com uma mensagem que lista as opções aceitas. No modo pretty, etapas conhecidas aparecem em português com contagens, prancha, lote, duração e códigos seguros quando disponíveis; heartbeats e atualizações repetidas são compactados. Nomes de arquivos, mensagens brutas de erro, prompts, conteúdo do PDF, credenciais e dados pessoais são mascarados. O modo JSON mantém códigos de evento e campos estruturados, com os mesmos dados sensíveis sanitizados. A trilha da análise continua em JSONL em `data/jobs/<analysis-id>/artifacts/analysis-trace.jsonl`; ela não espera o PDF inteiro terminar para aparecer.
 
 Se o Redis perder o job ou o worker deixar de renovar a comunicação, a análise é marcada como `failed` com um código como `QUEUE_JOB_STALLED` e o front mostra a causa, a última atividade e o histórico. Na inicialização, jobs que ficaram como falhos são reconciliados para não deixar a interface presa em “em andamento”.
+
+## MCP local
+
+`npm run mcp` inicia o servidor stdio para clientes de IA locais. O guia de configuração e as ferramentas estão em [`docs/MCP_LOCAL.md`](docs/MCP_LOCAL.md). O processo herda os privilégios locais e ainda não aplica permissões por usuário MCP; não o exponha como serviço remoto multiusuário.
+
+Se a equipe perder acesso à conta superadministradora, há um procedimento local de recuperação em [`docs/RECUPERACAO_SUPERADMIN.md`](docs/RECUPERACAO_SUPERADMIN.md). Ele não é um endpoint web e só redefine uma conta superadmin ativa que já existe.
 
 Para análises longas, prefira o servidor sem watch e um worker separado, evitando que uma edição de código reinicie o worker no meio de um job:
 

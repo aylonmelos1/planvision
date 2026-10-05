@@ -27,6 +27,23 @@ const decimal = (value: string | undefined, fallback: number): number => {
 const absolute = (value: string | undefined, fallback: string): string =>
   path.resolve(process.cwd(), value || fallback);
 
+const logFormat = (value: string | undefined): "json" | "pretty" => {
+  const normalized = value?.trim().toLowerCase();
+  if (!normalized) return "json";
+  if (normalized === "json" || normalized === "pretty") return normalized;
+  throw new Error("LOG_FORMAT inválido. Valores aceitos: json, pretty.");
+};
+
+const LOG_LEVELS = ["SILLY", "TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL"] as const;
+type LogLevel = typeof LOG_LEVELS[number];
+
+const logLevel = (value: string | undefined): LogLevel => {
+  const normalized = value?.trim().toUpperCase();
+  if (!normalized) return "INFO";
+  if (LOG_LEVELS.includes(normalized as LogLevel)) return normalized as LogLevel;
+  throw new Error(`LOG_LEVEL inválido. Valores aceitos: ${LOG_LEVELS.join(", ")}.`);
+};
+
 export type AppConfig = {
   port: number;
   host: string;
@@ -42,8 +59,20 @@ export type AppConfig = {
   previewDpi: number;
   visionDpi: number;
   pythonBinary: string;
+  logging?: {
+    format: "json" | "pretty";
+    level: LogLevel;
+  };
   singleUserPassword?: string;
   adminPassword?: string;
+  adminUsername: string;
+  adminEmail?: string;
+  emailAuth?: {
+    challengeSecret?: string;
+    apiUrl: string;
+    apiKey?: string;
+    from?: string;
+  };
   settingsEncryptionKey?: string;
   muse: {
     enabled: boolean;
@@ -81,12 +110,24 @@ export const config: AppConfig = {
   previewDpi: integer(process.env.PREVIEW_DPI, 108),
   visionDpi: integer(process.env.VISION_DPI, 180),
   pythonBinary: process.env.PYTHON_BINARY || path.resolve(process.cwd(), ".venv/bin/python"),
+  logging: {
+    format: logFormat(process.env.LOG_FORMAT),
+    level: logLevel(process.env.LOG_LEVEL)
+  },
   singleUserPassword: process.env.SINGLE_USER_PASSWORD && process.env.SINGLE_USER_PASSWORD !== "change-me"
     ? process.env.SINGLE_USER_PASSWORD
     : undefined,
   adminPassword: process.env.ADMIN_PASSWORD && process.env.ADMIN_PASSWORD !== "change-me"
     ? process.env.ADMIN_PASSWORD
     : undefined,
+  adminUsername: process.env.PLANVISION_ADMIN_USERNAME?.trim() || "admin",
+  adminEmail: process.env.ADMIN_EMAIL?.trim() || undefined,
+  emailAuth: {
+    challengeSecret: process.env.AUTH_CHALLENGE_SECRET?.trim() || undefined,
+    apiUrl: process.env.AUTH_EMAIL_API_URL?.trim() || "https://api.resend.com/emails",
+    apiKey: process.env.AUTH_EMAIL_API_KEY?.trim() || undefined,
+    from: process.env.AUTH_EMAIL_FROM?.trim() || undefined
+  },
   settingsEncryptionKey: process.env.SETTINGS_ENCRYPTION_KEY?.trim() || undefined,
   muse: {
     enabled: bool(process.env.MUSE_ENABLED, false),

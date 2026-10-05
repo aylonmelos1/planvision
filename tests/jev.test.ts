@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { JevSystemOneProvider } from "../src/adapters/ai/jev";
 import { buildJevCandidateState, eligibleItemsForCandidate } from "../src/adapters/ai/jev-context";
-import type { CatalogItem, PipelinePage, VisionTile } from "../src/domain/types";
+import type { CatalogItem, HumanReviewedRejectionExample, PipelinePage, VisionTile } from "../src/domain/types";
 
 const items: CatalogItem[] = [
   { id: "hidrante_simples", name: "Hidrante simples", category: "Hidrantes", unit: "un", measurementType: "point", aliases: [], visualDescription: "Abrigo de hidrante com mangueira." },
@@ -58,6 +58,33 @@ const settings = {
 };
 
 describe("Jev com uma segunda avaliação limitada", () => {
+  it("envia contraexemplos humanos só para motivos explícitos e deixa motivos ambíguos fora", async () => {
+    const page = samplePage();
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => response({
+      type: "choice",
+      choice: items[0].id,
+      confidence: .8,
+      probabilities: { [items[0].id]: .8, manual_review: .2 }
+    }));
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const examples: HumanReviewedRejectionExample[] = [
+      { reason: "outside_plan_area", description: "retângulo junto ao carimbo" },
+      { reason: "detection_artifact", description: "traços de hachura sem símbolo fechado" },
+      { reason: "uncertain", description: "rótulo incerto" } as unknown as HumanReviewedRejectionExample
+    ];
+    try {
+      await new JevSystemOneProvider(settings).detect(page, items, undefined, undefined, new Set(), undefined, [], examples);
+      const requestBody = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as {
+        state: { schemaVersion: string; humanReviewedRejectionExamples: Array<{ reason: string }> };
+      };
+      expect(requestBody.state.schemaVersion).toBe("planvision.jev-state.v9");
+      expect(requestBody.state.humanReviewedRejectionExamples.map((example) => example.reason).sort()).toEqual(["detection_artifact", "outside_plan_area"]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it("classifica sem vetor visual e inclui candidatos lineares/área", async () => {
     const lineItem: CatalogItem = {
       id: "direcao_fluxo_rota",
