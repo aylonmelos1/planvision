@@ -1,6 +1,6 @@
 # Arquitetura do PlanVision
 
-**Estado:** camadas principais e biblioteca administrativa versionada aplicadas em 30/09/2026. É uma organização incremental: os módulos existentes foram movidos e as dependências redirecionadas; ainda não há fronteiras impostas por lint nem todos os processos do PDF foram extraídos em serviços pequenos.
+**Estado da árvore de trabalho (05/10/2026):** as camadas principais e a biblioteca administrativa versionada estão implementadas. Há uma primeira base de identidade multiusuário em `007_user_access.sql`, motivos de descarte em `008_review_discard_reasons.sql`, eventos do dossiê em `009_analysis_dossier_events.sql`, reflexão explícita em `010_dossier_ai_reflection.sql`, edição de perfil/senha em `011_user_profile_settings.sql` e recuperação local auditada da conta superadmin em `012_superadmin_recovery.sql`. A UI do histórico, o avaliador de referência humana e um MCP local por stdio também estão presentes. Build e testes automatizados verificam partes desse código, mas isso não é uma liberação validada: migrações no banco de destino, isolamento entre contas, fluxos de auditoria no PostgreSQL e operação segura ainda precisam passar por revisão e critérios de release. Não existe conjunto humano real; os testes do benchmark são sintéticos. A organização continua incremental; ainda não há fronteiras de dependência impostas por lint nem todos os processos do PDF foram extraídos em serviços pequenos.
 
 ## Mapa de pastas
 
@@ -9,10 +9,12 @@ src/
 ├── domain/                 tipos, erros e regras sem dependência de I/O
 ├── application/
 │   ├── analysis/           coordenação das etapas de análise e relatórios
-│   └── learning/           transformação das conferências em rótulos
+│   ├── evaluation/         métricas puras contra referência humana versionada
+│   ├── learning/           transformação das conferências em rótulos
+│   └── access-control.ts   autenticação, permissões e delegação de acessos
 ├── adapters/ai/            contratos de integração Jev e Muse
 ├── infrastructure/
-│   ├── persistence/        repositórios, catálogo por análise e biblioteca versionada
+│   ├── persistence/        repositórios, catálogo versionado e acesso multiusuário
 │   ├── catalog.ts          leitura do catálogo inicial e busca textual
 │   ├── queue.ts            BullMQ e fila local
 │   ├── storage.ts          arquivos de entrada e artefatos
@@ -43,7 +45,9 @@ Os comandos do `package.json` apontam para módulos em `src/runtime/`:
 |---|---|
 | `npm run dev` / `npm start` | `runtime/server.ts` |
 | `npm run worker` | `runtime/worker.ts` |
+| `npm run mcp` | `runtime/mcp-server.ts` |
 | `npm run analyze -- <arquivo.pdf>` | `runtime/analyze.ts` |
+| `npm run evaluate:references -- <manifest.json>` | `runtime/evaluate-references.ts` |
 | `npm run db:ensure` | `runtime/ensure-database.ts` |
 | `npm run db:migrate` | `runtime/migrate.ts` |
 | `npm run muse:check` | `runtime/muse-check.ts` |
@@ -56,6 +60,52 @@ Os comandos do `package.json` apontam para módulos em `src/runtime/`:
 4. Quando Jev ou Muse está habilitado, rótulos vetoriais e códigos do projeto entram como evidência, não como classificação pronta. O Jev recebe candidatos em lotes e opções ativas da biblioteca, incluindo significado e descrição textual; a ausência de legenda ou de vetor visual não impede a consulta. O Jev não recebe fotos. Se Muse for o provedor visual, as fotos mais relacionadas da biblioteca podem ser anexadas às fichas, com limite de 12 itens e uma imagem por item.
 5. Só a saída do provedor de decisão cria classificação no caminho com IA. A aplicação deduplica, conserva conflitos e aplica os dois gates configurados para aceitação automática: confiança da decisão e probabilidade da classe. Os valores padrão atuais são 0,75 para ambos; isso é um limite operacional, não uma medida de acerto.
 6. A interface permite revisar, corrigir e aprovar. A revisão, reclassificação e os relatórios usam o retrato do catálogo salvo com a análise.
+
+## Identidade, acesso e autoria
+
+### O que existe no código
+
+A migration `007_user_access.sql` introduz usuários, concessões granulares de permissão, sessões persistidas por hash do token e uma trilha de auditoria de acesso. A migration `011_user_profile_settings.sql` registra alterações de perfil e senha. O serviço aplica hierarquia de usuários subordinados e só permite delegar permissões recebidas como delegáveis. A API já contém sessão por usuário, perfil, troca autenticada de senha e rotas de gestão de usuários/permissões. A interface `/access.html` apresenta login, perfil e gestão administrativa. Há testes de regras e algumas rotas HTTP; ainda falta testar a matriz completa de autorização de análises/artefatos e as transações de acesso em PostgreSQL com várias contas.
+
+As análises novas podem guardar `owner_user_id`; os registros de conferência guardam `actor_user_id`. A listagem do histórico aplica escopo no repositório e usa paginação por cursor ancorada no ID da última análise da página, preservando a posição quando novas análises chegam durante a navegação. O endpoint mantém `offset` para compatibilidade, mas a UI usa cursor. A criação de usuário, permissões iniciais e eventos correspondentes de auditoria são persistidos na mesma transação. As rotas de análise consultam a propriedade e as permissões de leitura/revisão antes de responder. A autenticação de usuários usa hashes de senha; tokens de sessão não são persistidos em texto puro. Com `NODE_ENV=production`, o servidor HTTP falha na inicialização se faltar PostgreSQL ou a senha para bootstrap do primeiro administrador. A senha inicial precisa ter pelo menos 12 caracteres; o modo em memória não pode escutar em endereço externo sem senha compartilhada. Mutações autenticadas por cookie exigem uma origem correspondente ao host. A recuperação break-glass é um comando local interativo, restrito a um superadmin ativo existente, transacional e auditado; não cria contas nem expõe uma rota web. Essas proteções têm testes unitários/HTTP, mas ainda não foram verificadas com proxy de produção ou uma matriz de contas no PostgreSQL.
+
+### O que ainda precisa ser verificado ou concluído antes da liberação
+
+- Aplicar e validar a migration em banco limpo e em banco existente, inclusive rollback/recuperação e compatibilidade com análises antigas.
+- Testar a matriz completa de acesso — usuário de análise, revisor, leitor/editor da biblioteca, gestor de usuários e administrador de configurações — com casos de acesso próprio, subordinado, equipe e fora da equipe.
+- Verificar isolamento em todas as rotas e artefatos, incluindo arquivos, relatórios, eventos, histórico, aprendizagem e downloads; a autorização de um endpoint não deve ser tomada como prova para os demais.
+- Definir como tratar análises antigas sem proprietário. A coluna aceita `NULL`; não se deve atribuir autoria histórica sem evidência.
+- Validar as barreiras de inicialização, senha de bootstrap, origem contra CSRF e configuração de proxy em ambiente representativo; manter o modo em memória restrito a loopback ou autenticação explícita.
+- Revisar login, limites de tentativa, sessão, delegação, desativação e recuperação de conta; auditar alterações de acesso e comprovar a revogação de sessões.
+
+As permissões são capacidades independentes e evolutivas, não papéis fixos. A política inicial contempla `analyses.create`, escopos `analyses.read_*` e `analyses.review_*`, `library.read`, `library.write`, `admin.settings`, `admin.users`, `access.delegate` e `learning.read`. A tela não deve oferecer automaticamente poderes que o gestor não recebeu para delegar. A lista de permissões no código é um primeiro contrato; alterações futuras devem ser versionadas e auditadas.
+
+### MCP local para Jev e Muse
+
+`npm run mcp` inicia um servidor MCP por stdio para um cliente de IA local. Ele oferece consulta textual à biblioteca, comparação de uma ficha textual pelo Jev e, quando habilitado, descrição de uma imagem em memória pelo Muse. A comparação sempre requer revisão humana; scores e confiança são estimativas não calibradas. O Jev não recebe imagens, e a ferramenta de descrição não persiste a imagem localmente.
+
+O processo lê catálogo e configurações do banco existente no início e não executa migrações. A identidade do cliente MCP não é vinculada a uma sessão PlanVision nem a grants individuais; o acesso é o do processo local que iniciou o comando e ele usa os provedores configurados naquele ambiente. Portanto, este MCP é uma integração local confiável, não um endpoint multiusuário remoto. Não o exponha como serviço compartilhado até implementar identidade, autorização e auditoria por chamada.
+
+## Dossiê da análise, auditoria e desfazer/refazer
+
+O produto tem agora quatro peças com propósitos distintos: eventos operacionais em `analysis-trace.jsonl`, snapshots reversíveis em `review_history`, feedback de revisão em `review_feedback` e uma primeira trilha persistente em `analysis_dossier_events`. O dossiê registra criação, saída salva do pipeline, ações de revisão, desfazer/refazer, falha, aprovação e reflexão do Muse. A reflexão é disparada pelo revisor, não ao abrir ou baixar o memorial; respostas válidas ficam como novos eventos. As revisões guardam autor, estado antes/depois e dados do feedback; o motivo de descarte pode estar nos eventos. O memorial pode ser consultado em `/api/v1/analyses/:id/dossier` e baixado em `/api/v1/analyses/:id/dossier.md`. O trigger do banco rejeita `UPDATE` nesses eventos; exclusão em cascata ao excluir uma análise continua possível.
+
+### Primeira versão e lacunas
+
+A primeira versão já reúne hash/nome do arquivo, snapshot não secreto de configuração e versões do catálogo/itens, provedor/modelos, limiares, resolução, regiões resumidas de layout, contagens por etapa, ocorrências/candidatos com evidências estruturadas, eventos humanos com snapshots, autoria, motivo de descarte, aprovação e reflexão opcional. Não grava chaves, prompts/respostas brutas, texto livre no contexto da reflexão ou bytes de imagem. A reflexão recebe contagens da sessão e até 25 ações humanas recentes categorizadas; nomes de arquivos, hashes, usuários, observações OCR derivadas do PDF e notas livres não são enviados. O servidor valida os números de eventos citados pela IA e recusa salvar uma reflexão se a sequência de eventos mudou durante a chamada. O prompt exige separar fatos de hipóteses e declarar que aprovação humana não comprova acerto nem que contagens históricas sejam o estado líquido atual. O dossiê agora preserva a última etapa e o percentual antes de uma falha, durações instrumentadas das principais etapas e o tempo de geração de relatórios; o benchmark informa espera em fila, execução, relatórios, P95 total e média/P50/P95 para cada etapa medida. Essas estatísticas por etapa usam somente amostras disponíveis no conjunto, e execuções antigas ou falhas sem duração instrumentada não entram nelas. As referências ainda são listadas no nível da reflexão, não vinculadas a cada afirmação, e a operação permanece parcialmente documentada. Faltam:
+
+- custos/tokens, chamadas/tentativas e durações das etapas que terminam em falha antes de salvar a proveniência final;
+- referência por afirmação da reflexão a eventos/evidências, sem enviar prompts ou respostas brutas;
+- reprodução ponta a ponta da transação de conferência em PostgreSQL real e testes de falha/concorrência nesse banco; as mutações revisadas, snapshots, feedback, histórico e evento do dossiê agora compartilham uma transação e um bloqueio por análise;
+- métricas da validação humana e comparação sistemática entre recomendações e resultado revisado.
+
+`analysis_dossier_events` é append-only na aplicação e possui bloqueio de `UPDATE` no banco. Não há hash encadeado nem prova criptográfica de integridade. `review_history` continua sendo a pilha operacional de snapshots para desfazer/refazer; eventos de undo/redo são adicionados ao dossiê sem apagar a ação anterior. Conteúdo confidencial de provedores — chaves, tokens e credenciais — nunca deve entrar nos eventos ou relatórios.
+
+## Motivos de descarte e qualidade do feedback
+
+O front agora permite escolher rapidamente `não é item de segurança`, `fora da área útil`, `duplicado`, `artefato/detecção incorreta`, `classe incorreta`, `não consegui confirmar` ou `outro`, com complemento livre opcional. A migration `008_review_discard_reasons.sql` persiste código e texto na ocorrência/candidato atual e no `review_feedback`; undo/redo os conserva pelos snapshots. O valor passa a fazer parte do feedback e do dossiê.
+
+Os descartes efetivos agora podem voltar ao Jev como contraexemplos separados das confirmações positivas, limitados a `não é item de segurança`, `fora da área útil` e `artefato/detecção incorreta`. O repositório exclui a própria análise, ações desfeitas e rótulos ambíguos; envia a descrição visual neutra e o motivo categorizado, sem texto livre. `duplicado`, `classe incorreta`, `não consegui confirmar` e `outro` ficam de fora porque não afirmam que o candidato não é um item de segurança. Isso é contexto de decisão para o Jev, não treino do detector, fine-tuning ou calibração. A utilidade desses contraexemplos ainda precisa ser medida em conjunto humano separado.
 
 ## Entrada de plantas CAD: PDF, DWG e DXF
 
@@ -74,7 +124,7 @@ Decisão operacional: PDF é mais fácil para nós agora; DWG é uma entrada adi
 
 ## Biblioteca de símbolos
 
-`/admin.html` é a interface administrativa. A autenticação usa `ADMIN_PASSWORD` e um cookie assinado de oito horas; a alteração persistente requer PostgreSQL. A lista inicial IT4 é semeada uma vez do JSON curado atual. Os itens personalizados usam os mesmos IDs estáveis e contratos de classificação dos itens IT4.
+`/admin.html` é a interface administrativa da biblioteca. Com controle de acesso e PostgreSQL ativos, a API exige sessão de usuário e verifica permissões de leitura/escrita da biblioteca. O caminho legado de senha compartilhada ainda existe quando o serviço de identidade não está configurado; o servidor recusa esse modo quando `NODE_ENV=production`. Alterações persistentes na biblioteca requerem PostgreSQL. A lista inicial IT4 é semeada uma vez do JSON curado atual. Os itens personalizados usam os mesmos IDs estáveis e contratos de classificação dos itens IT4.
 
 As tabelas `symbol_library_versions` e `symbol_library_catalog_releases` preservam versões do item e retratos globais imutáveis. `analyses.catalog_version` aponta para o retrato selecionado quando a análise foi criada. Desativar um item o remove somente de retratos futuros; imagens antigas ficam retidas porque versões anteriores podem referenciá-las. Fotos ficam em `symbol_library_images` como bytes e nunca são inseridas na resposta pública do catálogo.
 
@@ -108,17 +158,22 @@ Não há fine-tuning do Jev, treino de detector visual, criação de crops, cali
 
 ## Banco e migrações
 
-As migrações numeradas em `migrations/` rodam em ordem e são registradas em `schema_migrations`. A inicialização usa advisory lock para evitar dois processos aplicando o schema simultaneamente. `001_initial.sql` mantém compatibilidade com bancos existentes; `002_review_learning.sql` adiciona o histórico necessário ao feedback supervisionado; `003_symbol_library.sql` adiciona imagens, versões e retratos imutáveis da biblioteca; `004_review_example_lookup.sql` indexa os exemplos humanos efetivos para recuperação por item.
+As migrações numeradas em `migrations/` rodam em ordem e são registradas em `schema_migrations`. A inicialização usa advisory lock para evitar dois processos aplicando o schema simultaneamente. `001_initial.sql` mantém compatibilidade com bancos existentes; `002_review_learning.sql` adiciona histórico e feedback supervisionado; `003_symbol_library.sql` adiciona imagens, versões e retratos imutáveis da biblioteca; `004_review_example_lookup.sql` indexa exemplos humanos efetivos para recuperação por item; `005_runtime_settings.sql` persiste as configurações editáveis; `006_visual_description_profiles.sql` registra os perfis visuais; `007_user_access.sql` acrescenta usuários, permissões, sessões, auditoria de acesso e vínculos iniciais de autoria; `008_review_discard_reasons.sql` persiste motivo/código de descarte; `009_analysis_dossier_events.sql` acrescenta eventos do dossiê separados do undo/redo; `010_dossier_ai_reflection.sql` permite persistir as reflexões como eventos append-only; `011_user_profile_settings.sql` audita alterações de perfil/senha e alinha as restrições de eventos do dossiê ao código atual; `012_superadmin_recovery.sql` registra a ação local de recuperação de senha. A existência do arquivo de migração não prova que ele já foi aplicado em cada banco.
 
 ## Próximas entregas técnicas
 
-1. Criar um conjunto de referência anotado por planta, usando as correções humanas existentes como ponto de partida e revisão explícita das caixas e classes.
-2. Publicar métricas separadas por etapa e classe: recall e falsos positivos da detecção, duplicatas/localização, fidelidade da descrição, cobertura das opções, acerto e abstenção do Jev, precisão das aprovações automáticas e tempo por etapa.
-3. Com essa linha de base, melhorar delimitação da região útil e cobertura dos detectores, priorizando classes que não viram candidatos (incluindo luminárias de emergência) sem piorar os falsos positivos.
-4. Completar e revisar os significados em texto e as sete descrições visuais ausentes na biblioteca; escrever definições contrastivas para símbolos parecidos e medir se isso muda o acerto humano-validado.
-5. Extrair contratos e funções próprios para delimitação da planta, `detectCandidate` e `describeCandidate` no worker Python. Manter posição e proveniência separadas da descrição neutra.
-6. Otimizar a inspeção local, hoje a parcela maior do tempo observado na planta exemplo. Medir p50/p95 de renderização, OCR e detectores em vários PDFs; qualquer redução de DPI precisa passar pela mesma avaliação de cobertura.
-7. Só depois da avaliação testar calibração ou treinamento offline com feedback humano. Separar treino e validação por documento, manter uma versão anterior para comparação e publicar somente se atingir os limites registrados.
+O corpus local foi inventariado em 03/10/2026 sem abrir arquivos de segredo: há **47 PDFs**, agrupados por hash em apenas **dois projetos/grupos de origem**. A contagem de arquivos não equivale à quantidade de projetos independentes. Esse corpus permite variar pranchas e documentos dentro dos grupos existentes, mas não oferece ainda diversidade suficiente para declarar generalização fora desses projetos.
+
+| Release | Entrega | Critério para avançar |
+|---|---|---|
+| 0. Preparação e baseline | Registrar versão do código, banco, permissões, corpus e configuração; inventariar análises antigas sem presumir autoria; preparar casos de acesso e referência humana | Reprodutibilidade do inventário; riscos e cobertura conhecidos; nenhum dado histórico recebe autor inventado |
+| 1. Identidade e isolamento | Validar login, sessões, hierarquia e delegação; cobrir rotas, documentos e artefatos; definir operação sem fallback compartilhado em produção e tratamento de registros sem dono; testar recuperação local do superadmin | Matriz autorizada/negada por usuário/equipe/admin; integração em PostgreSQL real; migração de banco existente revisada; recuperação auditada testada; falha de isolamento bloqueia release |
+| 2. Dossiê factual | **Primeira versão:** proveniência segura, evidências estruturadas, diffs atômicos, memorial factual, última etapa antes de falha e durações parciais da execução/relatório. Completar percentis por etapa, custos/chamadas, hashes em toda a trilha e validação em banco persistente | Uma análise de ponta a ponta pode ser reaberta e auditada, inclusive depois de desfazer/refazer; versões, autoria, operação e artefatos liberados são rastreáveis |
+| 3. Feedback de descarte | **Primeira versão:** motivo rápido e complemento opcional persistidos no estado e no feedback; três motivos explícitos voltam como contraexemplos separados | Validar o impacto em conjunto humano; manter rótulos ambíguos fora e não chamar recuperação contextual de treinamento |
+| 4. Relatórios e reflexão | **Primeira versão:** reflexão sob demanda com contagens e ações categorizadas, persistida no dossiê e exibida no resultado | Validar o endpoint e a migration no PostgreSQL; acrescentar referências por afirmação a eventos/evidências; comparar a reflexão com um conjunto humano revisado; segredos e notas livres nunca são enviados |
+| 5. Validação controlada | Usar o avaliador offline `src/application/evaluation/reference-benchmark.ts` e `npm run evaluate:references` com o protocolo em [`VALIDACAO_REFERENCIA_HUMANA.md`](VALIDACAO_REFERENCIA_HUMANA.md); anotar integralmente a Planta Exemplo e projetos separados | Referência humana adjudicada, relatório reproduzível por partição/classe/método e métricas de confiança/aprovação; sem promoção baseada apenas em totais operacionais |
+
+Em paralelo à identidade/dossiê, manter as entregas de qualidade da análise: (a) conjunto de referência por planta; (b) métricas de recall, falsos positivos, duplicatas/localização, fidelidade da descrição, cobertura de opções, decisão/abstenção do Jev, precisão das aprovações automáticas e tempo por etapa; (c) melhorar área útil e cobertura dos detectores — incluindo luminárias de emergência — a partir dos erros medidos; (d) revisar catálogo e descrições contrastivas; (e) separar funções de delimitação, `detectCandidate` e `describeCandidate`; e (f) otimizar desempenho sem degradar a cobertura. Calibração ou treino com feedback só deve ser avaliado depois da referência humana e com partição por projeto/documento, evitando vazamento entre treino e validação.
 
 ### Priorização consultada ao Jev em 30/09/2026
 
