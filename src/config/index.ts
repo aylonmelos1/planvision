@@ -72,6 +72,13 @@ export type AppConfig = {
     apiUrl: string;
     apiKey?: string;
     from?: string;
+    smtpHost?: string;
+    smtpPort?: number;
+    smtpSecure?: boolean;
+    smtpUser?: string;
+    smtpPass?: string;
+    smtpFromEmail?: string;
+    smtpFromName?: string;
   };
   settingsEncryptionKey?: string;
   muse: {
@@ -126,7 +133,14 @@ export const config: AppConfig = {
     challengeSecret: process.env.AUTH_CHALLENGE_SECRET?.trim() || undefined,
     apiUrl: process.env.AUTH_EMAIL_API_URL?.trim() || "https://api.resend.com/emails",
     apiKey: process.env.AUTH_EMAIL_API_KEY?.trim() || undefined,
-    from: process.env.AUTH_EMAIL_FROM?.trim() || undefined
+    from: process.env.AUTH_EMAIL_FROM?.trim() || undefined,
+    smtpHost: process.env.SMTP_HOST?.trim() || undefined,
+    smtpPort: process.env.SMTP_PORT ? integer(process.env.SMTP_PORT, 587) : undefined,
+    smtpSecure: bool(process.env.SMTP_SECURE, false),
+    smtpUser: process.env.SMTP_USER?.trim() || undefined,
+    smtpPass: process.env.SMTP_PASS || undefined,
+    smtpFromEmail: process.env.SMTP_FROM_EMAIL?.trim() || undefined,
+    smtpFromName: process.env.SMTP_FROM_NAME?.trim() || undefined
   },
   settingsEncryptionKey: process.env.SETTINGS_ENCRYPTION_KEY?.trim() || undefined,
   muse: {

@@ -7,8 +7,10 @@ import {
   AccessGrant,
   AccessPermission,
   AccessUser,
+  AuthChallengeMethod,
   AuthChallengeVerification,
   CreateAuthChallengeInput,
+  EncryptedTotpSecret,
   AuthRateLimit,
   AuthSession,
   CreateAccessUserInput,
@@ -55,6 +57,15 @@ function grantsFrom(rows: DbRow[]): AccessGrant[] {
 
 function principal(row: DbRow, grants: AccessGrant[]): Principal {
   return { ...accessUser(row), permissions: grants };
+}
+
+function totpSecret(row: DbRow | undefined): EncryptedTotpSecret | undefined {
+  if (!row?.totp_secret_ciphertext || !row.totp_secret_iv || !row.totp_secret_auth_tag) return undefined;
+  return {
+    ciphertext: Buffer.from(row.totp_secret_ciphertext as Uint8Array),
+    iv: Buffer.from(row.totp_secret_iv as Uint8Array),
+    authTag: Buffer.from(row.totp_secret_auth_tag as Uint8Array)
+  };
 }
 
 export class PostgresAccessControlRepository implements AccessControlRepository {
@@ -114,7 +125,7 @@ export class PostgresAccessControlRepository implements AccessControlRepository 
     }
   }
 
-  async findUserByUsername(username: string): Promise<(AccessUser & { passwordHash: string; permissions: AccessGrant[] }) | undefined> {
+  async findUserByUsername(username: string): Promise<(AccessUser & { passwordHash: string; permissions: AccessGrant[]; totpEnabled: boolean; totpVersion: number }) | undefined> {
     const result = await this.pool.query(
       "SELECT * FROM access_users WHERE username_normalized=$1",
       [normalizeUsername(username)]
@@ -125,7 +136,13 @@ export class PostgresAccessControlRepository implements AccessControlRepository 
       "SELECT * FROM access_user_permission_grants WHERE user_id=$1 ORDER BY permission_key",
       [row.id]
     );
-    return { ...accessUser(row), passwordHash: String(row.password_hash), permissions: grantsFrom(grants.rows as DbRow[]) };
+    return {
+      ...accessUser(row),
+      passwordHash: String(row.password_hash),
+      permissions: grantsFrom(grants.rows as DbRow[]),
+      totpEnabled: Boolean(row.totp_enabled_at),
+      totpVersion: Number(row.totp_version || 0)
+    };
   }
 
   async findUserCredentials(userId: string): Promise<(AccessUser & { passwordHash: string; permissions: AccessGrant[] }) | undefined> {
@@ -316,9 +333,9 @@ export class PostgresAccessControlRepository implements AccessControlRepository 
     await this.pool.query("DELETE FROM auth_challenges WHERE expires_at < $1::timestamptz - interval '1 day' OR consumed_at < $1::timestamptz - interval '1 day'", [input.createdAt]);
     await this.pool.query(
       `INSERT INTO auth_challenges
-         (id,purpose,user_id,email,email_normalized,username,display_name,password_hash,code_hash,created_at,expires_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-      [input.id, input.purpose, input.userId || null, input.email, input.emailNormalized,
+         (id,purpose,method,totp_version,user_id,email,email_normalized,username,display_name,password_hash,code_hash,created_at,expires_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+      [input.id, input.purpose, input.method || "email", input.totpVersion ?? null, input.userId || null, input.email, input.emailNormalized,
         input.username || null, input.displayName || null, input.passwordHash || null,
         input.codeHash, input.createdAt, input.expiresAt]
     );
@@ -326,6 +343,103 @@ export class PostgresAccessControlRepository implements AccessControlRepository 
 
   async cancelAuthChallenge(id: string, now: string): Promise<void> {
     await this.pool.query("UPDATE auth_challenges SET consumed_at=$2 WHERE id=$1 AND consumed_at IS NULL", [id, now]);
+  }
+
+  async getLoginChallenge(id: string): Promise<{ method: AuthChallengeMethod; userId: string } | undefined> {
+    const result = await this.pool.query(
+      "SELECT method,user_id FROM auth_challenges WHERE id=$1 AND purpose='login' AND consumed_at IS NULL",
+      [id]
+    );
+    if (!result.rowCount) return undefined;
+    const row = result.rows[0] as DbRow;
+    return { method: String(row.method) as AuthChallengeMethod, userId: String(row.user_id) };
+  }
+
+  async isTotpEnabled(userId: string): Promise<boolean> {
+    const result = await this.pool.query("SELECT totp_enabled_at FROM access_users WHERE id=$1 AND active=TRUE", [userId]);
+    return Boolean((result.rows[0] as DbRow | undefined)?.totp_enabled_at);
+  }
+
+  async getTotpLoginSecret(userId: string): Promise<EncryptedTotpSecret | undefined> {
+    const result = await this.pool.query(
+      `SELECT totp_secret_ciphertext,totp_secret_iv,totp_secret_auth_tag
+       FROM access_users WHERE id=$1 AND active=TRUE AND registration_status='approved' AND totp_enabled_at IS NOT NULL`,
+      [userId]
+    );
+    return totpSecret(result.rows[0] as DbRow | undefined);
+  }
+
+  async getPendingTotpSecret(userId: string, now: string): Promise<EncryptedTotpSecret | undefined> {
+    const result = await this.pool.query(
+      `SELECT totp_secret_ciphertext,totp_secret_iv,totp_secret_auth_tag
+       FROM access_users
+       WHERE id=$1 AND active=TRUE AND registration_status='approved' AND totp_enabled_at IS NULL
+         AND totp_pending_expires_at > $2::timestamptz`,
+      [userId, now]
+    );
+    return totpSecret(result.rows[0] as DbRow | undefined);
+  }
+
+  async setPendingTotpSecret(input: { userId: string; secret: EncryptedTotpSecret; expiresAt: string; updatedAt: string }): Promise<boolean> {
+    const result = await this.pool.query(
+      `UPDATE access_users
+       SET totp_secret_ciphertext=$2,totp_secret_iv=$3,totp_secret_auth_tag=$4,
+           totp_pending_expires_at=$5,updated_at=$6
+       WHERE id=$1 AND active=TRUE AND registration_status='approved' AND totp_enabled_at IS NULL`,
+      [input.userId, input.secret.ciphertext, input.secret.iv, input.secret.authTag, input.expiresAt, input.updatedAt]
+    );
+    return Boolean(result.rowCount);
+  }
+
+  async confirmTotpEnrollment(input: { userId: string; matchedStep: number; recoveryCodeHashes: string[]; now: string }): Promise<boolean> {
+    if (!Number.isSafeInteger(input.matchedStep) || input.recoveryCodeHashes.length < 1
+      || input.recoveryCodeHashes.some((codeHash) => !/^[a-f0-9]{64}$/.test(codeHash))) return false;
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const userResult = await client.query(
+        `SELECT totp_pending_expires_at,totp_enabled_at,totp_last_used_step,
+                totp_secret_ciphertext,totp_secret_iv,totp_secret_auth_tag
+         FROM access_users
+         WHERE id=$1 AND active=TRUE AND registration_status='approved'
+         FOR UPDATE`,
+        [input.userId]
+      );
+      const row = userResult.rows[0] as DbRow | undefined;
+      const validPending = row && !row.totp_enabled_at && row.totp_pending_expires_at
+        && new Date(String(row.totp_pending_expires_at)).getTime() > new Date(input.now).getTime()
+        && totpSecret(row);
+      if (!validPending || (row?.totp_last_used_step !== null && row?.totp_last_used_step !== undefined
+        && input.matchedStep <= Number(row.totp_last_used_step))) {
+        await client.query("COMMIT");
+        return false;
+      }
+      await client.query(
+        `UPDATE access_users
+         SET totp_enabled_at=$2,totp_last_used_step=$3,totp_pending_expires_at=NULL,
+             totp_version=totp_version+1,updated_at=$2
+         WHERE id=$1`,
+        [input.userId, input.now, input.matchedStep]
+      );
+      await client.query("DELETE FROM access_totp_recovery_codes WHERE user_id=$1", [input.userId]);
+      for (const codeHash of input.recoveryCodeHashes) {
+        await client.query(
+          "INSERT INTO access_totp_recovery_codes(user_id,code_hash,created_at) VALUES ($1,$2,$3)",
+          [input.userId, codeHash, input.now]
+        );
+      }
+      await this.insertAudit(client, {
+        actorUserId: input.userId,
+        targetUserId: input.userId,
+        action: "totp_enabled",
+        details: { recoveryCodeCount: input.recoveryCodeHashes.length }
+      });
+      await client.query("COMMIT");
+      return true;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally { client.release(); }
   }
 
   async verifyRegistrationChallenge(input: { id: string; codeHash: string; now: string }): Promise<AuthChallengeVerification<AccessUser>> {
@@ -389,7 +503,7 @@ export class PostgresAccessControlRepository implements AccessControlRepository 
                 c.max_attempts AS challenge_max_attempts,c.expires_at AS challenge_expires_at,
                 c.consumed_at AS challenge_consumed_at,u.*
          FROM auth_challenges c JOIN access_users u ON u.id=c.user_id
-         WHERE c.id=$1 AND c.purpose='login' FOR UPDATE OF c,u`,
+         WHERE c.id=$1 AND c.purpose='login' AND c.method='email' FOR UPDATE OF c,u`,
         [input.id]
       );
       const row = result.rows[0] as DbRow | undefined;
@@ -435,6 +549,149 @@ export class PostgresAccessControlRepository implements AccessControlRepository 
         status: "verified",
         value: { principal: principal(row, grantsFrom(grantsResult.rows as DbRow[])), expiresAt: input.sessionExpiresAt }
       };
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally { client.release(); }
+  }
+
+  async verifyTotpLoginChallenge(input: {
+    id: string;
+    now: string;
+    matchedStep?: number;
+    recoveryCodeHash?: string;
+    sessionTokenHash: string;
+    sessionExpiresAt: string;
+  }): Promise<AuthChallengeVerification<AuthSession>> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const result = await client.query(
+        `SELECT c.id AS challenge_id,c.totp_version AS challenge_totp_version,
+                c.attempt_count AS challenge_attempt_count,c.max_attempts AS challenge_max_attempts,
+                c.expires_at AS challenge_expires_at,c.consumed_at AS challenge_consumed_at,u.*
+         FROM auth_challenges c JOIN access_users u ON u.id=c.user_id
+         WHERE c.id=$1 AND c.purpose='login' AND c.method='totp' FOR UPDATE OF c,u`,
+        [input.id]
+      );
+      const row = result.rows[0] as DbRow | undefined;
+      if (!row || row.challenge_consumed_at || new Date(String(row.challenge_expires_at)).getTime() <= new Date(input.now).getTime()
+        || Number(row.challenge_attempt_count) >= Number(row.challenge_max_attempts)) {
+        await client.query("COMMIT");
+        return { status: "invalid" };
+      }
+      if (!Boolean(row.active) || String(row.registration_status) !== "approved"
+        || !row.totp_enabled_at || Number(row.challenge_totp_version) !== Number(row.totp_version)) {
+        await client.query("UPDATE auth_challenges SET consumed_at=$2 WHERE id=$1", [row.challenge_id, input.now]);
+        await client.query("COMMIT");
+        return { status: "invalid" };
+      }
+
+      let validTotp = false;
+      if (Number.isSafeInteger(input.matchedStep) && input.matchedStep !== undefined
+        && input.matchedStep > Number(row.totp_last_used_step ?? -1)) {
+        await client.query("UPDATE access_users SET totp_last_used_step=$2 WHERE id=$1", [row.id, input.matchedStep]);
+        validTotp = true;
+      }
+      let validRecovery = false;
+      if (!validTotp && input.recoveryCodeHash && /^[a-f0-9]{64}$/.test(input.recoveryCodeHash)) {
+        const consumed = await client.query(
+          `UPDATE access_totp_recovery_codes SET used_at=$3
+           WHERE user_id=$1 AND code_hash=$2 AND used_at IS NULL RETURNING 1`,
+          [row.id, input.recoveryCodeHash, input.now]
+        );
+        validRecovery = Boolean(consumed.rowCount);
+      }
+      if (!validTotp && !validRecovery) {
+        await client.query(
+          `UPDATE auth_challenges SET attempt_count=attempt_count+1,
+             consumed_at=CASE WHEN attempt_count+1 >= max_attempts THEN $2 ELSE consumed_at END
+           WHERE id=$1`,
+          [row.challenge_id, input.now]
+        );
+        await client.query("COMMIT");
+        return { status: "invalid" };
+      }
+      await client.query("UPDATE auth_challenges SET consumed_at=$2 WHERE id=$1", [row.challenge_id, input.now]);
+      await client.query(
+        "INSERT INTO access_sessions(id,user_id,token_hash,expires_at) VALUES ($1,$2,$3,$4)",
+        [randomUUID(), row.id, input.sessionTokenHash, input.sessionExpiresAt]
+      );
+      if (validRecovery) {
+        await this.insertAudit(client, {
+          actorUserId: String(row.id),
+          targetUserId: String(row.id),
+          action: "totp_recovery_used"
+        });
+      }
+      await this.insertAudit(client, { actorUserId: String(row.id), targetUserId: String(row.id), action: "session_started" });
+      const grantsResult = await client.query("SELECT * FROM access_user_permission_grants WHERE user_id=$1 ORDER BY permission_key", [row.id]);
+      await client.query("COMMIT");
+      return {
+        status: "verified",
+        value: { principal: principal(row, grantsFrom(grantsResult.rows as DbRow[])), expiresAt: input.sessionExpiresAt }
+      };
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally { client.release(); }
+  }
+
+  async disableTotp(input: { userId: string; matchedStep?: number; recoveryCodeHash?: string; now: string }): Promise<boolean> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const userResult = await client.query(
+        `SELECT active,registration_status,totp_enabled_at,totp_last_used_step
+         FROM access_users WHERE id=$1 FOR UPDATE`,
+        [input.userId]
+      );
+      const row = userResult.rows[0] as DbRow | undefined;
+      if (!row || !Boolean(row.active) || String(row.registration_status) !== "approved" || !row.totp_enabled_at) {
+        await client.query("COMMIT");
+        return false;
+      }
+      let accepted = false;
+      let recoveryUsed = false;
+      if (Number.isSafeInteger(input.matchedStep) && input.matchedStep !== undefined
+        && input.matchedStep > Number(row.totp_last_used_step ?? -1)) {
+        accepted = true;
+      } else if (input.recoveryCodeHash && /^[a-f0-9]{64}$/.test(input.recoveryCodeHash)) {
+        const consumed = await client.query(
+          `UPDATE access_totp_recovery_codes SET used_at=$3
+           WHERE user_id=$1 AND code_hash=$2 AND used_at IS NULL RETURNING 1`,
+          [input.userId, input.recoveryCodeHash, input.now]
+        );
+        accepted = Boolean(consumed.rowCount);
+        recoveryUsed = accepted;
+      }
+      if (!accepted) {
+        await client.query("COMMIT");
+        return false;
+      }
+      await client.query(
+        `UPDATE access_users
+         SET totp_secret_ciphertext=NULL,totp_secret_iv=NULL,totp_secret_auth_tag=NULL,
+             totp_pending_expires_at=NULL,totp_enabled_at=NULL,totp_last_used_step=NULL,
+             totp_version=totp_version+1,updated_at=$2
+         WHERE id=$1`,
+        [input.userId, input.now]
+      );
+      await client.query("DELETE FROM access_totp_recovery_codes WHERE user_id=$1", [input.userId]);
+      if (recoveryUsed) {
+        await this.insertAudit(client, {
+          actorUserId: input.userId,
+          targetUserId: input.userId,
+          action: "totp_recovery_used"
+        });
+      }
+      await this.insertAudit(client, {
+        actorUserId: input.userId,
+        targetUserId: input.userId,
+        action: "totp_disabled"
+      });
+      await client.query("COMMIT");
+      return true;
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;

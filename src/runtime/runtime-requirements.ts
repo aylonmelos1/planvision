@@ -8,6 +8,7 @@ export type RuntimeIdentityRequirements = {
   emailChallengeSecretConfigured?: boolean;
   emailDeliveryConfigured?: boolean;
   bootstrapAdminEmailConfigured?: boolean;
+  emailConfigurationMayBeInDatabase?: boolean;
 };
 
 /** Prevent weak bootstrap credentials and externally exposed, unauthenticated memory mode. */
@@ -30,10 +31,12 @@ export function assertRuntimeIdentityRequirements(requirements: RuntimeIdentityR
   if (!requirements.bootstrapAdminEmailConfigured) {
     throw new Error("Em produção, configure ADMIN_EMAIL para identificar o superadministrador inicial.");
   }
-  if (!requirements.emailChallengeSecretConfigured) {
-    throw new Error("Em produção, configure AUTH_CHALLENGE_SECRET com pelo menos 32 bytes aleatórios.");
-  }
-  if (!requirements.emailDeliveryConfigured) {
-    throw new Error("Em produção, configure AUTH_EMAIL_API_KEY e AUTH_EMAIL_FROM para envio de códigos.");
+  if (!requirements.emailConfigurationMayBeInDatabase) {
+    if (!requirements.emailChallengeSecretConfigured) {
+      throw new Error("Em produção, configure AUTH_CHALLENGE_SECRET com pelo menos 32 bytes aleatórios.");
+    }
+    if (!requirements.emailDeliveryConfigured) {
+      throw new Error("Em produção, configure o SMTP (SMTP_HOST, SMTP_PORT e SMTP_FROM_EMAIL) ou a API de e-mail para envio de códigos.");
+    }
   }
 }

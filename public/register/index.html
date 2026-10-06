@@ -2,7 +2,7 @@
 <html lang="pt-BR">
   <head>
     <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#102a43">
-    <link rel="icon" href="data:,"><link rel="canonical" href="/cadastro"><link rel="stylesheet" href="/auth.css?v=20261005-access-pages2"><script defer src="/auth.js?v=20261005-access-pages1"></script>
+    <link rel="icon" href="data:,"><link rel="canonical" href="/cadastro"><link rel="stylesheet" href="/auth.css?v=20261005-auth-security2"><script defer src="/auth.js?v=20261005-auth-security2"></script>
     <title>Criar conta — PlanVision</title>
   </head>
   <body class="auth-page" data-page="register">
@@ -15,7 +15,8 @@
           <label for="display-name">Nome completo</label><input id="display-name" name="displayName" type="text" autocomplete="name" maxlength="120" required>
           <label for="username">Usuário</label><input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="2" maxlength="80" required>
           <label for="email">E-mail</label><input id="email" name="email" type="email" autocomplete="email" maxlength="254" required>
-          <label for="password">Criar senha</label><input id="password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="200" aria-describedby="password-hint" required><small id="password-hint" class="field-hint">Use pelo menos 12 caracteres.</small>
+          <label for="password">Criar senha</label><div class="password-control"><input id="password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="200" aria-describedby="password-hint password-rules" required><button class="password-toggle" type="button" data-password-toggle="password" aria-label="Mostrar senha" aria-pressed="false">Mostrar</button></div><small id="password-hint" class="field-hint">Sua senha precisa cumprir todos os requisitos abaixo.</small>
+          <ul id="password-rules" class="password-rules" aria-label="Requisitos da senha"><li data-password-rule="length"><span aria-hidden="true">○</span>Pelo menos 12 caracteres</li><li data-password-rule="uppercase"><span aria-hidden="true">○</span>Uma letra maiúscula</li><li data-password-rule="lowercase"><span aria-hidden="true">○</span>Uma letra minúscula</li><li data-password-rule="number"><span aria-hidden="true">○</span>Um número</li></ul><small id="password-policy-status" class="password-policy-status" aria-live="polite"></small>
           <p id="auth-error" class="form-error" role="alert" hidden></p>
           <button class="button auth-submit" type="submit"><span class="button-label">Continuar para confirmação</span><span class="button-spinner" aria-hidden="true" hidden></span></button>
         </form>

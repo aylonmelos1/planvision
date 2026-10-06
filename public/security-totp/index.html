@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Segurança da conta | PlanVision</title>
+  <link rel="stylesheet" href="/security-totp/security.css">
+</head>
+<body>
+  <main class="shell">
+    <a class="back" href="/app">← Voltar ao PlanVision</a>
+    <header>
+      <p class="eyebrow">SEGURANÇA DA CONTA</p>
+      <h1>Verificação em duas etapas</h1>
+      <p>Use um aplicativo autenticador para proteger seu acesso ao PlanVision com um código temporário.</p>
+    </header>
+
+    <section class="card" aria-labelledby="status-title">
+      <div class="status-row">
+        <div>
+          <h2 id="status-title">Aplicativo autenticador</h2>
+          <p id="status-copy" class="muted">Verificando o status da sua conta…</p>
+        </div>
+        <span id="status-pill" class="pill">Verificando</span>
+      </div>
+      <div id="setup-area" hidden>
+        <p>Adicione uma nova conta no Google Authenticator, Microsoft Authenticator, Authy ou outro aplicativo compatível.</p>
+        <button id="start-setup" class="primary" type="button">Ativar verificação em duas etapas</button>
+        <div id="enrollment" class="enrollment" hidden>
+          <h3>1. Cadastre esta chave no aplicativo</h3>
+          <p>Escaneie o link abaixo se o seu celular oferecer essa opção. Você também pode cadastrar a chave manualmente.</p>
+          <a id="provisioning-link" class="uri-link"></a>
+          <label for="secret-key">Chave manual</label>
+          <div class="copy-row">
+            <code id="secret-key"></code>
+            <button id="copy-secret" class="secondary" type="button">Copiar chave</button>
+          </div>
+          <p id="expires-copy" class="muted"></p>
+          <h3>2. Confirme com o primeiro código</h3>
+          <form id="confirm-form">
+            <label for="confirm-code">Código de seis dígitos</label>
+            <div class="form-row">
+              <input id="confirm-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+              <button class="primary" type="submit">Confirmar e ativar</button>
+            </div>
+          </form>
+        </div>
+      </div>
+      <div id="disable-area" hidden>
+        <p>A verificação em duas etapas está protegendo sua conta. Para desativá-la, confirme com um código do aplicativo ou um código de recuperação não utilizado.</p>
+        <form id="disable-form">
+          <label for="disable-code">Código do aplicativo ou de recuperação</label>
+          <div class="form-row">
+            <input id="disable-code" autocomplete="off" minlength="6" maxlength="64" required>
+            <button class="danger" type="submit">Desativar</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <section id="recovery-area" class="card recovery" hidden aria-live="polite">
+      <h2>Guarde seus códigos de recuperação</h2>
+      <p>Cada código pode ser usado uma única vez para entrar ou desativar a verificação em duas etapas. Eles só aparecem agora. Salve-os em um local seguro antes de sair desta página.</p>
+      <ol id="recovery-codes" class="recovery-codes"></ol>
+      <button id="copy-recovery" class="secondary" type="button">Copiar códigos</button>
+    </section>
+
+    <p id="message" class="message" role="status" aria-live="polite"></p>
+  </main>
+  <script src="/security-totp/security.js" defer></script>
+</body>
+</html>

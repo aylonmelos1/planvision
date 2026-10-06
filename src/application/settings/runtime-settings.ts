@@ -31,7 +31,14 @@ export const runtimeSettingDefinitions: RuntimeSettingDefinition[] = [
   { key: "AUTH_CHALLENGE_SECRET", envName: "AUTH_CHALLENGE_SECRET", group: "auth", label: "Segredo dos códigos de acesso", description: "Criptografado no banco; assina códigos e limites contra tentativas.", kind: "secret" },
   { key: "AUTH_EMAIL_API_URL", envName: "AUTH_EMAIL_API_URL", group: "auth", label: "Endpoint de envio de e-mail", description: "API compatível com o formato de envio Resend. Novos códigos usam este endpoint.", kind: "text" },
   { key: "AUTH_EMAIL_API_KEY", envName: "AUTH_EMAIL_API_KEY", group: "auth", label: "Chave da API de e-mail", description: "Criptografada no banco; nunca volta visível pela API.", kind: "secret" },
-  { key: "AUTH_EMAIL_FROM", envName: "AUTH_EMAIL_FROM", group: "auth", label: "Remetente dos códigos", description: "Endereço verificado pelo provedor, por exemplo PlanVision <acesso@seudominio.com.br>.", kind: "text" }
+  { key: "AUTH_EMAIL_FROM", envName: "AUTH_EMAIL_FROM", group: "auth", label: "Remetente da API de e-mail", description: "Endereço verificado pelo provedor HTTP de e-mail.", kind: "text" },
+  { key: "SMTP_HOST", envName: "SMTP_HOST", group: "auth", label: "Servidor SMTP", description: "Host do servidor de envio de códigos por e-mail.", kind: "text" },
+  { key: "SMTP_PORT", envName: "SMTP_PORT", group: "auth", label: "Porta SMTP", description: "Porta de conexão do servidor SMTP.", kind: "integer", min: 1, max: 65_535, step: 1 },
+  { key: "SMTP_SECURE", envName: "SMTP_SECURE", group: "auth", label: "Conexão SMTP TLS direta", description: "Ative para TLS implícito, normalmente usado na porta 465. Em outras portas o transporte tenta STARTTLS.", kind: "boolean" },
+  { key: "SMTP_USER", envName: "SMTP_USER", group: "auth", label: "Usuário SMTP", description: "Conta usada para autenticar no servidor SMTP.", kind: "text" },
+  { key: "SMTP_PASS", envName: "SMTP_PASS", group: "auth", label: "Senha SMTP", description: "Criptografada no banco e nunca retornada pela API.", kind: "secret" },
+  { key: "SMTP_FROM_EMAIL", envName: "SMTP_FROM_EMAIL", group: "auth", label: "E-mail remetente SMTP", description: "Endereço que aparece como remetente dos códigos.", kind: "text" },
+  { key: "SMTP_FROM_NAME", envName: "SMTP_FROM_NAME", group: "auth", label: "Nome remetente SMTP", description: "Nome que aparece junto ao endereço remetente.", kind: "text" }
 ];
 
 export type RuntimeSettingView = RuntimeSettingDefinition & {
@@ -99,6 +106,13 @@ function configValue(config: AppConfig, key: string): string | number | boolean 
     case "AUTH_EMAIL_API_URL": return config.emailAuth?.apiUrl;
     case "AUTH_EMAIL_API_KEY": return config.emailAuth?.apiKey;
     case "AUTH_EMAIL_FROM": return config.emailAuth?.from;
+    case "SMTP_HOST": return config.emailAuth?.smtpHost;
+    case "SMTP_PORT": return config.emailAuth?.smtpPort;
+    case "SMTP_SECURE": return config.emailAuth?.smtpSecure;
+    case "SMTP_USER": return config.emailAuth?.smtpUser;
+    case "SMTP_PASS": return config.emailAuth?.smtpPass;
+    case "SMTP_FROM_EMAIL": return config.emailAuth?.smtpFromEmail;
+    case "SMTP_FROM_NAME": return config.emailAuth?.smtpFromName;
     default: return undefined;
   }
 }
@@ -110,6 +124,7 @@ function withValue(config: AppConfig, key: string, value: string | number | bool
     muse: { ...config.muse },
     emailAuth: config.emailAuth ? { ...config.emailAuth } : { apiUrl: "https://api.resend.com/emails" }
   };
+  const emailAuth = next.emailAuth!;
   switch (key) {
     case "ANALYSIS_TIMEOUT_MS": next.analysisTimeoutMs = value as number; return next;
     case "MAX_PAGES": next.maxPages = value as number; return next;
@@ -132,10 +147,17 @@ function withValue(config: AppConfig, key: string, value: string | number | bool
     case "MUSE_API_KEY": next.muse.apiKey = value as string | undefined; break;
     case "MUSE_MODEL": next.muse.model = value as string; break;
     case "MUSE_BASE_URL": next.muse.baseUrl = value as string; break;
-    case "AUTH_CHALLENGE_SECRET": next.emailAuth.challengeSecret = value as string | undefined; break;
-    case "AUTH_EMAIL_API_URL": next.emailAuth.apiUrl = value as string; break;
-    case "AUTH_EMAIL_API_KEY": next.emailAuth.apiKey = value as string | undefined; break;
-    case "AUTH_EMAIL_FROM": next.emailAuth.from = value as string; break;
+    case "AUTH_CHALLENGE_SECRET": emailAuth.challengeSecret = value as string | undefined; break;
+    case "AUTH_EMAIL_API_URL": emailAuth.apiUrl = value as string; break;
+    case "AUTH_EMAIL_API_KEY": emailAuth.apiKey = value as string | undefined; break;
+    case "AUTH_EMAIL_FROM": emailAuth.from = value as string; break;
+    case "SMTP_HOST": emailAuth.smtpHost = value as string; break;
+    case "SMTP_PORT": emailAuth.smtpPort = value as number; break;
+    case "SMTP_SECURE": emailAuth.smtpSecure = value as boolean; break;
+    case "SMTP_USER": emailAuth.smtpUser = value as string; break;
+    case "SMTP_PASS": emailAuth.smtpPass = value as string | undefined; break;
+    case "SMTP_FROM_EMAIL": emailAuth.smtpFromEmail = value as string; break;
+    case "SMTP_FROM_NAME": emailAuth.smtpFromName = value as string; break;
   }
   return next;
 }
@@ -174,6 +196,16 @@ export function runtimeSettingsView(config: AppConfig, records: RuntimeSettingRe
 export function makeRuntimeSettingRecord(key: string, value: unknown): RuntimeSettingRecord {
   if (defFor(key).kind === "secret") throw new PlanvisionError("SECRET_MUST_BE_ENCRYPTED", "Campos secretos precisam ser criptografados antes de salvar", 400);
   return { key, value: validateRuntimeSettingValue(key, value), secretCleared: false, updatedAt: new Date().toISOString() };
+}
+
+export function validateRuntimeSettingSecret(key: string, value: string): string {
+  if (defFor(key).kind !== "secret") throw new PlanvisionError("NOT_A_SECRET_SETTING", "Essa configuração não aceita segredo", 400);
+  const normalized = value.trim();
+  if (!normalized || normalized.length > 5_000) throw new PlanvisionError("INVALID_RUNTIME_SETTING", "O segredo informado é inválido", 400);
+  if (key === "AUTH_CHALLENGE_SECRET" && Buffer.byteLength(normalized, "utf8") < 32) {
+    throw new PlanvisionError("INVALID_RUNTIME_SETTING", "O segredo dos códigos precisa ter pelo menos 32 bytes", 400);
+  }
+  return normalized;
 }
 
 export function clearedSecretSetting(key: string): RuntimeSettingRecord {

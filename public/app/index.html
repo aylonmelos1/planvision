@@ -6,8 +6,8 @@
     <meta name="theme-color" content="#102a43">
     <link rel="icon" href="data:,">
     <title>PlanVision — Quantificação PPCI</title>
-    <link rel="stylesheet" href="/styles.css?v=20261005-analysis-history1">
-    <script defer src="/app.js?v=20261005-access-pages1"></script>
+    <link rel="stylesheet" href="/styles.css?v=20261005-motion-reports1">
+    <script defer src="/app.js?v=20261005-motion-totp1"></script>
   </head>
   <body>
     <div class="app-shell">
@@ -18,6 +18,7 @@
         </a>
         <div class="topbar-note"><span class="status-dot"></span> Ambiente interno</div>
         <nav class="topbar-account" aria-label="Recursos da conta">
+          <a id="security-entry-link" class="admin-entry-link" href="/security/totp" hidden>Segurança</a>
           <a id="library-entry-link" class="admin-entry-link" href="/admin.html" hidden>Biblioteca de símbolos <span aria-hidden="true">↗</span></a>
           <a id="settings-entry-link" class="admin-entry-link" href="/settings.html" hidden>Configurações</a>
           <a id="users-entry-link" class="admin-entry-link" href="/access.html" hidden>Usuários</a>
@@ -245,10 +246,10 @@
         <button id="discard-close" class="modal-close" type="button" aria-label="Fechar">×</button>
         <p class="eyebrow">REGISTRAR DESCARTE</p>
         <h2>Por que este item foi descartado?</h2>
-        <p>O motivo é opcional. Ele fica no histórico da análise e ajuda a separar correções humanas de decisões do sistema.</p>
+        <p>Escolha uma categoria rápida. O complemento é opcional; os dois ficam no histórico e ajudam a avaliar as detecções.</p>
         <label class="field-label" for="discard-reason">Motivo</label>
-        <select id="discard-reason">
-          <option value="">Sem motivo por enquanto</option>
+        <select id="discard-reason" required>
+          <option value="" disabled selected>Escolha o motivo…</option>
           <option value="not_security_item">Não é um item de segurança</option>
           <option value="outside_plan_area">Fora da área útil da planta</option>
           <option value="duplicate">Item duplicado</option>

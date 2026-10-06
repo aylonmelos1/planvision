@@ -21,6 +21,49 @@
 
   const next = safeNext(query.get("next"));
 
+  document.querySelectorAll("[data-password-toggle]").forEach((toggle) => {
+    toggle.addEventListener("click", () => {
+      const input = $(toggle.dataset.passwordToggle);
+      if (!input) return;
+      const reveal = input.type === "password";
+      input.type = reveal ? "text" : "password";
+      toggle.textContent = reveal ? "Ocultar" : "Mostrar";
+      toggle.setAttribute("aria-label", `${reveal ? "Ocultar" : "Mostrar"} senha`);
+      toggle.setAttribute("aria-pressed", String(reveal));
+    });
+  });
+
+  function installPasswordChecklist() {
+    const input = $("password");
+    const rules = $("password-rules");
+    if (!input || !rules) return () => true;
+    const checks = [
+      ["length", (value) => value.length >= 12],
+      ["uppercase", (value) => /\p{Lu}/u.test(value)],
+      ["lowercase", (value) => /\p{Ll}/u.test(value)],
+      ["number", (value) => /\p{N}/u.test(value)]
+    ];
+    const update = () => {
+      const value = input.value;
+      let satisfied = 0;
+      for (const [name, check] of checks) {
+        const row = rules.querySelector(`[data-password-rule="${name}"]`);
+        const valid = check(value);
+        satisfied += Number(valid);
+        row.dataset.valid = String(valid);
+        row.querySelector("span").textContent = valid ? "✓" : "○";
+      }
+      const complete = satisfied === checks.length;
+      input.setCustomValidity(complete ? "" : "A senha precisa cumprir os quatro requisitos indicados.");
+      const status = $("password-policy-status");
+      if (status) status.textContent = value ? (complete ? "Senha pronta para cadastro." : `${checks.length - satisfied} requisito(s) pendente(s).`) : "";
+      return complete;
+    };
+    input.addEventListener("input", update);
+    update();
+    return update;
+  }
+
   function setError(message) {
     const error = $("auth-error");
     if (!error) return;
@@ -71,9 +114,9 @@
     return payload;
   }
 
-  function startVerification({ challengeId, deliveryHint, flow, destination, userId }) {
+  function startVerification({ challengeId, deliveryHint, method, flow, destination, userId }) {
     if (!challengeId) throw new Error("A solicitação foi aceita, mas não recebemos o identificador da confirmação. Tente novamente.");
-    sessionStorage.setItem(challengeStorageKey, JSON.stringify({ challengeId: String(challengeId), deliveryHint: String(deliveryHint || ""), flow, destination: destination || "/app", userId: userId || "" }));
+    sessionStorage.setItem(challengeStorageKey, JSON.stringify({ challengeId: String(challengeId), deliveryHint: String(deliveryHint || ""), method: method === "totp" ? "totp" : "email", flow, destination: destination || "/app", userId: userId || "" }));
     window.location.assign("/verify");
   }
 
@@ -116,7 +159,7 @@
           password: $("password").value
         });
         $("password").value = "";
-        startVerification({ challengeId: payload.challengeId, deliveryHint: payload.deliveryHint, flow: "login", destination: next });
+        startVerification({ challengeId: payload.challengeId, deliveryHint: payload.deliveryHint, method: payload.method, flow: "login", destination: next });
       } catch (error) {
         $("password").value = "";
         setError(error.message || "Não foi possível iniciar sua confirmação.");
@@ -128,11 +171,13 @@
   if (page === "register") {
     void redirectIfAlreadyAuthenticated();
     const form = $("register-form");
+    const updatePasswordChecklist = installPasswordChecklist();
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       setError("");
       setNotice("");
       if (!form.reportValidity()) return;
+      if (!updatePasswordChecklist()) return;
       setBusy(form, true, "Criando solicitação…");
       const password = $("password").value;
       try {
@@ -143,9 +188,11 @@
           password
         });
         $("password").value = "";
+        updatePasswordChecklist();
         startVerification({ challengeId: payload.challengeId, deliveryHint: payload.deliveryHint, flow: "register" });
       } catch (error) {
         $("password").value = "";
+        updatePasswordChecklist();
         setError(error.message || "Não foi possível criar o pedido de cadastro.");
         setBusy(form, false);
       }
@@ -159,16 +206,29 @@
     const flow = ["register", "email_update"].includes(challenge?.flow) ? challenge.flow : "login";
     const challengeId = typeof challenge?.challengeId === "string" ? challenge.challengeId : "";
     const deliveryHint = typeof challenge?.deliveryHint === "string" ? challenge.deliveryHint : "";
+    const loginMethod = challenge?.method === "totp" ? "totp" : "email";
     const verifyNext = safeNext(challenge?.destination);
     const userId = typeof challenge?.userId === "string" ? challenge.userId : "";
     const form = $("verify-form");
     const challengeMissing = !challengeId;
     if (deliveryHint) $("delivery-copy").textContent = `Enviamos um código de confirmação para ${deliveryHint}.`;
     if (flow === "login") {
-      $("page-title").textContent = "Confirme seu acesso";
-      $("code-hint").textContent = "Digite o código de seis dígitos enviado ao seu e-mail. Ele expira em 10 minutos.";
+      $("page-title").textContent = loginMethod === "totp" ? "Confirme com seu autenticador" : "Confirme seu acesso";
+      $("delivery-copy").textContent = loginMethod === "totp"
+        ? "Abra o aplicativo autenticador associado à sua conta e informe o código atual."
+        : deliveryHint ? `Enviamos um código de confirmação para ${deliveryHint}.` : "Enviamos um código de confirmação ao e-mail associado à sua conta.";
+      $("code-hint").textContent = loginMethod === "totp"
+        ? "Digite o código de seis dígitos do aplicativo ou um código de recuperação ainda não utilizado."
+        : "Digite o código de seis dígitos enviado ao seu e-mail. Ele expira em 10 minutos.";
+      $("code").maxLength = 64;
+      $("code").inputMode = loginMethod === "totp" ? "text" : "numeric";
+      $("code").previousElementSibling.textContent = loginMethod === "totp" ? "Código do aplicativo ou de recuperação" : "Código enviado por e-mail";
+      const asideCopy = $("verify-aside-copy");
+      if (asideCopy && loginMethod === "totp") asideCopy.textContent = "Use o código temporário do aplicativo autenticador vinculado à sua conta.";
       form.querySelector("button[type='submit'] .button-label").textContent = "Confirmar e entrar";
-      $("verify-help").textContent = "Não recebeu? Confira a caixa de spam ou volte ao login para solicitar outro código.";
+      $("verify-help").textContent = loginMethod === "totp"
+        ? "Sem o aplicativo? Use um dos códigos de recuperação guardados ao ativar a verificação em duas etapas."
+        : "Não recebeu? Confira a caixa de spam ou volte ao login para solicitar outro código.";
     }
     if (challengeMissing) {
       setError("Esta confirmação não está mais disponível. Volte e solicite um novo código.");

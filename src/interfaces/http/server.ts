@@ -13,7 +13,7 @@ import { AnalysisRecord, AnalysisRepository, BBox, CandidateStatus, Catalog, Dis
 import type { MuseConfig } from "../../adapters/ai/muse";
 import { draftSymbolFromImages } from "../../adapters/ai/symbol-image-drafter";
 import type { AppConfig } from "../../config/index";
-import { clearedSecretSetting, isSecretRuntimeSetting, makeRuntimeSettingRecord, runtimeSettingsView } from "../../application/settings/runtime-settings";
+import { clearedSecretSetting, isSecretRuntimeSetting, makeRuntimeSettingRecord, runtimeSettingsView, validateRuntimeSettingSecret } from "../../application/settings/runtime-settings";
 import { encryptSettingSecret, hasValidSettingsEncryptionKey } from "../../infrastructure/settings-crypto";
 import { formatVisualDescriptionProfile, parseVisualProfile } from "../../domain/visual-description";
 import { ACCESS_PERMISSIONS, AccessPermission, Principal, canAccessAnalysisWorkspace, canManageUsers, canReadAnalysis, canReviewAnalysis, hasPermission } from "../../domain/access-control";
@@ -72,14 +72,16 @@ const updateFindingSchema = z.object({
   bbox: bboxSchema.optional(),
   ...discardReasonFields
 }).refine((value) => value.action === "reject" || (!value.discardReasonCode && !value.discardReasonNote), "O motivo só pode ser enviado ao descartar")
-  .refine((value) => !value.discardReasonNote || value.discardReasonCode, "Escolha uma categoria para o motivo");
+  .refine((value) => !value.discardReasonNote || value.discardReasonCode, "Escolha uma categoria para o motivo")
+  .refine((value) => value.action !== "reject" || Boolean(value.discardReasonCode), "Escolha um motivo para registrar o descarte");
 
 const addFindingSchema = z.object({ sheetId: z.string().min(1), itemId: z.string().min(1), bbox: bboxSchema });
 const reviewStatusSchema = z.enum(["suggested", "accepted", "corrected", "rejected"]);
 const candidateStatusSchema = z.enum(["classified", "ambiguous", "unclassified", "rejected"]);
 const updateCandidateSchema = z.object({ action: z.enum(["classify", "reject"]), itemId: z.string().optional(), bbox: bboxSchema.optional(), ...discardReasonFields })
   .refine((value) => value.action === "reject" || (!value.discardReasonCode && !value.discardReasonNote), "O motivo só pode ser enviado ao descartar")
-  .refine((value) => !value.discardReasonNote || value.discardReasonCode, "Escolha uma categoria para o motivo");
+  .refine((value) => !value.discardReasonNote || value.discardReasonCode, "Escolha uma categoria para o motivo")
+  .refine((value) => value.action !== "reject" || Boolean(value.discardReasonCode), "Escolha um motivo para registrar o descarte");
 const learningFeedbackQuerySchema = z.object({
   analysisId: z.string().optional(),
   effectiveOnly: z.enum(["true", "false"]).default("true"),
@@ -107,6 +109,8 @@ const registerBodySchema = z.object({
 }).strict();
 const authLoginBodySchema = z.object({ username: z.string().trim().min(1).max(80), password: z.string().min(1).max(200) }).strict();
 const authChallengeVerifySchema = z.object({ challengeId: z.string().uuid(), code: z.string().regex(/^\d{6}$/) }).strict();
+const authLoginVerifySchema = z.object({ challengeId: z.string().uuid(), code: z.string().trim().min(6).max(64) }).strict();
+const totpCodeSchema = z.object({ code: z.string().trim().min(6).max(64) }).strict();
 const registrationApprovalSchema = z.object({
   managerUserId: z.string().uuid().optional(),
   permissions: z.array(z.object({ permission: z.string().min(1), canDelegate: z.boolean().optional() }).strict()).max(30).default([])
@@ -375,6 +379,7 @@ export function createApp(dependencies: ServerDependencies): express.Express {
     if (pathname === "/admin.html") return hasPermission(principal, "library.read");
     if (pathname === "/settings.html") return hasPermission(principal, "admin.settings");
     if (pathname === "/access.html") return canManageUsers(principal);
+    if (pathname.startsWith("/security/totp")) return true;
     return canAccessAnalysisWorkspace(principal);
   };
   const protectedPages: Record<string, string> = {
@@ -383,7 +388,10 @@ export function createApp(dependencies: ServerDependencies): express.Express {
     "/app/index.html": path.join(publicDir, "app", "index.html"),
     "/admin.html": path.join(publicDir, "admin.html"),
     "/settings.html": path.join(publicDir, "settings.html"),
-    "/access.html": path.join(publicDir, "access.html")
+    "/access.html": path.join(publicDir, "access.html"),
+    "/security/totp": path.join(publicDir, "security-totp", "index.html"),
+    "/security/totp/": path.join(publicDir, "security-totp", "index.html"),
+    "/security/totp/index.html": path.join(publicDir, "security-totp", "index.html")
   };
   app.get(Object.keys(protectedPages), (req, res) => {
     if (!dependencies.accessControl) { res.redirect(`/login?next=${encodeURIComponent(req.path)}`); return; }
@@ -393,6 +401,10 @@ export function createApp(dependencies: ServerDependencies): express.Express {
         if (!canAccessProtectedPage(req.path, session.principal)) {
           res.status(403).send("Sua conta não tem permissão para acessar esta área do PlanVision.");
           return;
+        }
+        if (req.path.startsWith("/security/totp")) {
+          res.setHeader("Cache-Control", "no-store, max-age=0");
+          res.setHeader("Pragma", "no-cache");
         }
         res.sendFile(protectedPages[req.path]);
       })
@@ -482,10 +494,55 @@ export function createApp(dependencies: ServerDependencies): express.Express {
     const emailAuth = emailAuthUnavailable(res);
     if (!emailAuth) return;
     try {
-      const input = authChallengeVerifySchema.parse(req.body);
+      const input = authLoginVerifySchema.parse(req.body);
       const result = await emailAuth.verifyLogin(input.challengeId, input.code, authClientKey(req));
       res.cookie(ACCESS_SESSION_COOKIE, result.token, accessCookieOptions(process.env.NODE_ENV === "production"));
       res.json({ authenticated: true, principal: result.session.principal, expiresAt: result.session.expiresAt });
+    } catch (error) { sendAuthenticationError(res, error); }
+  });
+
+  app.get("/api/v1/auth/totp/status", async (req, res) => {
+    if (!dependencies.accessControl) {
+      res.status(503).json({ error: { code: "ACCESS_CONTROL_UNAVAILABLE", message: "A gestão de acesso exige banco de dados configurado" } });
+      return;
+    }
+    try {
+      const session = await dependencies.accessControl.resolveSession(sessionToken(req));
+      if (!session) throw new PlanvisionError("AUTH_REQUIRED", "Entre no PlanVision para continuar", 401);
+      const emailAuth = emailAuthUnavailable(res);
+      if (!emailAuth) return;
+      res.setHeader("Cache-Control", "no-store, max-age=0");
+      res.json(await emailAuth.totpStatus(session.principal));
+    } catch (error) { sendAuthenticationError(res, error); }
+  });
+  app.post("/api/v1/auth/totp/enrollment", async (req, res) => {
+    const emailAuth = emailAuthUnavailable(res);
+    if (!emailAuth) return;
+    try {
+      const actor = await authenticatedActor(req);
+      const enrollment = await emailAuth.beginTotpEnrollment(actor);
+      res.setHeader("Cache-Control", "no-store, max-age=0");
+      res.setHeader("Pragma", "no-cache");
+      res.json(enrollment);
+    } catch (error) { sendAuthenticationError(res, error); }
+  });
+  app.post("/api/v1/auth/totp/enrollment/verify", async (req, res) => {
+    const emailAuth = emailAuthUnavailable(res);
+    if (!emailAuth) return;
+    try {
+      const actor = await authenticatedActor(req);
+      const input = totpCodeSchema.parse(req.body);
+      res.setHeader("Cache-Control", "no-store, max-age=0");
+      res.json(await emailAuth.confirmTotpEnrollment(actor, input.code, authClientKey(req)));
+    } catch (error) { sendAuthenticationError(res, error); }
+  });
+  app.post("/api/v1/auth/totp/disable", async (req, res) => {
+    const emailAuth = emailAuthUnavailable(res);
+    if (!emailAuth) return;
+    try {
+      const actor = await authenticatedActor(req);
+      const input = totpCodeSchema.parse(req.body);
+      res.json(await emailAuth.disableTotp(actor, input.code, authClientKey(req)));
     } catch (error) { sendAuthenticationError(res, error); }
   });
 
@@ -745,8 +802,8 @@ export function createApp(dependencies: ServerDependencies): express.Express {
       }
       for (const [key, value] of Object.entries(body.secrets)) {
         if (!isSecretRuntimeSetting(key)) throw new PlanvisionError("NOT_A_SECRET_SETTING", "Essa configuração não aceita segredo", 400);
-        if (value.length > 5_000) throw new PlanvisionError("INVALID_RUNTIME_SETTING", "A chave informada é muito longa", 400);
-        const encryptedSecret = encryptSettingSecret(key, value.trim(), runtimeConfig.settingsEncryptionKey);
+        const normalizedSecret = validateRuntimeSettingSecret(key, value);
+        const encryptedSecret = encryptSettingSecret(key, normalizedSecret, runtimeConfig.settingsEncryptionKey);
         updates.push({ key, encryptedSecret, secretCleared: false, updatedAt: new Date().toISOString() });
       }
       for (const key of body.clearSecrets) updates.push(clearedSecretSetting(key));

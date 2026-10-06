@@ -14,7 +14,10 @@ import { AccessControlService } from "../application/access-control";
 import { PostgresAccessControlRepository } from "../infrastructure/persistence/postgres-access-control";
 import { assertRuntimeIdentityRequirements } from "./runtime-requirements";
 import { EmailAuthenticationService } from "../application/email-authentication";
-import { HttpEmailCodeSender } from "../infrastructure/email-code-sender";
+import { createEmailCodeSender } from "../infrastructure/email-code-sender";
+
+const emailDeliveryConfigured = (emailAuth: typeof config.emailAuth): boolean =>
+  Boolean(emailAuth && createEmailCodeSender(emailAuth).isConfigured());
 
 async function main(): Promise<void> {
   assertRuntimeIdentityRequirements({
@@ -24,7 +27,8 @@ async function main(): Promise<void> {
     bootstrapAdminPasswordLength: config.adminPassword?.length,
     bootstrapAdminEmailConfigured: Boolean(config.adminEmail),
     emailChallengeSecretConfigured: Boolean(config.emailAuth?.challengeSecret && Buffer.byteLength(config.emailAuth.challengeSecret, "utf8") >= 32),
-    emailDeliveryConfigured: Boolean(config.emailAuth?.apiKey && config.emailAuth.from),
+    emailDeliveryConfigured: emailDeliveryConfigured(config.emailAuth),
+    emailConfigurationMayBeInDatabase: Boolean(config.databaseUrl),
     host: config.host,
     singleUserPasswordConfigured: Boolean(config.singleUserPassword)
   });
@@ -45,11 +49,14 @@ async function main(): Promise<void> {
     repo = postgres;
     const accessRepository = new PostgresAccessControlRepository(pool);
     accessControl = new AccessControlService(accessRepository);
-    emailAuthentication = new EmailAuthenticationService(
-      accessRepository,
-      new HttpEmailCodeSender(config.emailAuth || {}),
-      config.emailAuth?.challengeSecret
-    );
+    emailAuthentication = new EmailAuthenticationService(accessRepository, async () => {
+      const runtimeConfig = await loadRuntimeConfig(config, postgres, config.settingsEncryptionKey);
+      return {
+        sender: createEmailCodeSender(runtimeConfig.emailAuth || {}),
+        challengeSecret: runtimeConfig.emailAuth?.challengeSecret,
+        totpEncryptionKey: runtimeConfig.settingsEncryptionKey
+      };
+    });
     if (config.adminPassword) {
       await accessControl.bootstrapSuperadmin(config.adminUsername, config.adminPassword, config.adminEmail);
       logger.info("access_control_ready");
@@ -64,7 +71,19 @@ async function main(): Promise<void> {
   }
 
   const getRuntimeConfig = () => loadRuntimeConfig(config, repo, config.settingsEncryptionKey);
-  await getRuntimeConfig();
+  const activeRuntimeConfig = await getRuntimeConfig();
+  assertRuntimeIdentityRequirements({
+    nodeEnvironment: process.env.NODE_ENV,
+    databaseConfigured: Boolean(config.databaseUrl),
+    bootstrapAdminConfigured: Boolean(config.adminPassword),
+    bootstrapAdminPasswordLength: config.adminPassword?.length,
+    bootstrapAdminEmailConfigured: Boolean(config.adminEmail),
+    emailChallengeSecretConfigured: Boolean(activeRuntimeConfig.emailAuth?.challengeSecret && Buffer.byteLength(activeRuntimeConfig.emailAuth.challengeSecret, "utf8") >= 32),
+    emailDeliveryConfigured: emailDeliveryConfigured(activeRuntimeConfig.emailAuth),
+    emailConfigurationMayBeInDatabase: Boolean(config.databaseUrl),
+    host: config.host,
+    singleUserPasswordConfigured: Boolean(config.singleUserPassword)
+  });
   const dispatcher = await createDispatcher(repo, storage, catalog, config, logger, getRuntimeConfig);
   const app = createApp({ repo, storage, catalog, enqueue: dispatcher.enqueue, prepareRetry: dispatcher.prepareRetry, logger, singleUserPassword: config.singleUserPassword, adminPassword: config.adminPassword, adminUsername: config.adminUsername, accessControl, emailAuthentication, maxUploadBytes: config.maxUploadBytes, muse: config.muse, runtimeConfig: config, getRuntimeConfig, databaseSettingsEnabled: Boolean(config.databaseUrl) });
   const server = app.listen(config.port, config.host, () => logger.info("server_ready", { address: `http://${config.host}:${config.port}` }));

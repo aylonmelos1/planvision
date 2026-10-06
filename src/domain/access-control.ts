@@ -71,6 +71,13 @@ export type CreateAccessUserInput = {
 };
 
 export type AuthChallengePurpose = "registration" | "login" | "email_update";
+export type AuthChallengeMethod = "email" | "totp";
+
+export type EncryptedTotpSecret = {
+  ciphertext: Uint8Array;
+  iv: Uint8Array;
+  authTag: Uint8Array;
+};
 
 export type AuthRateLimit = {
   bucketHash: string;
@@ -82,6 +89,8 @@ export type AuthRateLimit = {
 export type CreateAuthChallengeInput = {
   id: string;
   purpose: AuthChallengePurpose;
+  method?: AuthChallengeMethod;
+  totpVersion?: number;
   email: string;
   emailNormalized: string;
   userId?: string;
@@ -111,7 +120,7 @@ export type SetAccessGrantInput = {
 
 export interface AccessControlRepository {
   bootstrapSuperadmin(input: CreateAccessUserInput & { email?: string }): Promise<void>;
-  findUserByUsername(username: string): Promise<(AccessUser & { passwordHash: string; permissions: AccessGrant[] }) | undefined>;
+  findUserByUsername(username: string): Promise<(AccessUser & { passwordHash: string; permissions: AccessGrant[]; totpEnabled?: boolean; totpVersion?: number }) | undefined>;
   findUserCredentials(userId: string): Promise<(AccessUser & { passwordHash: string; permissions: AccessGrant[] }) | undefined>;
   updateOwnProfile(userId: string, displayName: string): Promise<AccessUser>;
   changeOwnPassword(input: { userId: string; expectedPasswordHash: string; newPasswordHash: string; currentSessionTokenHash?: string; changedAt: string }): Promise<void>;
@@ -121,6 +130,21 @@ export interface AccessControlRepository {
   checkAuthRateLimits(rateLimits: AuthRateLimit[], now: string): Promise<boolean>;
   createAuthChallenge(input: CreateAuthChallengeInput): Promise<void>;
   cancelAuthChallenge(id: string, now: string): Promise<void>;
+  getLoginChallenge(id: string): Promise<{ method: AuthChallengeMethod; userId: string } | undefined>;
+  isTotpEnabled(userId: string): Promise<boolean>;
+  getTotpLoginSecret(userId: string): Promise<EncryptedTotpSecret | undefined>;
+  getPendingTotpSecret(userId: string, now: string): Promise<EncryptedTotpSecret | undefined>;
+  setPendingTotpSecret(input: { userId: string; secret: EncryptedTotpSecret; expiresAt: string; updatedAt: string }): Promise<boolean>;
+  confirmTotpEnrollment(input: { userId: string; matchedStep: number; recoveryCodeHashes: string[]; now: string }): Promise<boolean>;
+  verifyTotpLoginChallenge(input: {
+    id: string;
+    now: string;
+    matchedStep?: number;
+    recoveryCodeHash?: string;
+    sessionTokenHash: string;
+    sessionExpiresAt: string;
+  }): Promise<AuthChallengeVerification<AuthSession>>;
+  disableTotp(input: { userId: string; matchedStep?: number; recoveryCodeHash?: string; now: string }): Promise<boolean>;
   verifyRegistrationChallenge(input: { id: string; codeHash: string; now: string }): Promise<AuthChallengeVerification<AccessUser>>;
   verifyLoginChallenge(input: { id: string; codeHash: string; now: string; sessionTokenHash: string; sessionExpiresAt: string }): Promise<AuthChallengeVerification<AuthSession>>;
   verifyEmailUpdateChallenge(input: { id: string; userId: string; codeHash: string; now: string }): Promise<AuthChallengeVerification<AccessUser>>;

@@ -86,6 +86,7 @@
   }
 
   function renderAccessNavigation() {
+    if (byId("security-entry-link")) byId("security-entry-link").hidden = !state.principal;
     if (byId("library-entry-link")) byId("library-entry-link").hidden = !principalHas("library.read");
     if (byId("settings-entry-link")) byId("settings-entry-link").hidden = !principalHas("admin.settings");
     if (byId("users-entry-link")) byId("users-entry-link").hidden = !(principalHas("admin.users") && principalHas("access.delegate"));
@@ -869,6 +870,7 @@
       queued: "Na fila do worker",
       pdf: analysis.status === "inspecting" ? "Leitura local da prancha" : "Detecção de símbolos",
       context: "Preparando evidências",
+      layout: "Muse delimitando áreas",
       muse: "Muse descrevendo símbolos",
       jev: "Jev comparando opções",
       review: "Preparando conferência",
@@ -897,7 +899,7 @@
     const badge = byId("analysis-status"); badge.textContent = info[0]; badge.className = `status-badge ${info[2]}`;
     byId("progress-stage").textContent = analysis.progressStage;
     byId("progress-percent").textContent = failed ? "Interrompida" : `${percent}%`;
-    byId("progress-bar").style.width = `${percent}%`;
+    byId("progress-bar").style.transform = `scaleX(${percent / 100})`;
     const progressView = analysisProgressView(analysis);
     const progressCard = byId("progress-card");
     progressCard.dataset.progressPhase = progressView.phase;
@@ -2379,7 +2381,12 @@
     event.preventDefault();
     const note = byId("discard-note").value.trim();
     const selectedCode = byId("discard-reason").value;
-    const discard = selectedCode || note ? { discardReasonCode: selectedCode || "other", ...(note ? { discardReasonNote: note } : {}) } : {};
+    if (!selectedCode) {
+      showToast("Escolha o motivo do descarte para registrar esta correção.");
+      byId("discard-reason").focus();
+      return;
+    }
+    const discard = { discardReasonCode: selectedCode, ...(note ? { discardReasonNote: note } : {}) };
     settleDiscardReason(discard);
     byId("discard-dialog").close();
   });

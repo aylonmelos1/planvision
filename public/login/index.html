@@ -2,7 +2,7 @@
 <html lang="pt-BR">
   <head>
     <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#102a43">
-    <link rel="icon" href="data:,"><link rel="stylesheet" href="/auth.css?v=20261005-access-pages2"><script defer src="/auth.js?v=20261005-access-pages1"></script>
+    <link rel="icon" href="data:,"><link rel="stylesheet" href="/auth.css?v=20261005-auth-security2"><script defer src="/auth.js?v=20261005-auth-security2"></script>
     <title>Entrar — PlanVision</title>
   </head>
   <body class="auth-page" data-page="login">
@@ -13,7 +13,7 @@
         <div id="auth-notice" class="auth-notice" role="status" hidden></div>
         <form id="login-form" class="auth-form" novalidate>
           <label for="username">Usuário</label><input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required>
-          <label for="password">Senha</label><input id="password" name="password" type="password" autocomplete="current-password" required>
+          <label for="password">Senha</label><div class="password-control"><input id="password" name="password" type="password" autocomplete="current-password" required><button class="password-toggle" type="button" data-password-toggle="password" aria-label="Mostrar senha" aria-pressed="false">Mostrar</button></div>
           <p id="auth-error" class="form-error" role="alert" hidden></p>
           <button class="button auth-submit" type="submit"><span class="button-label">Continuar</span><span class="button-spinner" aria-hidden="true" hidden></span></button>
         </form>
