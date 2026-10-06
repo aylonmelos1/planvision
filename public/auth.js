@@ -12,7 +12,7 @@
     try {
       const destination = new URL(value, window.location.origin);
       if (destination.origin !== window.location.origin) return fallback;
-      if (["/login", "/login/", "/cadastro", "/cadastro/", "/register", "/register/", "/verify", "/verify/"].includes(destination.pathname)) return fallback;
+      if (["/login", "/login/", "/cadastro", "/cadastro/", "/register", "/register/", "/esqueci-senha", "/forgot-password", "/verify", "/verify/"].includes(destination.pathname)) return fallback;
       return `${destination.pathname}${destination.search}${destination.hash}`;
     } catch {
       return fallback;
@@ -56,7 +56,7 @@
       const complete = satisfied === checks.length;
       input.setCustomValidity(complete ? "" : "A senha precisa cumprir os quatro requisitos indicados.");
       const status = $("password-policy-status");
-      if (status) status.textContent = value ? (complete ? "Senha pronta para cadastro." : `${checks.length - satisfied} requisito(s) pendente(s).`) : "";
+      if (status) status.textContent = value ? (complete ? "Senha pronta para continuar." : `${checks.length - satisfied} requisito(s) pendente(s).`) : "";
       return complete;
     };
     input.addEventListener("input", update);
@@ -256,6 +256,7 @@
           $("code").value = "";
           if (payload.registered !== true || payload.pendingApproval !== true) throw new Error("O e-mail foi confirmado, mas não recebemos a confirmação de cadastro pendente. Entre em contato com a administração.");
           sessionStorage.removeItem(challengeStorageKey);
+          setBusy(form, false);
           form.hidden = true;
           $("verify-help").hidden = true;
           $("approval-complete").hidden = false;
@@ -268,6 +269,7 @@
           await post(`/api/v1/admin/access/users/${encodeURIComponent(userId)}/email/verify`, { challengeId, code });
           $("code").value = "";
           sessionStorage.removeItem(challengeStorageKey);
+          setBusy(form, false);
           form.hidden = true;
           $("verify-help").hidden = true;
           $("approval-complete").hidden = false;
@@ -289,6 +291,83 @@
         setError(error.message || "Não foi possível confirmar esse código.");
         setBusy(form, false);
       }
+    });
+  }
+
+  if (page === "password-reset") {
+    const requestForm = $("reset-request-form");
+    const resetForm = $("reset-complete-form");
+    const completePanel = $("reset-complete");
+    const updatePasswordChecklist = installPasswordChecklist();
+    let challengeId = "";
+    let requestedEmail = "";
+
+    requestForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      setError("");
+      setNotice("");
+      if (!requestForm.reportValidity()) return;
+      setBusy(requestForm, true, "Verificando solicitação…");
+      requestedEmail = $("reset-email").value.trim();
+      try {
+        const payload = await post("/api/v1/auth/password-reset/challenge", { email: requestedEmail });
+        challengeId = typeof payload.challengeId === "string" ? payload.challengeId : "";
+        if (!challengeId) throw new Error("Não foi possível iniciar a recuperação agora. Tente novamente.");
+        setBusy(requestForm, false);
+        setNotice("Se o endereço estiver associado a uma conta ativa, enviamos um código. Confira também o spam.");
+        requestForm.hidden = true;
+        resetForm.hidden = false;
+        $("reset-email-display").textContent = requestedEmail;
+        $("reset-code").focus();
+      } catch (error) {
+        setError(error.message || "Não foi possível iniciar a recuperação agora.");
+        setBusy(requestForm, false);
+      }
+    });
+
+    const confirmPassword = $("confirm-password");
+    const updatePasswordMatch = () => {
+      confirmPassword.setCustomValidity(confirmPassword.value && confirmPassword.value !== $("password").value
+        ? "As senhas precisam ser iguais."
+        : "");
+    };
+    $("password").addEventListener("input", updatePasswordMatch);
+    confirmPassword.addEventListener("input", updatePasswordMatch);
+
+    resetForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      setError("");
+      if (!challengeId || !resetForm.reportValidity() || !updatePasswordChecklist()) return;
+      updatePasswordMatch();
+      if (!confirmPassword.reportValidity()) return;
+      setBusy(resetForm, true, "Atualizando senha…");
+      try {
+        await post("/api/v1/auth/password-reset/complete", {
+          challengeId,
+          code: $("reset-code").value.trim(),
+          newPassword: $("password").value
+        });
+        $("password").value = "";
+        confirmPassword.value = "";
+        $("reset-code").value = "";
+        setBusy(resetForm, false);
+        resetForm.hidden = true;
+        completePanel.hidden = false;
+        $("reset-email-display").textContent = requestedEmail;
+      } catch (error) {
+        $("reset-code").value = "";
+        setError(error.message || "Não foi possível redefinir a senha.");
+        setBusy(resetForm, false);
+      }
+    });
+
+    $("reset-change-email").addEventListener("click", () => {
+      setError("");
+      setNotice("");
+      resetForm.hidden = true;
+      requestForm.hidden = false;
+      challengeId = "";
+      $("reset-email").focus();
     });
   }
 })();

@@ -94,6 +94,8 @@ As configurações operacionais de análise, Jev, Muse e autenticação por e-ma
 
 Contas também podem ativar TOTP em `/security/totp`, com qualquer app compatível com Authenticator, Authy ou Microsoft Authenticator. O segredo fica cifrado com `SETTINGS_ENCRYPTION_KEY`; os códigos de recuperação são de uso único e ficam armazenados como hashes. A migração `016_totp_authentication.sql` é aplicada pelo inicializador do PostgreSQL junto das demais migrações. O cadastro exige confirmar um código atual antes de ativar o fator.
 
+Na tela de login, `/esqueci-senha` inicia a recuperação por e-mail com código de uso único válido por 10 minutos. A resposta não confirma se o endereço está cadastrado; a senha nova segue os mesmos requisitos do cadastro, as sessões anteriores são revogadas e a alteração entra na auditoria. A migração `017_password_reset.sql` amplia os desafios de autenticação usados pelo fluxo.
+
 Antes de salvar chaves de API pela tela, defina `SETTINGS_ENCRYPTION_KEY` no `.env` usando uma chave própria gerada por `openssl rand -base64 32`. O banco guarda essas chaves criptografadas com AES-256-GCM; a chave mestra fica fora do banco e precisa ser preservada para reiniciar o sistema. A tela nunca devolve o conteúdo secreto: deixe o campo vazio para manter a chave, desative-a para impedir seu uso ou marque “Voltar a usar o valor do ambiente” para remover a substituição do banco. Bcrypt é apropriado para senhas que só precisam ser verificadas; não serve para credenciais de API que o PlanVision precisa recuperar para fazer chamadas.
 
 O Jev continua recebendo somente texto e estado estruturado. Ele usa o significado e as descrições cadastradas, não os arquivos de foto. A foto não aumenta a confiança do Jev por si só.

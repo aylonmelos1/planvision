@@ -1,6 +1,6 @@
 import nodemailer from "nodemailer";
 
-export type EmailCodePurpose = "registration" | "login" | "email_update";
+export type EmailCodePurpose = "registration" | "login" | "email_update" | "password_reset";
 
 export interface EmailCodeSender {
   isConfigured(): boolean;
@@ -23,7 +23,8 @@ export type EmailCodeSenderConfig = {
 const SUBJECTS: Record<EmailCodePurpose, string> = {
   registration: "Confirme seu e-mail do PlanVision",
   login: "Seu código de acesso ao PlanVision",
-  email_update: "Confirme o novo e-mail do PlanVision"
+  email_update: "Confirme o novo e-mail do PlanVision",
+  password_reset: "Redefina sua senha do PlanVision"
 };
 
 /** Sends one-time codes through a configured email API (Resend compatible request shape). */
@@ -44,6 +45,13 @@ export class HttpEmailCodeSender implements EmailCodeSender {
 
   public async sendCode(input: { to: string; code: string; purpose: EmailCodePurpose }): Promise<void> {
     if (!this.isConfigured()) throw new Error("Email transport is not configured");
+    const purposeText = input.purpose === "registration"
+      ? "confirmar seu endereço de e-mail"
+      : input.purpose === "email_update"
+        ? "confirmar o novo endereço de e-mail"
+        : input.purpose === "password_reset"
+          ? "redefinir sua senha"
+          : "confirmar seu acesso";
     const response = await fetch(this.apiUrl, {
       method: "POST",
       headers: { authorization: `Bearer ${this.apiKey}`, "content-type": "application/json" },
@@ -51,7 +59,7 @@ export class HttpEmailCodeSender implements EmailCodeSender {
         from: this.from,
         to: input.to,
         subject: SUBJECTS[input.purpose],
-        text: `Seu código de verificação do PlanVision é ${input.code}. Ele expira em 10 minutos. Se você não solicitou este código, ignore esta mensagem.`
+        text: `Use este código para ${purposeText} no PlanVision: ${input.code}. Ele expira em 10 minutos. Se você não solicitou este código, ignore esta mensagem.`
       }),
       signal: AbortSignal.timeout(10_000)
     });
@@ -99,7 +107,9 @@ export class SmtpEmailCodeSender implements EmailCodeSender {
       ? "confirmar seu endereço de e-mail"
       : input.purpose === "email_update"
         ? "confirmar o novo endereço de e-mail"
-        : "confirmar seu acesso";
+        : input.purpose === "password_reset"
+          ? "redefinir sua senha"
+          : "confirmar seu acesso";
     await this.transport.sendMail({
       from: { name: this.fromName, address: this.fromEmail },
       to: input.to,

@@ -107,6 +107,12 @@ const registerBodySchema = z.object({
   email: z.string().trim().email().max(254),
   password: z.string().min(12).max(200)
 }).strict();
+const passwordResetRequestSchema = z.object({ email: z.string().trim().email().max(254) }).strict();
+const passwordResetCompleteSchema = z.object({
+  challengeId: z.string().uuid(),
+  code: z.string().regex(/^\d{6}$/),
+  newPassword: z.string().min(12).max(200)
+}).strict();
 const authLoginBodySchema = z.object({ username: z.string().trim().min(1).max(80), password: z.string().min(1).max(200) }).strict();
 const authChallengeVerifySchema = z.object({ challengeId: z.string().uuid(), code: z.string().regex(/^\d{6}$/) }).strict();
 const authLoginVerifySchema = z.object({ challengeId: z.string().uuid(), code: z.string().trim().min(6).max(64) }).strict();
@@ -366,6 +372,10 @@ export function createApp(dependencies: ServerDependencies): express.Express {
     "/register": path.join(publicDir, "register", "index.html"),
     "/register/": path.join(publicDir, "register", "index.html"),
     "/register/index.html": path.join(publicDir, "register", "index.html"),
+    "/esqueci-senha": path.join(publicDir, "forgot-password", "index.html"),
+    "/esqueci-senha/": path.join(publicDir, "forgot-password", "index.html"),
+    "/forgot-password": path.join(publicDir, "forgot-password", "index.html"),
+    "/forgot-password/": path.join(publicDir, "forgot-password", "index.html"),
     "/verify": path.join(publicDir, "verify", "index.html"),
     "/verify/": path.join(publicDir, "verify", "index.html"),
     "/verify/index.html": path.join(publicDir, "verify", "index.html")
@@ -480,6 +490,22 @@ export function createApp(dependencies: ServerDependencies): express.Express {
     try {
       const input = authChallengeVerifySchema.parse(req.body);
       res.json(await emailAuth.verifyRegistration(input.challengeId, input.code));
+    } catch (error) { sendAuthenticationError(res, error); }
+  });
+  app.post("/api/v1/auth/password-reset/challenge", async (req, res) => {
+    const emailAuth = emailAuthUnavailable(res);
+    if (!emailAuth) return;
+    try {
+      const input = passwordResetRequestSchema.parse(req.body);
+      res.status(202).json(await emailAuth.beginPasswordReset(input.email, authClientKey(req)));
+    } catch (error) { sendAuthenticationError(res, error); }
+  });
+  app.post("/api/v1/auth/password-reset/complete", async (req, res) => {
+    const emailAuth = emailAuthUnavailable(res);
+    if (!emailAuth) return;
+    try {
+      const input = passwordResetCompleteSchema.parse(req.body);
+      res.json(await emailAuth.completePasswordReset(input.challengeId, input.code, input.newPassword, authClientKey(req)));
     } catch (error) { sendAuthenticationError(res, error); }
   });
   app.post("/api/v1/auth/login/challenge", async (req, res) => {
@@ -603,6 +629,7 @@ export function createApp(dependencies: ServerDependencies): express.Express {
     if (dependencies.accessControl) {
       const publicAuthEndpoints = new Set([
         "POST /v1/auth/register", "POST /v1/auth/register/verify",
+        "POST /v1/auth/password-reset/challenge", "POST /v1/auth/password-reset/complete",
         "POST /v1/auth/login/challenge", "POST /v1/auth/login/verify",
         "POST /v1/auth/session", "POST /v1/admin/session"
       ]);

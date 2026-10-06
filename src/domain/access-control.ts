@@ -70,7 +70,7 @@ export type CreateAccessUserInput = {
   permissionGrants?: Array<{ permission: AccessPermission; canDelegate: boolean }>;
 };
 
-export type AuthChallengePurpose = "registration" | "login" | "email_update";
+export type AuthChallengePurpose = "registration" | "login" | "email_update" | "password_reset";
 export type AuthChallengeMethod = "email" | "totp";
 
 export type EncryptedTotpSecret = {
@@ -121,6 +121,7 @@ export type SetAccessGrantInput = {
 export interface AccessControlRepository {
   bootstrapSuperadmin(input: CreateAccessUserInput & { email?: string }): Promise<void>;
   findUserByUsername(username: string): Promise<(AccessUser & { passwordHash: string; permissions: AccessGrant[]; totpEnabled?: boolean; totpVersion?: number }) | undefined>;
+  findRecoverableUserByEmail(emailNormalized: string): Promise<{ id: string; email: string } | undefined>;
   findUserCredentials(userId: string): Promise<(AccessUser & { passwordHash: string; permissions: AccessGrant[] }) | undefined>;
   updateOwnProfile(userId: string, displayName: string): Promise<AccessUser>;
   changeOwnPassword(input: { userId: string; expectedPasswordHash: string; newPasswordHash: string; currentSessionTokenHash?: string; changedAt: string }): Promise<void>;
@@ -148,6 +149,7 @@ export interface AccessControlRepository {
   verifyRegistrationChallenge(input: { id: string; codeHash: string; now: string }): Promise<AuthChallengeVerification<AccessUser>>;
   verifyLoginChallenge(input: { id: string; codeHash: string; now: string; sessionTokenHash: string; sessionExpiresAt: string }): Promise<AuthChallengeVerification<AuthSession>>;
   verifyEmailUpdateChallenge(input: { id: string; userId: string; codeHash: string; now: string }): Promise<AuthChallengeVerification<AccessUser>>;
+  completePasswordResetChallenge(input: { id: string; codeHash: string; newPasswordHash: string; now: string }): Promise<AuthChallengeVerification<true>>;
   listPendingRegistrations(): Promise<Principal[]>;
   approveRegistration(input: { userId: string; actorUserId: string; managerUserId?: string; grants: Array<{ permission: AccessPermission; canDelegate: boolean }> }): Promise<AccessUser>;
   rejectRegistration(userId: string, actorUserId: string): Promise<AccessUser>;

@@ -218,6 +218,7 @@ export class PostgresRepository implements AnalysisRepository {
       "008_review_discard_reasons.sql": ["review_feedback_discard_reason_idx"],
       "009_analysis_dossier_events.sql": ["analysis_dossier_events_order_idx"],
       "013_email_authentication.sql": ["auth_challenges", "auth_rate_limits", "access_users_email_normalized_uq"],
+      "017_password_reset.sql": ["auth_challenges"],
       "016_totp_authentication.sql": ["access_totp_recovery_codes"],
       "015_analysis_execution_attempt.sql": ["analyses"]
     };

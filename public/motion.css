@@ -1,0 +1,80 @@
+@media (prefers-reduced-motion: no-preference) {
+  :where(.button, .text-button, .text-link, .nav-link, .auth-header-link, .admin-entry-link, .feature-card, .lp-evidence, .lp-review-card, .sheet-button, .finding-card, .secondary-button, .primary-button, .small-button, .sidebar-toggle, .back-button, .dropzone, .trace-panel summary) {
+    transition: transform 220ms cubic-bezier(.2,.75,.25,1), box-shadow 220ms ease, border-color 180ms ease, background-color 180ms ease, color 180ms ease;
+  }
+
+  :where(.button, .primary-button, .secondary-button, .small-button, .text-button, .text-link, .nav-link, .auth-header-link, .admin-entry-link, .sheet-button, .finding-card, .trace-panel summary, .lp-evidence, .sidebar-toggle, .back-button, .dropzone):hover {
+    transform: translateY(-2px);
+  }
+
+  :where(.button, .text-button, .primary-button, .secondary-button, .small-button, .sidebar-toggle, .back-button):active {
+    transform: translateY(0) scale(.98);
+  }
+
+  .lp-product { animation: motion-rise-in 780ms cubic-bezier(.18,.8,.25,1) both; }
+  .lp-workspace { animation: motion-focus-in 900ms 100ms cubic-bezier(.18,.8,.25,1) both; }
+  .lp-plan-pin { animation: motion-pin-breathe 3s ease-in-out infinite; transform-origin: center; }
+  .lp-pin-two { animation-delay: 650ms; }
+  .lp-plan-label { animation: motion-label-drift 5.2s ease-in-out infinite; }
+  .lp-review-card { animation: motion-rise-in 720ms 240ms cubic-bezier(.18,.8,.25,1) both; }
+  .lp-review-card:hover { transform: translateY(-5px) rotate(.25deg); box-shadow: 0 28px 58px #102a4326; }
+  .lp-evidence:hover { border-color: #8bd0c5; background: #f1fbf8; }
+  .lp-evidence:hover .lp-evidence-icon { transform: rotate(-8deg) scale(1.08); }
+  .lp-evidence-icon { transition: transform 220ms cubic-bezier(.2,.75,.25,1); }
+  .lp-flowline .is-current i { animation: motion-current-step 2s ease-out infinite; }
+  .feature-card { transform: translateY(0); }
+  .feature-card:hover { transform: translateY(-7px); box-shadow: 0 22px 40px #102a4319; }
+  .motion-reveal.is-in-view.feature-card:hover { transform: translateY(-7px); }
+  .feature-icon { transition: transform 240ms cubic-bezier(.2,.75,.25,1), background-color 180ms ease; }
+  .feature-card:hover .feature-icon { transform: rotate(-7deg) scale(1.08); }
+  .auth-card:focus-within { box-shadow: 0 29px 76px #1b42601e; }
+  .auth-submit:hover:not(:disabled), .auth-card .button:hover { transform: translateY(-2px); box-shadow: 0 12px 24px #087f7329; }
+  :where(.primary-button, .secondary-button, .small-button):hover:not(:disabled) { box-shadow: 0 9px 20px #102a4314; }
+  .auth-aside-note:hover { transform: translateY(-3px); box-shadow: 0 13px 28px #17395412; }
+  .password-toggle:hover, .text-button:hover { color: var(--teal); }
+  .progress-scene:hover { transform: translateY(-2px); box-shadow: 0 12px 24px color-mix(in srgb, var(--progress-accent) 15%, transparent); }
+  .progress-live-dot { animation: motion-live-glow 2.4s ease-in-out infinite; }
+  .analysis-step.is-complete .analysis-step-marker { animation: motion-step-check 420ms cubic-bezier(.2,.8,.25,1) both; }
+  #start-screen:not([hidden]) .intro-copy { animation: motion-rise-in 520ms cubic-bezier(.18,.8,.25,1) both; }
+  #start-screen:not([hidden]) .upload-card { animation: motion-rise-in 620ms 90ms cubic-bezier(.18,.8,.25,1) both; }
+  #start-screen:not([hidden]) .background-card { animation: motion-rise-in 620ms 170ms cubic-bezier(.18,.8,.25,1) both; }
+  #work-screen:not([hidden]) .workspace-head { animation: motion-rise-in 360ms cubic-bezier(.18,.8,.25,1) both; }
+  #work-screen:not([hidden]) #progress-card { animation: motion-rise-in 430ms 70ms cubic-bezier(.18,.8,.25,1) both; }
+  #work-screen:not([hidden]) #trace-panel { animation: motion-rise-in 450ms 120ms cubic-bezier(.18,.8,.25,1) both; }
+  #work-screen:not([hidden]) #workspace { animation: motion-rise-in 520ms 170ms cubic-bezier(.18,.8,.25,1) both; }
+  .finding-card:hover { box-shadow: 0 13px 26px #102a4318; }
+  .dropzone:hover { border-color: #6fc8bc; box-shadow: 0 12px 24px #0b897b14; }
+  .toast { animation: motion-toast-in 300ms cubic-bezier(.2,.8,.25,1) both; }
+  .modal[open] { animation: motion-modal-in 260ms cubic-bezier(.2,.8,.25,1) both; }
+  .motion-reveal { opacity: 0; transform: translateY(20px); transition: opacity 650ms ease, transform 650ms cubic-bezier(.2,.75,.25,1); }
+  .motion-reveal.is-in-view { opacity: 1; transform: none; }
+  .motion-reveal:nth-child(2) { transition-delay: 80ms; }
+  .motion-reveal:nth-child(3) { transition-delay: 150ms; }
+}
+
+.auth-page [hidden] { display: none !important; }
+.auth-layout-reset .auth-aside { min-height: 390px; }
+.auth-layout-reset .auth-card { padding-top: 31px; }
+.auth-layout-reset .auth-form[hidden] { display: none !important; }
+.reset-delivery-copy { margin: 0 0 5px; padding: 10px 11px; border: 1px solid #d9e8ee; border-radius: 8px; background: #f5f8fa; color: #536f82; font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
+.reset-delivery-copy strong { color: #183d59; font-weight: 750; }
+.text-button { justify-self: center; padding: 5px 9px; border: 0; background: transparent; color: #496579; font-size: 11px; font-weight: 750; cursor: pointer; }
+.auth-forgot-link { margin-top: 12px; }
+
+@media (max-width: 760px) {
+  .auth-layout-reset .auth-aside { min-height: 0; }
+}
+
+@keyframes motion-rise-in { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes motion-focus-in { from { opacity: 0; filter: blur(3px); } to { opacity: 1; filter: blur(0); } }
+@keyframes motion-pin-breathe { 0%,100% { transform: translateY(0) scale(1); box-shadow: 0 5px 14px #0c897b22; } 50% { transform: translateY(-4px) scale(1.045); box-shadow: 0 11px 23px #0c897b35; } }
+@keyframes motion-label-drift { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+@keyframes motion-current-step { 0% { box-shadow: 0 0 0 0 #0b897b4d; } 75%,100% { box-shadow: 0 0 0 9px #0b897b00; } }
+@keyframes motion-live-glow { 0%,100% { box-shadow: 0 0 0 4px var(--progress-accent-soft); } 50% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--progress-accent-soft) 55%, transparent); } }
+@keyframes motion-step-check { from { transform: scale(.72); } 65% { transform: scale(1.16); } to { transform: scale(1); } }
+@keyframes motion-toast-in { from { opacity: 0; transform: translateY(12px) scale(.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes motion-modal-in { from { opacity: 0; transform: translateY(10px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}

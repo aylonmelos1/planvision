@@ -66,7 +66,7 @@ function randomCode(): string {
   return randomInt(0, 1_000_000).toString().padStart(6, "0");
 }
 
-function registrationPasswordIsValid(password: string): boolean {
+function passwordMeetsPolicy(password: string): boolean {
   return password.length >= 12 && password.length <= 200
     && /\p{Lu}/u.test(password)
     && /\p{Ll}/u.test(password)
@@ -78,7 +78,7 @@ function assertChallengeCode(code: string): void {
 }
 
 function authCodePurpose(purpose: AuthChallengePurpose): EmailCodePurpose {
-  return purpose === "registration" ? "registration" : purpose === "login" ? "login" : "email_update";
+  return purpose;
 }
 
 export type EmailAuthenticationRuntime = {
@@ -112,7 +112,7 @@ export class EmailAuthenticationService {
     if (username.length < 2 || username.length > 80 || !displayName || displayName.length > 120 || !validEmail(emailNormalized)) {
       throw new PlanvisionError("INVALID_REGISTRATION", "Confira nome de usuário, nome completo e e-mail", 400);
     }
-    if (!registrationPasswordIsValid(input.password)) {
+    if (!passwordMeetsPolicy(input.password)) {
       throw new PlanvisionError("WEAK_PASSWORD", "A senha precisa ter ao menos 12 caracteres, uma letra maiúscula, uma minúscula e um número", 400);
     }
     await this.enforceLimits([
@@ -141,6 +141,62 @@ export class EmailAuthenticationService {
     if (result.status === "conflict") throw new PlanvisionError("REGISTRATION_UNAVAILABLE", "Não foi possível concluir o cadastro com esses dados", 409);
     if (result.status !== "verified") throw new PlanvisionError("INVALID_OR_EXPIRED_CODE", "O código é inválido ou expirou", 401);
     return { registered: true, pendingApproval: true };
+  }
+
+  public async beginPasswordReset(email: string, clientKey: string, now = new Date()): Promise<{ challengeId: string; requested: true }> {
+    const runtime = await this.requireRuntime();
+    const emailNormalized = normalizeEmail(email);
+    if (!validEmail(emailNormalized)) throw new PlanvisionError("INVALID_EMAIL", "Informe um endereço de e-mail válido", 400);
+    await this.enforceLimits([
+      this.rateLimit(runtime.challengeSecret!, "password-reset-ip", clientKey, 10, AUTH_RATE_WINDOW_MS),
+      this.rateLimit(runtime.challengeSecret!, "password-reset-email", emailNormalized, 4, 60 * 60 * 1_000)
+    ], now);
+
+    const account = await this.repository.findRecoverableUserByEmail(emailNormalized);
+    const id = randomUUID();
+    const code = randomCode();
+    const canSendToAccount = Boolean(account && runtime.sender.isConfigured());
+    await this.repository.createAuthChallenge({
+      id,
+      purpose: "password_reset",
+      email: canSendToAccount ? account!.email : "",
+      emailNormalized: canSendToAccount ? emailNormalized : "",
+      userId: canSendToAccount ? account!.id : undefined,
+      codeHash: codeHash(runtime.challengeSecret!, id, code),
+      createdAt: now.toISOString(),
+      expiresAt: new Date(now.getTime() + AUTH_CHALLENGE_TTL_MS).toISOString()
+    });
+
+    if (canSendToAccount) {
+      try {
+        await runtime.sender.sendCode({ to: account!.email, code, purpose: "password_reset" });
+      } catch {
+        // Keep the public response identical for known and unknown addresses.
+        await this.repository.cancelAuthChallenge(id, now.toISOString());
+      }
+    }
+    return { challengeId: id, requested: true };
+  }
+
+  public async completePasswordReset(challengeId: string, code: string, newPassword: string, clientKey: string, now = new Date()): Promise<{ reset: true }> {
+    const runtime = await this.requireRuntime();
+    await this.enforceLimits([
+      this.rateLimit(runtime.challengeSecret!, "password-reset-verify-ip", clientKey, 20, AUTH_RATE_WINDOW_MS),
+      this.rateLimit(runtime.challengeSecret!, "password-reset-verify-challenge", challengeId, 5, AUTH_CHALLENGE_TTL_MS)
+    ], now);
+    assertChallengeCode(code);
+    if (!passwordMeetsPolicy(newPassword)) {
+      throw new PlanvisionError("WEAK_PASSWORD", "A senha precisa ter ao menos 12 caracteres, uma letra maiúscula, uma minúscula e um número", 400);
+    }
+    const newPasswordHash = await hash(newPassword, PASSWORD_HASH_ROUNDS);
+    const result = await this.repository.completePasswordResetChallenge({
+      id: challengeId,
+      codeHash: codeHash(runtime.challengeSecret!, challengeId, code),
+      newPasswordHash,
+      now: now.toISOString()
+    });
+    if (result.status !== "verified") throw new PlanvisionError("INVALID_OR_EXPIRED_CODE", "O código é inválido ou expirou. Solicite uma nova recuperação", 401);
+    return { reset: true };
   }
 
   public async beginLogin(username: string, password: string, clientKey: string, now = new Date()): Promise<ChallengeResponse> {

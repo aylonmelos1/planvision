@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#102a43">
+    <link rel="icon" href="data:,"><link rel="stylesheet" href="/auth.css?v=20261006-password-reset1"><link rel="stylesheet" href="/motion.css?v=20261006-motion1"><script defer src="/auth.js?v=20261006-password-reset1"></script>
+    <title>Recuperar senha — PlanVision</title>
+  </head>
+  <body class="auth-page" data-page="password-reset">
+    <header class="auth-header"><a class="brand" href="/" aria-label="PlanVision início"><span class="brand-mark" aria-hidden="true">⌁</span><span><strong>PlanVision</strong><small>QUANTIFICAÇÃO PPCI</small></span></a><a class="auth-header-link" href="/login">Voltar ao login</a></header>
+    <main class="auth-layout auth-layout-reset">
+      <aside class="auth-aside"><p class="eyebrow"><span class="eyebrow-dot"></span> RECUPERAÇÃO SEGURA</p><h1>Volte ao seu trabalho com plantas.</h1><p>Confirme que você controla o e-mail da conta e escolha uma nova senha para continuar usando o PlanVision.</p><div class="auth-aside-note"><span class="aside-icon" aria-hidden="true">↻</span><span><strong>Link nenhum fica aberto</strong><small>Usamos um código de uso único, com prazo curto, e encerramos as sessões anteriores após a troca.</small></span></div><div class="aside-grid" aria-hidden="true"><span></span><span></span><span></span><span></span></div></aside>
+      <section class="auth-card" aria-labelledby="page-title"><div class="auth-card-mark auth-card-mark-code" aria-hidden="true">↻</div><p class="eyebrow">ACESSO À CONTA</p><h2 id="page-title">Recuperar senha</h2><p class="auth-intro">Informe o e-mail cadastrado. Se houver uma conta ativa com esse endereço, enviaremos um código.</p>
+        <div id="auth-notice" class="auth-notice" role="status" hidden></div>
+        <p id="auth-error" class="form-error" role="alert" hidden></p>
+        <form id="reset-request-form" class="auth-form" novalidate>
+          <label for="reset-email">E-mail da conta</label><input id="reset-email" name="email" type="email" autocomplete="email" maxlength="254" required>
+          <small class="field-hint">A resposta será a mesma exista ou não uma conta com este endereço.</small>
+          <button class="button auth-submit" type="submit"><span class="button-label">Enviar código</span><span class="button-spinner" aria-hidden="true" hidden></span></button>
+        </form>
+        <form id="reset-complete-form" class="auth-form" novalidate hidden>
+          <p class="reset-delivery-copy">Se o endereço <strong id="reset-email-display"></strong> estiver cadastrado, o código já foi enviado. Confira também o spam.</p>
+          <label for="reset-code">Código recebido por e-mail</label><input id="reset-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required>
+          <label for="password">Nova senha</label><div class="password-control"><input id="password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="200" aria-describedby="password-hint password-rules" required><button class="password-toggle" type="button" data-password-toggle="password" aria-label="Mostrar senha" aria-pressed="false">Mostrar</button></div>
+          <small id="password-hint" class="field-hint">Use uma senha que você ainda não utilizou neste acesso.</small>
+          <ul id="password-rules" class="password-rules" aria-label="Requisitos da senha"><li data-password-rule="length"><span aria-hidden="true">○</span>Pelo menos 12 caracteres</li><li data-password-rule="uppercase"><span aria-hidden="true">○</span>Uma letra maiúscula</li><li data-password-rule="lowercase"><span aria-hidden="true">○</span>Uma letra minúscula</li><li data-password-rule="number"><span aria-hidden="true">○</span>Um número</li></ul><small id="password-policy-status" class="password-policy-status" aria-live="polite"></small>
+          <label for="confirm-password">Repita a nova senha</label><div class="password-control"><input id="confirm-password" name="confirmPassword" type="password" autocomplete="new-password" minlength="12" maxlength="200" required><button class="password-toggle" type="button" data-password-toggle="confirm-password" aria-label="Mostrar senha" aria-pressed="false">Mostrar</button></div>
+          <button class="button auth-submit" type="submit"><span class="button-label">Salvar nova senha</span><span class="button-spinner" aria-hidden="true" hidden></span></button>
+          <button id="reset-change-email" class="text-button" type="button">Voltar e pedir outro código</button>
+        </form>
+        <section id="reset-complete" class="approval-complete" role="status" hidden><span class="complete-icon" aria-hidden="true">✓</span><h3>Senha atualizada</h3><p>As sessões abertas foram encerradas. Entre novamente com sua nova senha.</p><a class="button" href="/login">Ir para o login</a></section>
+        <p class="auth-switch"><a href="/login">Voltar ao login</a></p>
+        <p class="auth-security"><span aria-hidden="true">▣</span> O PlanVision nunca pede sua senha por e-mail.</p>
+      </section>
+    </main>
+    <footer class="auth-footer"><a href="/">PlanVision</a><span>Recuperação de senha por e-mail verificado</span></footer>
+  </body>
+</html>

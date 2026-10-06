@@ -145,6 +145,19 @@ export class PostgresAccessControlRepository implements AccessControlRepository 
     };
   }
 
+  async findRecoverableUserByEmail(emailNormalized: string): Promise<{ id: string; email: string } | undefined> {
+    const result = await this.pool.query(
+      `SELECT id,email FROM access_users
+       WHERE email_normalized=$1 AND email_verified_at IS NOT NULL
+         AND active=TRUE AND registration_status='approved'
+       LIMIT 1`,
+      [emailNormalized]
+    );
+    if (!result.rowCount) return undefined;
+    const row = result.rows[0] as DbRow;
+    return { id: String(row.id), email: String(row.email) };
+  }
+
   async findUserCredentials(userId: string): Promise<(AccessUser & { passwordHash: string; permissions: AccessGrant[] }) | undefined> {
     const result = await this.pool.query("SELECT * FROM access_users WHERE id=$1 AND active=TRUE", [userId]);
     if (!result.rowCount) return undefined;
@@ -739,6 +752,67 @@ export class PostgresAccessControlRepository implements AccessControlRepository 
       });
       await client.query("COMMIT");
       return { status: "verified", value: accessUser(update.rows[0] as DbRow) };
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally { client.release(); }
+  }
+
+  async completePasswordResetChallenge(input: { id: string; codeHash: string; newPasswordHash: string; now: string }): Promise<AuthChallengeVerification<true>> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const challengeResult = await client.query(
+        "SELECT * FROM auth_challenges WHERE id=$1 AND purpose='password_reset' FOR UPDATE",
+        [input.id]
+      );
+      const challenge = challengeResult.rows[0] as DbRow | undefined;
+      if (!challenge || challenge.consumed_at
+        || new Date(String(challenge.expires_at)).getTime() <= new Date(input.now).getTime()
+        || Number(challenge.attempt_count) >= Number(challenge.max_attempts)) {
+        await client.query("COMMIT");
+        return { status: "invalid" };
+      }
+      if (!challengeHashMatches(challenge.code_hash, input.codeHash)) {
+        await client.query(
+          `UPDATE auth_challenges SET attempt_count=attempt_count+1,
+             consumed_at=CASE WHEN attempt_count+1 >= max_attempts THEN $2 ELSE consumed_at END
+           WHERE id=$1`,
+          [input.id, input.now]
+        );
+        await client.query("COMMIT");
+        return { status: "invalid" };
+      }
+      if (!challenge.user_id) {
+        await client.query("UPDATE auth_challenges SET consumed_at=$2 WHERE id=$1", [input.id, input.now]);
+        await client.query("COMMIT");
+        return { status: "invalid" };
+      }
+      const accountResult = await client.query(
+        `SELECT id FROM access_users
+         WHERE id=$1 AND email_normalized=$2 AND email_verified_at IS NOT NULL
+           AND active=TRUE AND registration_status='approved'
+         FOR UPDATE`,
+        [challenge.user_id, challenge.email_normalized]
+      );
+      const account = accountResult.rows[0] as DbRow | undefined;
+      if (!account) {
+        await client.query("UPDATE auth_challenges SET consumed_at=$2 WHERE id=$1", [input.id, input.now]);
+        await client.query("COMMIT");
+        return { status: "invalid" };
+      }
+      const userId = String(account.id);
+      await client.query("UPDATE access_users SET password_hash=$2,updated_at=$3 WHERE id=$1", [userId, input.newPasswordHash, input.now]);
+      await client.query("UPDATE access_sessions SET revoked_at=$2 WHERE user_id=$1 AND revoked_at IS NULL", [userId, input.now]);
+      await client.query("UPDATE auth_challenges SET consumed_at=$2 WHERE id=$1", [input.id, input.now]);
+      await this.insertAudit(client, {
+        actorUserId: userId,
+        targetUserId: userId,
+        action: "password_changed",
+        details: { source: "email_recovery" }
+      });
+      await client.query("COMMIT");
+      return { status: "verified", value: true };
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;
