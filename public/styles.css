@@ -143,6 +143,33 @@ input[type="text"]:focus, select:focus { border-color: #53b9ad; box-shadow: 0 0 
 .background-pagination { margin-top: 9px; }
 .background-pagination .secondary-button { min-height: 32px; font-size: 10px; }
 .background-pagination .secondary-button[hidden] { display: none; }
+.background-filters { margin: 0 0 12px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(150px, .42fr) auto; align-items: end; gap: 8px; }
+.background-filters label,.background-name-form label { min-width: 0; display: grid; gap: 5px; color: var(--ink-soft); font-size: 10px; font-weight: 700; }
+.background-filters input,.background-filters select,.background-name-form input { width: 100%; min-height: 37px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); font-size: 11px; }
+.background-filter-actions { display: flex; align-items: center; gap: 5px; }
+.background-filter-actions .small-button,.background-filter-actions .history-clear-button { min-height: 37px; }
+.history-clear-button { padding: 0 9px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--ink-soft); font-size: 10px; font-weight: 700; white-space: nowrap; }
+.history-clear-button:hover:not(:disabled) { background: var(--teal-pale); color: var(--teal-dark); }
+.history-delete-button,.history-delete-confirm { min-height: 33px; padding: 0 10px; border: 1px solid #f0c9c9; border-radius: 8px; background: #fff8f8; color: #a62b2b; font-size: 10px; font-weight: 750; white-space: nowrap; }
+.history-delete-button:hover,.history-delete-confirm:hover { border-color: #d98282; background: #fff0f0; }
+.history-delete-button:disabled,.history-delete-confirm:disabled { opacity: .55; cursor: wait; }
+.background-name-form { margin-top: 9px; display: flex; align-items: end; flex-wrap: wrap; gap: 6px; }
+.background-name-form label { flex: 1 1 230px; }
+.background-name-form .small-button,.background-name-form .history-clear-button { min-height: 37px; }
+.history-delete-dialog > form { display: grid; gap: 8px; }
+.history-delete-dialog h2 { padding-right: 20px; }
+.history-delete-name { margin: 0 !important; padding: 10px 11px; overflow-wrap: anywhere; border: 1px solid var(--line-soft); border-radius: 8px; background: #f7f9fb; color: var(--ink) !important; font-weight: 750; }
+.history-delete-confirm { min-height: 40px; padding-inline: 13px; background: #b83232; color: #fff; }
+.history-delete-confirm:hover:not(:disabled) { border-color: #9f2929; background: #9f2929; color: #fff; }
+@media (max-width: 620px) {
+  .background-filters { grid-template-columns: minmax(0, 1fr) minmax(115px, .7fr); }
+  .background-filter-actions { grid-column: 1 / -1; }
+  .background-filter-actions .small-button { flex: 1; }
+  .background-filter-actions .history-clear-button { flex: 0 0 auto; }
+  .background-name-form label { flex-basis: 100%; }
+  .history-delete-dialog .modal-actions { flex-wrap: wrap; }
+  .history-delete-dialog .modal-actions button { flex: 1 1 145px; }
+}
 .trust-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px; margin-top: 84px; padding-top: 25px; border-top: 1px solid var(--line); }
 .trust-row > div { display: flex; gap: 12px; }
 .trust-icon { width: 25px; height: 25px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 8px; background: var(--teal-pale); color: var(--teal-dark); font-size: 12px; font-weight: 800; }

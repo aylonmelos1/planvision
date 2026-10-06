@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#102a43">
+    <meta name="robots" content="noindex,nofollow">
+    <link rel="icon" href="data:,">
+    <title>Configurações do usuário — PlanVision</title>
+    <link rel="stylesheet" href="/admin.css">
+    <link rel="stylesheet" href="/account.css?v=20261006-account-nav1">
+    <link rel="stylesheet" href="/account-menu.css?v=20261006-account-nav2">
+    <script defer src="/account-menu.js?v=20261006-account-nav2"></script>
+    <script defer src="/account.js?v=20261006-account-nav1"></script>
+    <script defer src="/security-totp/security.js?v=20261006-account-nav1"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/app" aria-label="PlanVision início"><span class="brand-mark" aria-hidden="true">⌁</span><span><strong>PlanVision</strong><small>Conta e segurança</small></span></a>
+      <nav class="top-actions account-menu-root" data-account-menu aria-label="Menu da conta" hidden></nav>
+    </header>
+
+    <main class="page-shell account-page-shell">
+      <p id="account-loading" class="page-loading" role="status">Carregando suas configurações…</p>
+      <section id="account-view" hidden>
+        <div class="account-page-heading">
+          <p class="eyebrow">CONFIGURAÇÕES DO USUÁRIO</p>
+          <h1>Conta e segurança</h1>
+          <p>Atualize seus dados, proteja o acesso e confira as permissões vinculadas à sua conta.</p>
+        </div>
+
+        <div id="account-feedback" class="account-feedback" role="status" aria-live="polite" hidden></div>
+
+        <div class="account-layout">
+          <nav class="account-sections" aria-label="Seções das configurações do usuário">
+            <a href="#profile" data-account-section="profile" aria-current="location"><span aria-hidden="true">○</span> Perfil</a>
+            <a href="#password" data-account-section="password"><span aria-hidden="true">⌑</span> Senha</a>
+            <a href="#two-factor" data-account-section="two-factor"><span aria-hidden="true">◇</span> Verificação em duas etapas</a>
+            <a href="#permissions" data-account-section="permissions"><span aria-hidden="true">▦</span> Meus acessos</a>
+          </nav>
+
+          <div class="account-content">
+            <section id="profile" class="account-card" aria-labelledby="profile-title">
+              <div class="account-card-heading"><div><p class="eyebrow">IDENTIDADE</p><h2 id="profile-title">Perfil</h2><p>O e-mail e o usuário identificam sua conta no PlanVision.</p></div></div>
+              <div class="account-facts"><div><span>E-mail</span><strong id="account-email">—</strong></div><div><span>Usuário</span><strong id="account-username">—</strong></div></div>
+              <form id="profile-form" class="account-form">
+                <label for="display-name">Nome de exibição<input id="display-name" maxlength="120" autocomplete="name" required></label>
+                <button id="profile-save" class="primary-button" type="submit">Salvar nome</button>
+              </form>
+            </section>
+
+            <section id="password" class="account-card" aria-labelledby="password-title">
+              <div class="account-card-heading"><div><p class="eyebrow">CREDENCIAL</p><h2 id="password-title">Alterar senha</h2><p>Ao salvar, as outras sessões da sua conta serão encerradas.</p></div></div>
+              <form id="password-form" class="account-form account-password-form">
+                <label for="password-current">Senha atual<input id="password-current" type="password" maxlength="200" autocomplete="current-password" required></label>
+                <label for="password-new">Nova senha<input id="password-new" type="password" minlength="12" maxlength="200" autocomplete="new-password" required><small>Use pelo menos 12 caracteres, uma letra maiúscula, uma minúscula e um número.</small></label>
+                <label for="password-confirm">Confirmar nova senha<input id="password-confirm" type="password" minlength="12" maxlength="200" autocomplete="new-password" required></label>
+                <button id="password-save" class="primary-button" type="submit">Atualizar senha</button>
+              </form>
+            </section>
+
+            <section id="two-factor" class="account-card profile-totp" aria-labelledby="two-factor-title">
+              <div class="status-row">
+                <div><p class="eyebrow">PROTEÇÃO ADICIONAL</p><h2 id="two-factor-title">Verificação em duas etapas</h2><p id="status-copy" class="muted">Verificando o status da sua conta…</p></div>
+                <span id="status-pill" class="pill">Verificando</span>
+              </div>
+              <div id="setup-area" hidden>
+                <p>Use Google Authenticator, Microsoft Authenticator, Authy ou outro aplicativo compatível com TOTP.</p>
+                <button id="start-setup" class="primary" type="button">Ativar verificação em duas etapas</button>
+                <div id="enrollment" class="enrollment" hidden>
+                  <h3>1. Cadastre esta chave no aplicativo</h3>
+                  <p>Escaneie o link abaixo se o seu celular oferecer essa opção. Você também pode cadastrar a chave manualmente.</p>
+                  <a id="provisioning-link" class="uri-link"></a>
+                  <label for="secret-key">Chave manual</label>
+                  <div class="copy-row"><code id="secret-key"></code><button id="copy-secret" class="secondary" type="button">Copiar chave</button></div>
+                  <p id="expires-copy" class="muted"></p>
+                  <h3>2. Confirme com o primeiro código</h3>
+                  <form id="confirm-form">
+                    <label for="confirm-code">Código de seis dígitos</label>
+                    <div class="form-row"><input id="confirm-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required><button class="primary" type="submit">Confirmar e ativar</button></div>
+                  </form>
+                </div>
+              </div>
+              <div id="disable-area" hidden>
+                <p>A verificação em duas etapas está protegendo sua conta. Para desativá-la, confirme com um código do aplicativo ou um código de recuperação não utilizado.</p>
+                <form id="disable-form">
+                  <label for="disable-code">Código do aplicativo ou de recuperação</label>
+                  <div class="form-row"><input id="disable-code" autocomplete="off" minlength="6" maxlength="64" required><button class="danger" type="submit">Desativar</button></div>
+                </form>
+              </div>
+              <section id="recovery-area" class="recovery" hidden aria-live="polite">
+                <h3>Guarde seus códigos de recuperação</h3>
+                <p>Cada código pode ser usado uma única vez. Salve-os em um local seguro antes de sair desta página.</p>
+                <ol id="recovery-codes" class="recovery-codes"></ol>
+                <button id="copy-recovery" class="secondary" type="button">Copiar códigos</button>
+              </section>
+              <p id="message" class="message" role="status" aria-live="polite"></p>
+            </section>
+
+            <section id="permissions" class="account-card" aria-labelledby="permissions-title">
+              <div class="account-card-heading"><div><p class="eyebrow">ACESSO ATUAL</p><h2 id="permissions-title">Meus acessos</h2><p>Permissões efetivas da sua conta, incluindo os acessos herdados da hierarquia.</p></div></div>
+              <div id="permission-list" class="permission-list" aria-live="polite"></div>
+            </section>
+          </div>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

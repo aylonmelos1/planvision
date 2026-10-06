@@ -6,9 +6,11 @@
     <meta name="theme-color" content="#102a43">
     <link rel="icon" href="data:,">
     <title>PlanVision — Quantificação PPCI</title>
-    <link rel="stylesheet" href="/styles.css?v=20261005-motion-reports1">
+    <link rel="stylesheet" href="/styles.css?v=20261006-history-actions1">
     <link rel="stylesheet" href="/motion.css?v=20261006-motion1">
-    <script defer src="/app.js?v=20261005-motion-totp1"></script>
+    <link rel="stylesheet" href="/account-menu.css?v=20261006-account-nav2">
+    <script defer src="/account-menu.js?v=20261006-account-nav2"></script>
+    <script defer src="/app.js?v=20261006-history-actions2"></script>
   </head>
   <body>
     <div class="app-shell">
@@ -18,13 +20,7 @@
           <span><strong>PlanVision</strong><small>Quantificação PPCI</small></span>
         </a>
         <div class="topbar-note"><span class="status-dot"></span> Ambiente interno</div>
-        <nav class="topbar-account" aria-label="Recursos da conta">
-          <a id="security-entry-link" class="admin-entry-link" href="/security/totp" hidden>Segurança</a>
-          <a id="library-entry-link" class="admin-entry-link" href="/admin.html" hidden>Biblioteca de símbolos <span aria-hidden="true">↗</span></a>
-          <a id="settings-entry-link" class="admin-entry-link" href="/settings.html" hidden>Configurações</a>
-          <a id="users-entry-link" class="admin-entry-link" href="/access.html" hidden>Usuários</a>
-          <button id="logout-button" class="admin-entry-link" type="button" hidden>Sair</button>
-        </nav>
+        <nav class="topbar-account account-menu-root" data-account-menu aria-label="Menu da conta" hidden></nav>
       </header>
 
       <main>
@@ -78,6 +74,20 @@
             </div>
             <div class="background-history">
               <div class="background-toolbar"><span id="background-count" aria-live="polite">Carregando análises…</span><button id="refresh-history-button" class="small-button" type="button">Atualizar</button></div>
+              <form id="background-filter-form" class="background-filters">
+                <label class="background-search-field" for="background-search">Buscar por análise ou arquivo<input id="background-search" type="search" maxlength="160" placeholder="Ex.: Planta Exemplo.pdf"></label>
+                <label class="background-status-field" for="background-status-filter">Situação<select id="background-status-filter">
+                  <option value="">Todas</option>
+                  <option value="queued">Na fila</option>
+                  <option value="inspecting">Lendo PDF</option>
+                  <option value="detecting">Localizando símbolos</option>
+                  <option value="validating">Preparando revisão</option>
+                  <option value="ready_for_review">Pronta para conferir</option>
+                  <option value="approved">Aprovada</option>
+                  <option value="failed">Falhou</option>
+                </select></label>
+                <div class="background-filter-actions"><button id="apply-history-filters" class="small-button" type="submit">Filtrar</button><button id="clear-history-filters" class="history-clear-button" type="button">Limpar</button></div>
+              </form>
               <p id="background-error" class="background-message background-error" role="status" hidden></p>
               <p id="background-empty" class="background-message" hidden></p>
               <div id="background-list" class="background-list" aria-live="off"></div>
@@ -233,6 +243,17 @@
         </section>
       </main>
     </div>
+
+    <dialog id="delete-analysis-dialog" class="modal history-delete-dialog">
+      <form id="delete-analysis-form">
+        <button id="close-delete-analysis" class="modal-close" type="button" aria-label="Fechar">×</button>
+        <p class="eyebrow">EXCLUIR DO HISTÓRICO</p>
+        <h2>Excluir análise?</h2>
+        <p>Esta ação remove a análise, as ocorrências, o memorial, os relatórios e os arquivos associados.</p>
+        <p id="delete-analysis-name" class="history-delete-name"></p>
+        <div class="modal-actions"><button id="cancel-delete-analysis" class="secondary-button" type="button">Manter análise</button><button id="confirm-delete-analysis" class="history-delete-confirm" type="submit">Excluir análise</button></div>
+      </form>
+    </dialog>
 
     <dialog id="add-dialog" class="modal">
       <form id="add-form" method="dialog">

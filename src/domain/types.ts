@@ -337,7 +337,7 @@ export type AnalysisRecord = {
   summary: AnalysisSummary;
 };
 
-export type AnalysisDossierEventType = "analysis_created" | "analysis_execution_started" | "pipeline_result_recorded" | "human_review_action" | "analysis_approved" | "analysis_failed" | "analysis_retry_requested" | "ai_reflection_generated" | "reports_generated";
+export type AnalysisDossierEventType = "analysis_created" | "analysis_execution_started" | "pipeline_result_recorded" | "human_review_action" | "analysis_approved" | "analysis_failed" | "analysis_retry_requested" | "ai_reflection_generated" | "reports_generated" | "analysis_metadata_updated";
 
 /** Configuração não secreta efetivamente usada numa execução. */
 export type AnalysisProvenance = {
@@ -719,10 +719,14 @@ export interface AnalysisRepository {
   getSymbolLibraryImage(imageId: string): Promise<SymbolReferenceImage & { bytes: Uint8Array }>;
   getSymbolReferenceImages(imageIds: string[]): Promise<SymbolReferenceImage[]>;
   createAnalysis(input: CreateAnalysisInput): Promise<AnalysisRecord>;
-  listAnalyses(options?: { ownerUserId?: string; ownerUserIds?: string[]; limit?: number; offset?: number }): Promise<AnalysisRecord[]>;
-  listAnalysesPage(options?: { ownerUserId?: string; ownerUserIds?: string[]; limit?: number; offset?: number; cursor?: AnalysisListCursor }): Promise<AnalysisListPage>;
-  countAnalyses(options?: { ownerUserId?: string; ownerUserIds?: string[] }): Promise<number>;
+  listAnalyses(options?: { ownerUserId?: string; ownerUserIds?: string[]; limit?: number; offset?: number; search?: string; status?: AnalysisStatus }): Promise<AnalysisRecord[]>;
+  listAnalysesPage(options?: { ownerUserId?: string; ownerUserIds?: string[]; limit?: number; offset?: number; cursor?: AnalysisListCursor; search?: string; status?: AnalysisStatus }): Promise<AnalysisListPage>;
+  countAnalyses(options?: { ownerUserId?: string; ownerUserIds?: string[]; search?: string; status?: AnalysisStatus }): Promise<number>;
   getAnalysis(id: string): Promise<AnalysisRecord | undefined>;
+  updateAnalysisName(id: string, name: string, actorUserId?: string): Promise<AnalysisRecord>;
+  deleteAnalysis(id: string): Promise<void>;
+  listPendingAnalysisStorageCleanup(): Promise<string[]>;
+  completeAnalysisStorageCleanup(id: string): Promise<void>;
   requestAnalysisRetry(id: string, actorUserId?: string): Promise<AnalysisRecord>;
   updateProgress(id: string, update: ProgressUpdate, executionAttempt?: number): Promise<void>;
   failAnalysis(id: string, code: string, message: string, executionAttempt?: number): Promise<boolean>;

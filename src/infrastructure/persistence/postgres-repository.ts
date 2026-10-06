@@ -220,7 +220,8 @@ export class PostgresRepository implements AnalysisRepository {
       "013_email_authentication.sql": ["auth_challenges", "auth_rate_limits", "access_users_email_normalized_uq"],
       "017_password_reset.sql": ["auth_challenges"],
       "016_totp_authentication.sql": ["access_totp_recovery_codes"],
-      "015_analysis_execution_attempt.sql": ["analyses"]
+      "015_analysis_execution_attempt.sql": ["analyses"],
+      "019_analysis_storage_cleanup.sql": ["analysis_storage_cleanup"]
     };
     const migrationClient = await this.pool.connect();
     try {
@@ -646,13 +647,15 @@ export class PostgresRepository implements AnalysisRepository {
     return (await this.getAnalysis(input.id))!;
   }
 
-  async listAnalyses(options: { ownerUserId?: string; ownerUserIds?: string[]; limit?: number; offset?: number } = {}): Promise<AnalysisRecord[]> {
+  async listAnalyses(options: { ownerUserId?: string; ownerUserIds?: string[]; limit?: number; offset?: number; search?: string; status?: AnalysisRecord["status"] } = {}): Promise<AnalysisRecord[]> {
     const limit = Math.max(1, Math.min(200, Math.floor(options.limit || 50)));
     const offset = Math.max(0, Math.floor(options.offset || 0));
     const values: unknown[] = [];
     const where: string[] = [];
     if (options.ownerUserId !== undefined) { values.push(options.ownerUserId); where.push(`owner_user_id=$${values.length}`); }
     else if (options.ownerUserIds !== undefined) { values.push(options.ownerUserIds); where.push(`owner_user_id=ANY($${values.length}::uuid[])`); }
+    if (options.status) { values.push(options.status); where.push(`status=$${values.length}`); }
+    if (options.search?.trim()) { values.push(`%${options.search.trim()}%`); where.push(`(name ILIKE $${values.length} OR original_filename ILIKE $${values.length})`); }
     values.push(limit, offset);
     const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
     const result = await this.pool.query(
@@ -663,7 +666,7 @@ export class PostgresRepository implements AnalysisRepository {
     return records.filter((record): record is AnalysisRecord => Boolean(record));
   }
 
-  async listAnalysesPage(options: { ownerUserId?: string; ownerUserIds?: string[]; limit?: number; offset?: number; cursor?: { id: string } } = {}): Promise<{ analyses: AnalysisRecord[]; hasMore: boolean; nextCursor?: { id: string } }> {
+  async listAnalysesPage(options: { ownerUserId?: string; ownerUserIds?: string[]; limit?: number; offset?: number; cursor?: { id: string }; search?: string; status?: AnalysisRecord["status"] } = {}): Promise<{ analyses: AnalysisRecord[]; hasMore: boolean; nextCursor?: { id: string } }> {
     const limit = Math.max(1, Math.min(200, Math.floor(options.limit || 50)));
     const offset = Math.max(0, Math.floor(options.offset || 0));
     const values: unknown[] = [];
@@ -678,6 +681,8 @@ export class PostgresRepository implements AnalysisRepository {
       where.push(`owner_user_id=ANY($${values.length}::uuid[])`);
       cursorScope = `cursor_analysis.owner_user_id=ANY($${values.length}::uuid[])`;
     }
+    if (options.status) { values.push(options.status); where.push(`status=$${values.length}`); }
+    if (options.search?.trim()) { values.push(`%${options.search.trim()}%`); where.push(`(name ILIKE $${values.length} OR original_filename ILIKE $${values.length})`); }
     if (options.cursor) {
       values.push(options.cursor.id);
       const idParam = values.length;
@@ -704,16 +709,15 @@ export class PostgresRepository implements AnalysisRepository {
     };
   }
 
-  async countAnalyses(options: { ownerUserId?: string; ownerUserIds?: string[] } = {}): Promise<number> {
-    if (options.ownerUserId !== undefined) {
-      const result = await this.pool.query("SELECT count(*)::int AS total FROM analyses WHERE owner_user_id=$1", [options.ownerUserId]);
-      return Number(result.rows[0]?.total || 0);
-    }
-    if (options.ownerUserIds !== undefined) {
-      const result = await this.pool.query("SELECT count(*)::int AS total FROM analyses WHERE owner_user_id=ANY($1::uuid[])", [options.ownerUserIds]);
-      return Number(result.rows[0]?.total || 0);
-    }
-    const result = await this.pool.query("SELECT count(*)::int AS total FROM analyses");
+  async countAnalyses(options: { ownerUserId?: string; ownerUserIds?: string[]; search?: string; status?: AnalysisRecord["status"] } = {}): Promise<number> {
+    const values: unknown[] = [];
+    const where: string[] = [];
+    if (options.ownerUserId !== undefined) { values.push(options.ownerUserId); where.push(`owner_user_id=$${values.length}`); }
+    else if (options.ownerUserIds !== undefined) { values.push(options.ownerUserIds); where.push(`owner_user_id=ANY($${values.length}::uuid[])`); }
+    if (options.status) { values.push(options.status); where.push(`status=$${values.length}`); }
+    if (options.search?.trim()) { values.push(`%${options.search.trim()}%`); where.push(`(name ILIKE $${values.length} OR original_filename ILIKE $${values.length})`); }
+    const whereSql = where.length ? ` WHERE ${where.join(" AND ")}` : "";
+    const result = await this.pool.query(`SELECT count(*)::int AS total FROM analyses${whereSql}`, values);
     return Number(result.rows[0]?.total || 0);
   }
 
@@ -761,6 +765,60 @@ export class PostgresRepository implements AnalysisRepository {
         warnings: currentReviewWarnings(json<string[]>(row.warnings, []), unclassifiedCandidates, ambiguousCandidates)
       }
     };
+  }
+
+  async updateAnalysisName(id: string, name: string, actorUserId?: string): Promise<AnalysisRecord> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const existing = await client.query("SELECT name FROM analyses WHERE id=$1 FOR UPDATE", [id]);
+      if (existing.rowCount === 0) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
+      const previousName = String(existing.rows[0].name);
+      await client.query("UPDATE analyses SET name=$2,updated_at=now() WHERE id=$1", [id, name]);
+      await this.appendDossierEvent(client, id, "analysis_metadata_updated", { field: "name", previousValue: previousName, value: name }, actorUserId);
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+    return (await this.getAnalysis(id))!;
+  }
+
+  async deleteAnalysis(id: string): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const existing = await client.query("SELECT status FROM analyses WHERE id=$1 FOR UPDATE", [id]);
+      if (existing.rowCount === 0) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
+      if (["queued", "inspecting", "detecting", "validating"].includes(String(existing.rows[0].status))) {
+        throw new PlanvisionError("ANALYSIS_IN_PROGRESS", "Uma análise em andamento não pode ser excluída", 409);
+      }
+      // Keep a durable cleanup intent in the same transaction as the cascade.
+      // If filesystem cleanup or the process fails after COMMIT, the API retries
+      // the job on startup and periodically without leaving untracked files.
+      await client.query(
+        "INSERT INTO analysis_storage_cleanup (analysis_id) VALUES ($1) ON CONFLICT (analysis_id) DO NOTHING",
+        [id]
+      );
+      await client.query("DELETE FROM analyses WHERE id=$1", [id]);
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async listPendingAnalysisStorageCleanup(): Promise<string[]> {
+    const result = await this.pool.query("SELECT analysis_id FROM analysis_storage_cleanup ORDER BY created_at, analysis_id");
+    return result.rows.map((row) => String(row.analysis_id));
+  }
+
+  async completeAnalysisStorageCleanup(id: string): Promise<void> {
+    await this.pool.query("DELETE FROM analysis_storage_cleanup WHERE analysis_id=$1", [id]);
   }
 
   async updateProgress(id: string, update: ProgressUpdate, executionAttempt?: number): Promise<void> {

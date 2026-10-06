@@ -5,14 +5,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#102a43">
     <link rel="icon" href="data:,">
-    <title>Configurações — PlanVision</title>
+    <title>Configurações do sistema — PlanVision</title>
     <link rel="stylesheet" href="/admin.css">
-    <script defer src="/settings.js?v=20261005-auth-settings1"></script>
+    <link rel="stylesheet" href="/account-menu.css?v=20261006-account-nav2">
+    <script defer src="/account-menu.js?v=20261006-account-nav2"></script>
+    <script defer src="/settings.js?v=20261006-account-nav1"></script>
   </head>
   <body>
     <header class="topbar">
-      <a class="brand" href="/" aria-label="PlanVision início"><span class="brand-mark">⌁</span><span><strong>PlanVision</strong><small>Configurações</small></span></a>
-      <div class="top-actions"><a href="/admin.html">← Biblioteca</a><a href="/access.html">Usuários</a><button id="logout-button" type="button" hidden>Sair da sessão</button></div>
+      <a class="brand" href="/app" aria-label="PlanVision início"><span class="brand-mark">⌁</span><span><strong>PlanVision</strong><small>Configurações do sistema</small></span></a>
+      <nav class="top-actions account-menu-root" data-account-menu aria-label="Menu da conta" hidden></nav>
     </header>
     <main class="page-shell settings-shell">
       <p id="session-loading" class="page-loading" role="status">Validando sua sessão…</p>

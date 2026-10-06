@@ -59,7 +59,7 @@ describe("email authentication challenges", () => {
 
     const challenge = await service.beginRegistration({
       username: " Operador ", displayName: " Operador da Planta ", email: "Operador@Example.com",
-      password: "senha-segura-para-cadastro-2026"
+      password: "Senha-segura-para-cadastro-2026"
     }, "127.0.0.1", new Date("2026-10-05T12:00:00.000Z"));
 
     expect(challenge).toMatchObject({ challengeId: expect.any(String), deliveryHint: "O•••••@Example.com" });
@@ -68,29 +68,29 @@ describe("email authentication challenges", () => {
     expect(sent[0].code).toMatch(/^\d{6}$/);
     expect(registration?.codeHash).toBe(createHmac("sha256", pepper).update(`challenge:${registration?.id}:${sent[0].code}`).digest("hex"));
     expect(registration?.codeHash).not.toBe(sent[0].code);
-    expect(await compare("senha-segura-para-cadastro-2026", registration?.passwordHash || "")).toBe(true);
+    expect(await compare("Senha-segura-para-cadastro-2026", registration?.passwordHash || "")).toBe(true);
     expect(registration?.emailNormalized).toBe("operador@example.com");
     await expect(service.verifyRegistration(challenge.challengeId, sent[0].code)).resolves.toEqual({ registered: true, pendingApproval: true });
     expect(repository.verifyRegistrationChallenge).toHaveBeenCalledOnce();
   });
 
   it("does not create or send a login challenge for unapproved accounts", async () => {
-    const passwordHash = await hash("senha-segura-para-cadastro-2026", 4);
+    const passwordHash = await hash("Senha-segura-para-cadastro-2026", 4);
     const { service, repository, sent } = setup({
       findUserByUsername: vi.fn(async () => ({ ...principal, passwordHash, active: false, registrationStatus: "pending" as const }))
     });
-    await expect(service.beginLogin("operador", "senha-segura-para-cadastro-2026", "127.0.0.1"))
+    await expect(service.beginLogin("operador", "Senha-segura-para-cadastro-2026", "127.0.0.1"))
       .rejects.toMatchObject({ code: "ACCOUNT_PENDING_APPROVAL", status: 403 });
     expect(repository.createAuthChallenge).not.toHaveBeenCalled();
     expect(sent).toHaveLength(0);
   });
 
   it("fails explicitly for accounts without email and verifies unverified admin email only with the OTP", async () => {
-    const passwordHash = await hash("senha-segura-para-cadastro-2026", 4);
+    const passwordHash = await hash("Senha-segura-para-cadastro-2026", 4);
     const noEmail = setup({
       findUserByUsername: vi.fn(async () => ({ ...principal, email: undefined, passwordHash }))
     });
-    await expect(noEmail.service.beginLogin("operador", "senha-segura-para-cadastro-2026", "127.0.0.1"))
+    await expect(noEmail.service.beginLogin("operador", "Senha-segura-para-cadastro-2026", "127.0.0.1"))
       .rejects.toMatchObject({ code: "ACCOUNT_EMAIL_REQUIRED" });
 
     const session: AuthSession = { principal: { ...principal, emailVerified: true }, expiresAt: "2026-10-05T20:00:00.000Z" };
@@ -98,7 +98,7 @@ describe("email authentication challenges", () => {
       findUserByUsername: vi.fn(async () => ({ ...principal, passwordHash })),
       verifyLoginChallenge: vi.fn(async () => ({ status: "verified" as const, value: session }))
     });
-    const challenge = await configured.service.beginLogin("operador", "senha-segura-para-cadastro-2026", "127.0.0.1");
+    const challenge = await configured.service.beginLogin("operador", "Senha-segura-para-cadastro-2026", "127.0.0.1");
     const result = await configured.service.verifyLogin(challenge.challengeId, configured.sent[0].code, "127.0.0.1", new Date("2026-10-05T12:00:00.000Z"));
     const verifyInput = vi.mocked(configured.repository.verifyLoginChallenge).mock.calls[0][0];
     expect(result.session.principal.emailVerified).toBe(true);
@@ -109,13 +109,13 @@ describe("email authentication challenges", () => {
   it("stops on persistent rate limits and cancels an undeliverable challenge without leaking provider details", async () => {
     const limited = setup({ checkAuthRateLimits: vi.fn(async () => false) });
     await expect(limited.service.beginRegistration({
-      username: "operador", displayName: "Operador", email: "operador@example.com", password: "senha-segura-para-cadastro-2026"
+      username: "operador", displayName: "Operador", email: "operador@example.com", password: "Senha-segura-para-cadastro-2026"
     }, "127.0.0.1")).rejects.toMatchObject({ code: "AUTH_RATE_LIMITED", status: 429 });
     expect(limited.repository.createAuthChallenge).not.toHaveBeenCalled();
 
     const failedDelivery = setup({}, { sendCode: vi.fn(async () => { throw new Error("provider response contained credentials"); }) });
     await expect(failedDelivery.service.beginRegistration({
-      username: "operador", displayName: "Operador", email: "operador@example.com", password: "senha-segura-para-cadastro-2026"
+      username: "operador", displayName: "Operador", email: "operador@example.com", password: "Senha-segura-para-cadastro-2026"
     }, "127.0.0.1")).rejects.toMatchObject({ code: "EMAIL_DELIVERY_UNAVAILABLE", status: 503 });
     expect(failedDelivery.repository.cancelAuthChallenge).toHaveBeenCalledOnce();
   });

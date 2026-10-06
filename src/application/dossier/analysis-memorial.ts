@@ -215,6 +215,9 @@ export function buildAnalysisMemorial(analysis: AnalysisRecord, events: Analysis
     const progress = text(event.payload.previousProgressPercent, "n/d");
     return `- ${eventTime(event.createdAt)} · tentativa ${retryNumber} · falha anterior ${previousCode} · última etapa ${stage} (${progress}%)${event.actorUserId ? ` · solicitada por ${event.actorUserId}` : ""}`;
   }).join("\n") || "- Nenhum reprocessamento registrado.";
+  const metadataChangeLines = events.filter((event) => event.eventType === "analysis_metadata_updated").map((event) =>
+    `- ${eventTime(event.createdAt)} · nome: “${text(event.payload.previousValue)}” → “${text(event.payload.value)}”${event.actorUserId ? ` · usuário ${event.actorUserId}` : ""}`
+  ).join("\n") || "- Nenhuma edição de informações registrada.";
 
   return [
     `# Memorial da análise ${analysis.name}`,
@@ -247,6 +250,8 @@ export function buildAnalysisMemorial(analysis: AnalysisRecord, events: Analysis
     "",
     "### Reprocessamentos solicitados",
     retryLines,
+    "### Edições de informações",
+    metadataChangeLines,
     "",
     "### Arquivos de relatório gerados",
     reportLines,

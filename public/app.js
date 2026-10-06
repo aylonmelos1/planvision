@@ -33,6 +33,10 @@
     backgroundArtifactAvailability: {},
     backgroundArtifactProbeVersion: 0,
     currentArtifactProbeVersion: 0,
+    backgroundSearch: "",
+    backgroundStatusFilter: "",
+    backgroundEditingId: null,
+    backgroundDeletingId: null,
     toastTimer: null,
     zoom: 1,
     pan: null,
@@ -85,11 +89,18 @@
     return (principal.permissions || []).some((grant) => grant.permission === permission || (implied[grant.permission] || []).includes(permission));
   }
 
+  function principalCanManageUsers() {
+    const principal = state.principal;
+    if (principal?.superadmin) return true;
+    const canDelegateUsers = (principal?.permissions || []).some((grant) => grant.permission === "admin.users" && grant.canDelegate);
+    return canDelegateUsers && principalHas("access.delegate");
+  }
+
   function renderAccessNavigation() {
     if (byId("security-entry-link")) byId("security-entry-link").hidden = !state.principal;
     if (byId("library-entry-link")) byId("library-entry-link").hidden = !principalHas("library.read");
     if (byId("settings-entry-link")) byId("settings-entry-link").hidden = !principalHas("admin.settings");
-    if (byId("users-entry-link")) byId("users-entry-link").hidden = !(principalHas("admin.users") && principalHas("access.delegate"));
+    if (byId("users-entry-link")) byId("users-entry-link").hidden = !principalCanManageUsers();
     if (byId("logout-button")) byId("logout-button").hidden = !state.principal;
     if (byId("start-button")) {
       byId("start-button").disabled = Boolean(state.principal && !principalHas("analyses.create"));
@@ -544,9 +555,18 @@
       : "Data não informada";
   }
 
+  function canManageHistoryEntry(analysis) {
+    if (!state.principal) return true;
+    return Boolean(state.principal.superadmin || (analysis.ownerUserId && analysis.ownerUserId === state.principal.id));
+  }
+
   function renderBackgroundHistory() {
     const list = byId("background-list");
-    const records = state.backgroundAnalyses;
+    const search = state.backgroundSearch.toLocaleLowerCase("pt-BR");
+    const records = state.backgroundAnalyses.filter((analysis) => {
+      const matchesSearch = !search || `${analysis.name || ""}\n${analysis.originalFilename || ""}`.toLocaleLowerCase("pt-BR").includes(search);
+      return matchesSearch && (!state.backgroundStatusFilter || analysis.status === state.backgroundStatusFilter);
+    });
     const count = byId("background-count");
     const empty = byId("background-empty");
     const error = byId("background-error");
@@ -557,7 +577,7 @@
       ? "Carregando análises…"
       : state.backgroundSource === "local"
         ? `${records.length} análise(s) lembrada(s) neste navegador`
-        : `${state.backgroundTotal} ${state.backgroundTotal === 1 ? "análise" : "análises"} no histórico`;
+        : `${state.backgroundTotal} ${state.backgroundTotal === 1 ? "análise" : "análises"}${state.backgroundSearch || state.backgroundStatusFilter ? " encontradas" : " no histórico"}`;
     error.textContent = state.backgroundError;
     error.hidden = !state.backgroundError;
     empty.hidden = records.length > 0;
@@ -565,7 +585,9 @@
       ? "Carregando o histórico…"
       : state.backgroundError && !records.length
         ? "O histórico não está disponível agora. Tente atualizar novamente."
-        : "Nenhuma análise encontrada. Envie uma planta em PDF para começar.";
+        : state.backgroundSearch || state.backgroundStatusFilter
+          ? "Nenhuma análise corresponde à busca e aos filtros selecionados."
+          : "Nenhuma análise encontrada. Envie uma planta em PDF para começar.";
 
     list.innerHTML = records.map((analysis) => {
       const current = historyState(analysis);
@@ -582,9 +604,12 @@
         ? `${availability.csv === true ? `<a class="history-file-link" href="/api/v1/analyses/${encodeURIComponent(analysis.id)}/artifacts/csv" download data-api-download data-download-fallback="${escapeAttr((analysis.name || "analise") + "-quantificacao.csv")}">Planilha CSV</a>` : ""}${availability.md === true ? `<a class="history-file-link" href="/api/v1/analyses/${encodeURIComponent(analysis.id)}/artifacts/md" download data-api-download data-download-fallback="${escapeAttr((analysis.name || "analise") + "-relatorio.md")}">Relatório MD</a>` : ""}`
         : "";
       const reportActions = `${reportLinks}<span class="history-report-note">${escapeHtml(reports.detail)}</span>`;
+      const canManage = canManageHistoryEntry(analysis);
+      const isEditingName = state.backgroundEditingId === analysis.id;
       return `<article class="background-item">
         <div class="background-item-main">
           <div class="background-item-heading"><strong title="${escapeAttr(analysis.name || "Planta sem nome")}">${escapeHtml(analysis.name || "Planta sem nome")}</strong><span class="history-status-pill ${current.tone}">${escapeHtml(current.label)}</span></div>
+          ${isEditingName ? `<form class="background-name-form" data-edit-analysis-name="${escapeAttr(analysis.id)}"><label for="background-name-${escapeAttr(analysis.id)}">Nome da análise<input id="background-name-${escapeAttr(analysis.id)}" name="name" value="${escapeAttr(analysis.name || "")}" maxlength="160" required></label><button class="small-button" type="submit">Salvar nome</button><button class="history-clear-button" type="button" data-cancel-analysis-name>Cancelar</button></form>` : ""}
           <p class="background-item-file" title="${escapeAttr(analysis.originalFilename || "")}">${escapeHtml(analysis.originalFilename || "Arquivo PDF")}</p>
           <p class="background-item-created">Criada em ${escapeHtml(formatAnalysisDate(analysis.createdAt))}</p>
           <p class="background-item-detail">${escapeHtml(current.detail)}</p>
@@ -594,18 +619,21 @@
         <div class="background-item-actions">
           <button class="small-button" type="button" data-open-analysis="${escapeAttr(analysis.id)}">Abrir análise</button>
           <a class="history-file-link" href="/api/v1/analyses/${encodeURIComponent(analysis.id)}/dossier.md" download data-api-download data-download-fallback="${escapeAttr("memorial-" + analysis.id + ".md")}">Memorial</a>
+          ${canManage ? `<button class="small-button" type="button" data-edit-analysis="${escapeAttr(analysis.id)}">Editar</button>${processingStatuses.includes(analysis.status) ? "" : `<button class="history-delete-button" type="button" data-delete-analysis="${escapeAttr(analysis.id)}">Excluir</button>`}` : ""}
         </div>
       </article>`;
     }).join("");
 
     pageStatus.textContent = state.backgroundSource === "local"
       ? "A lista persistente da conta não respondeu."
-      : `Exibindo ${Math.min(state.backgroundOffset, state.backgroundTotal)} de ${state.backgroundTotal}.`;
+      : `Exibindo ${Math.min(records.length, state.backgroundTotal)} de ${state.backgroundTotal}${state.backgroundSearch || state.backgroundStatusFilter ? " resultados" : " análises"}.`;
     loadMore.hidden = state.backgroundSource !== "server" || !state.backgroundHasMore;
     loadMore.disabled = state.backgroundLoading;
     loadMore.textContent = state.backgroundLoading ? "Carregando…" : "Carregar mais análises";
     byId("refresh-history-button").disabled = state.backgroundLoading;
     byId("refresh-history-button").textContent = state.backgroundLoading ? "Atualizando…" : "Atualizar";
+    byId("apply-history-filters").disabled = state.backgroundLoading;
+    byId("clear-history-filters").disabled = state.backgroundLoading;
   }
 
   async function refreshBackgroundCard({ append = false, preserveLoaded = false, checkArtifacts = false } = {}) {
@@ -622,6 +650,8 @@
     const cursor = append ? state.backgroundCursor : null;
     try {
       const params = new URLSearchParams({ limit: String(state.backgroundPageSize) });
+      if (state.backgroundSearch) params.set("search", state.backgroundSearch);
+      if (state.backgroundStatusFilter) params.set("status", state.backgroundStatusFilter);
       if (cursor) {
         params.set("cursorId", cursor.id);
       } else if (offset > 0) {
@@ -682,6 +712,99 @@
           state.backgroundTimer = setTimeout(() => void refreshBackgroundCard({ preserveLoaded: true }), 5000);
         }
       }
+    }
+  }
+
+  function applyBackgroundFilters() {
+    if (state.backgroundLoading) return;
+    state.backgroundSearch = byId("background-search").value.trim();
+    state.backgroundStatusFilter = byId("background-status-filter").value;
+    state.backgroundAnalyses = [];
+    state.backgroundTotal = 0;
+    state.backgroundOffset = 0;
+    state.backgroundCursor = null;
+    state.backgroundHasMore = false;
+    state.backgroundEditingId = null;
+    state.backgroundArtifactAvailability = {};
+    void refreshBackgroundCard({ checkArtifacts: true });
+  }
+
+  async function saveBackgroundAnalysisName(form) {
+    const id = form.dataset.editAnalysisName;
+    const input = form.elements.namedItem("name");
+    const submit = form.querySelector('[type="submit"]');
+    const name = input?.value.trim();
+    if (!id || !name) return;
+    submit.disabled = true;
+    try {
+      const payload = await request(`/api/v1/analyses/${encodeURIComponent(id)}/metadata`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name })
+      });
+      const updatedMatchesFilters = (!state.backgroundSearch || `${payload.analysis.name || ""}\n${payload.analysis.originalFilename || ""}`.toLocaleLowerCase("pt-BR").includes(state.backgroundSearch.toLocaleLowerCase("pt-BR")))
+        && (!state.backgroundStatusFilter || payload.analysis.status === state.backgroundStatusFilter);
+      state.backgroundAnalyses = state.backgroundAnalyses
+        .map((analysis) => analysis.id === id ? payload.analysis : analysis)
+        .filter((analysis) => analysis.id !== id || updatedMatchesFilters);
+      if (!updatedMatchesFilters) {
+        state.backgroundTotal = Math.max(0, state.backgroundTotal - 1);
+        state.backgroundOffset = state.backgroundAnalyses.length;
+        const last = state.backgroundAnalyses[state.backgroundAnalyses.length - 1];
+        state.backgroundCursor = last ? { id: last.id } : null;
+      }
+      if (state.analysis?.id === id) state.analysis = payload.analysis;
+      state.backgroundEditingId = null;
+      renderBackgroundHistory();
+      showToast("Nome da análise atualizado e registrado no memorial.");
+    } catch (error) {
+      submit.disabled = false;
+      showToast(error.message || "Não foi possível atualizar o nome da análise.");
+      input?.focus();
+    }
+  }
+
+  function openBackgroundDeleteDialog(id) {
+    const analysis = state.backgroundAnalyses.find((entry) => entry.id === id);
+    if (!analysis || processingStatuses.includes(analysis.status)) return;
+    state.backgroundDeletingId = id;
+    byId("delete-analysis-name").textContent = analysis.name || analysis.originalFilename || "Análise sem nome";
+    byId("confirm-delete-analysis").disabled = false;
+    byId("delete-analysis-dialog").showModal();
+  }
+
+  async function deleteBackgroundAnalysis() {
+    const id = state.backgroundDeletingId;
+    if (!id) return;
+    const confirm = byId("confirm-delete-analysis");
+    confirm.disabled = true;
+    confirm.textContent = "Excluindo…";
+    try {
+      const result = await request(`/api/v1/analyses/${encodeURIComponent(id)}`, { method: "DELETE" });
+      state.backgroundAnalyses = state.backgroundAnalyses.filter((analysis) => analysis.id !== id);
+      state.backgroundTotal = Math.max(0, state.backgroundTotal - 1);
+      state.backgroundOffset = state.backgroundAnalyses.length;
+      const last = state.backgroundAnalyses[state.backgroundAnalyses.length - 1];
+      state.backgroundCursor = last ? { id: last.id } : null;
+      state.backgroundEditingId = null;
+      delete state.backgroundArtifactAvailability[id];
+      forgetAnalysis(id);
+      if (state.analysisId === id) {
+        state.analysisId = null;
+        state.analysis = null;
+        try { localStorage.removeItem(analysisStorageKey); } catch { /* armazenamento local pode estar bloqueado */ }
+      }
+      byId("delete-analysis-dialog").close();
+      state.backgroundDeletingId = null;
+      renderBackgroundHistory();
+      showToast(result.cleanupCompleted === false
+        ? "Análise removida do histórico; a limpeza dos arquivos ficou na fila e será tentada novamente."
+        : "Análise e arquivos associados excluídos.");
+    } catch (error) {
+      confirm.disabled = false;
+      showToast(error.message || "Não foi possível excluir a análise.");
+    } finally {
+      confirm.textContent = "Excluir análise";
     }
   }
 
@@ -2213,7 +2336,37 @@
   dropzone.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); fileInput.click(); } });
   byId("new-analysis-button").addEventListener("click", () => { clearTimeout(state.pollTimer); state.analysisId = null; state.analysis = null; state.findings = []; state.candidates = []; state.history = { canUndo: false, canRedo: false, undoLabel: null, redoLabel: null, busy: false }; state.traceEvents = []; state.traceMeta = emptyTraceMeta(); state.sheets = []; state.currentSheetId = null; state.selectedCandidateId = null; state.zoom = 1; state.pan = null; state.drag = null; resetResizeState(); clearViewerMode(); renderHistory(); fileInput.value = ""; byId("project-name").value = ""; byId("file-title").textContent = "Arraste o PDF aqui"; byId("file-subtitle").textContent = "ou clique para escolher um arquivo"; showStart(); });
   byId("continue-later-button").addEventListener("click", () => { clearTimeout(state.pollTimer); state.moveFindingId = null; state.addItemId = null; resetResizeState(); clearViewerMode(); showStart(); showToast("Tudo certo — a análise continua no servidor. Você pode voltar quando quiser."); });
-  byId("background-list").addEventListener("click", (event) => { const button = event.target.closest("[data-open-analysis]"); if (button) void openAnalysis(button.dataset.openAnalysis); });
+  byId("background-filter-form").addEventListener("submit", (event) => { event.preventDefault(); applyBackgroundFilters(); });
+  byId("clear-history-filters").addEventListener("click", () => {
+    byId("background-search").value = "";
+    byId("background-status-filter").value = "";
+    applyBackgroundFilters();
+  });
+  byId("background-list").addEventListener("click", (event) => {
+    const target = event.target instanceof Element ? event.target.closest("button") : null;
+    if (!target) return;
+    if (target.hasAttribute("data-open-analysis")) { void openAnalysis(target.dataset.openAnalysis); return; }
+    if (target.hasAttribute("data-edit-analysis")) {
+      state.backgroundEditingId = target.dataset.editAnalysis;
+      renderBackgroundHistory();
+      const input = byId(`background-name-${state.backgroundEditingId}`);
+      input?.focus();
+      input?.select();
+      return;
+    }
+    if (target.hasAttribute("data-cancel-analysis-name")) { state.backgroundEditingId = null; renderBackgroundHistory(); return; }
+    if (target.hasAttribute("data-delete-analysis")) openBackgroundDeleteDialog(target.dataset.deleteAnalysis);
+  });
+  byId("background-list").addEventListener("submit", (event) => {
+    const form = event.target instanceof HTMLFormElement ? event.target.closest("[data-edit-analysis-name]") : null;
+    if (!form) return;
+    event.preventDefault();
+    void saveBackgroundAnalysisName(form);
+  });
+  byId("delete-analysis-form").addEventListener("submit", (event) => { event.preventDefault(); void deleteBackgroundAnalysis(); });
+  byId("cancel-delete-analysis").addEventListener("click", () => byId("delete-analysis-dialog").close());
+  byId("close-delete-analysis").addEventListener("click", () => byId("delete-analysis-dialog").close());
+  byId("delete-analysis-dialog").addEventListener("close", () => { if (!byId("confirm-delete-analysis").disabled) state.backgroundDeletingId = null; });
   document.addEventListener("click", (event) => {
     const link = event.target instanceof Element ? event.target.closest("a[data-api-download]") : null;
     if (!link || link.hidden) return;

@@ -15,6 +15,7 @@ import { PostgresAccessControlRepository } from "../infrastructure/persistence/p
 import { assertRuntimeIdentityRequirements } from "./runtime-requirements";
 import { EmailAuthenticationService } from "../application/email-authentication";
 import { createEmailCodeSender } from "../infrastructure/email-code-sender";
+import { retryPendingAnalysisStorageCleanup } from "../application/analysis/analysis-storage-cleanup";
 
 const emailDeliveryConfigured = (emailAuth: typeof config.emailAuth): boolean =>
   Boolean(emailAuth && createEmailCodeSender(emailAuth).isConfigured());
@@ -71,6 +72,7 @@ async function main(): Promise<void> {
   }
 
   const getRuntimeConfig = () => loadRuntimeConfig(config, repo, config.settingsEncryptionKey);
+  await retryPendingAnalysisStorageCleanup({ repo, storage, logger });
   const activeRuntimeConfig = await getRuntimeConfig();
   assertRuntimeIdentityRequirements({
     nodeEnvironment: process.env.NODE_ENV,
@@ -87,8 +89,13 @@ async function main(): Promise<void> {
   const dispatcher = await createDispatcher(repo, storage, catalog, config, logger, getRuntimeConfig);
   const app = createApp({ repo, storage, catalog, enqueue: dispatcher.enqueue, prepareRetry: dispatcher.prepareRetry, logger, singleUserPassword: config.singleUserPassword, adminPassword: config.adminPassword, adminUsername: config.adminUsername, accessControl, emailAuthentication, maxUploadBytes: config.maxUploadBytes, muse: config.muse, runtimeConfig: config, getRuntimeConfig, databaseSettingsEnabled: Boolean(config.databaseUrl) });
   const server = app.listen(config.port, config.host, () => logger.info("server_ready", { address: `http://${config.host}:${config.port}` }));
+  const storageCleanupTimer = setInterval(() => {
+    void retryPendingAnalysisStorageCleanup({ repo, storage, logger });
+  }, 60_000);
+  storageCleanupTimer.unref();
 
   const shutdown = async (): Promise<void> => {
+    clearInterval(storageCleanupTimer);
     server.close();
     await dispatcher.close();
     await closeRepository();

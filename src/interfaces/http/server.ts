@@ -7,6 +7,7 @@ import { catalogItemById } from "../../infrastructure/catalog";
 import { PlanvisionError } from "../../domain/errors";
 import { appendAnalysisTraceEvent } from "../../infrastructure/logger";
 import { finalizeReports } from "../../application/analysis/pipeline";
+import { cleanupDeletedAnalysisStorage } from "../../application/analysis/analysis-storage-cleanup";
 import { buildReviewFeedbackDraft } from "../../application/learning/review-feedback";
 import { Storage } from "../../infrastructure/storage";
 import { AnalysisRecord, AnalysisRepository, BBox, CandidateStatus, Catalog, DiscardReasonCode, Finding, ReviewFeedbackAction, ReviewFeedbackTarget, ReviewSnapshot, ReviewTransaction, SymbolImageUpload, SymbolLibraryInput, SymbolReferenceImage } from "../../domain/types";
@@ -91,8 +92,11 @@ const learningFeedbackQuerySchema = z.object({
 const analysisListQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(30),
   offset: z.coerce.number().int().min(0).default(0),
-  cursorId: z.string().uuid().optional()
+  cursorId: z.string().uuid().optional(),
+  search: z.string().trim().max(160).optional(),
+  status: z.enum(["queued", "inspecting", "detecting", "validating", "ready_for_review", "approved", "failed"]).optional()
 }).refine((value) => !value.cursorId || value.offset === 0, "Use cursor ou offset, não os dois");
+const analysisNameSchema = z.object({ name: z.string().trim().min(1).max(160) }).strict();
 const createAccessUserSchema = z.object({
   username: z.string().trim().min(2).max(80),
   displayName: z.string().trim().min(1).max(120),
@@ -389,7 +393,8 @@ export function createApp(dependencies: ServerDependencies): express.Express {
     if (pathname === "/admin.html") return hasPermission(principal, "library.read");
     if (pathname === "/settings.html") return hasPermission(principal, "admin.settings");
     if (pathname === "/access.html") return canManageUsers(principal);
-    if (pathname.startsWith("/security/totp")) return true;
+    if (pathname === "/account.html") return true;
+    if (pathname.startsWith("/security/totp") || pathname.startsWith("/security-totp")) return true;
     return canAccessAnalysisWorkspace(principal);
   };
   const protectedPages: Record<string, string> = {
@@ -399,9 +404,13 @@ export function createApp(dependencies: ServerDependencies): express.Express {
     "/admin.html": path.join(publicDir, "admin.html"),
     "/settings.html": path.join(publicDir, "settings.html"),
     "/access.html": path.join(publicDir, "access.html"),
-    "/security/totp": path.join(publicDir, "security-totp", "index.html"),
-    "/security/totp/": path.join(publicDir, "security-totp", "index.html"),
-    "/security/totp/index.html": path.join(publicDir, "security-totp", "index.html")
+    "/account.html": path.join(publicDir, "account.html"),
+    "/security/totp": path.join(publicDir, "account.html"),
+    "/security/totp/": path.join(publicDir, "account.html"),
+    "/security/totp/index.html": path.join(publicDir, "account.html"),
+    "/security-totp": path.join(publicDir, "account.html"),
+    "/security-totp/": path.join(publicDir, "account.html"),
+    "/security-totp/index.html": path.join(publicDir, "account.html")
   };
   app.get(Object.keys(protectedPages), (req, res) => {
     if (!dependencies.accessControl) { res.redirect(`/login?next=${encodeURIComponent(req.path)}`); return; }
@@ -412,7 +421,13 @@ export function createApp(dependencies: ServerDependencies): express.Express {
           res.status(403).send("Sua conta não tem permissão para acessar esta área do PlanVision.");
           return;
         }
-        if (req.path.startsWith("/security/totp")) {
+        if (req.path.startsWith("/security/totp") || req.path.startsWith("/security-totp")) {
+          res.setHeader("Cache-Control", "no-store, max-age=0");
+          res.setHeader("Pragma", "no-cache");
+          res.redirect(302, "/account.html#two-factor");
+          return;
+        }
+        if (req.path === "/account.html") {
           res.setHeader("Cache-Control", "no-store, max-age=0");
           res.setHeader("Pragma", "no-cache");
         }
@@ -679,11 +694,18 @@ export function createApp(dependencies: ServerDependencies): express.Express {
       const ownerId = analysis.ownerUserId;
       const isTeamMember = Boolean(ownerId && await dependencies.accessControl!.userManages(actor.id, ownerId));
       const isRetryRequest = req.method === "POST" && req.path === "/retry";
+      const requestPath = req.originalUrl.split("?")[0].replace(/\/+$/, "");
+      const analysisPath = `/api/v1/analyses/${analysis.id}`;
+      const isMetadataUpdate = req.method === "PATCH" && requestPath.endsWith(`${analysisPath}/metadata`);
+      const isAnalysisDelete = req.method === "DELETE" && requestPath.endsWith(analysisPath);
+      const ownerCanManage = actor.superadmin || ownerId === actor.id;
       const allowed = req.method === "GET"
         ? canReadAnalysis(actor, ownerId, isTeamMember)
         : isRetryRequest
           ? canReadAnalysis(actor, ownerId, isTeamMember) && hasPermission(actor, "analyses.create")
-          : canReviewAnalysis(actor, ownerId, isTeamMember);
+          : isMetadataUpdate || isAnalysisDelete
+            ? ownerCanManage && canReadAnalysis(actor, ownerId, isTeamMember)
+            : canReviewAnalysis(actor, ownerId, isTeamMember);
       if (!allowed) {
         res.status(403).json({ error: { code: "ANALYSIS_ACCESS_DENIED", message: "Você não tem acesso a esta análise" } });
         return;
@@ -952,11 +974,13 @@ export function createApp(dependencies: ServerDependencies): express.Express {
       const [page, total] = await Promise.all([
         dependencies.repo.listAnalysesPage({
           ...filters,
+          search: query.search,
+          status: query.status,
           limit,
           offset,
           ...(query.cursorId ? { cursor: { id: query.cursorId } } : {})
         }),
-        dependencies.repo.countAnalyses(filters)
+        dependencies.repo.countAnalyses({ ...filters, search: query.search, status: query.status })
       ]);
       res.json({ ...page, nextCursor: page.nextCursor || null, total, limit, offset });
     } catch (error) { sendError(res, error); }
@@ -999,6 +1023,43 @@ export function createApp(dependencies: ServerDependencies): express.Express {
     } catch (error) {
       sendError(res, error);
     }
+  });
+
+  app.patch("/api/v1/analyses/:id/metadata", async (req, res) => {
+    try {
+      const id = routeParam(req.params.id);
+      const actor = principalFrom(res);
+      const analysis = await dependencies.repo.getAnalysis(id);
+      if (!analysis) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
+      if (dependencies.accessControl && (!actor || (!actor.superadmin && analysis.ownerUserId !== actor.id))) {
+        throw new PlanvisionError("ANALYSIS_ACCESS_DENIED", "Somente quem criou a análise pode editar estas informações", 403);
+      }
+      const { name } = analysisNameSchema.parse(req.body);
+      const updated = await dependencies.repo.updateAnalysisName(id, name, actor?.id);
+      dependencies.logger.info("analysis_metadata_updated", { analysisId: id, actorUserId: actor?.id, field: "name" });
+      res.json({ analysis: updated });
+    } catch (error) { sendError(res, error); }
+  });
+
+  app.delete("/api/v1/analyses/:id", async (req, res) => {
+    try {
+      const id = routeParam(req.params.id);
+      const actor = principalFrom(res);
+      const analysis = await dependencies.repo.getAnalysis(id);
+      if (!analysis) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
+      if (dependencies.accessControl && (!actor || (!actor.superadmin && analysis.ownerUserId !== actor.id))) {
+        throw new PlanvisionError("ANALYSIS_ACCESS_DENIED", "Somente quem criou a análise pode excluí-la", 403);
+      }
+      await dependencies.repo.deleteAnalysis(id);
+      const cleanupCompleted = await cleanupDeletedAnalysisStorage(id, {
+        repo: dependencies.repo,
+        storage: dependencies.storage,
+        logger: dependencies.logger,
+        actorUserId: actor?.id
+      });
+      dependencies.logger.info("analysis_deleted", { analysisId: id, actorUserId: actor?.id, cleanupCompleted });
+      res.json({ deleted: true, cleanupCompleted });
+    } catch (error) { sendError(res, error); }
   });
 
   app.post("/api/v1/analyses/:id/retry", async (req, res) => {

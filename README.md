@@ -63,16 +63,20 @@ Para análises longas, prefira o servidor sem watch e um worker separado, evitan
 
 ```bash
 RUN_EMBEDDED_WORKER=false npm run start
-npm run worker
+npm run start:worker
 ```
 
-## Serviços opcionais
+## Serviços locais opcionais
+
+`docker-compose.yml` serve somente para desenvolvimento local. Ele limita as portas ao loopback, exige uma senha definida por você e mantém os dados do Redis em volume. Não use esse arquivo como stack de produção.
+
+Defina `PLANVISION_LOCAL_POSTGRES_PASSWORD` no `.env`; use a mesma senha, codificada para URL se necessário, em `DATABASE_URL`. Configure `REDIS_URL=redis://127.0.0.1:6379`:
 
 ```bash
 docker compose up -d postgres redis
 ```
 
-Depois defina `DATABASE_URL` (por exemplo, `postgresql://planvision:planvision@127.0.0.1:5433/planvision`) e execute `npm run db:migrate`. Na primeira inicialização, o PlanVision verifica o banco administrativo `POSTGRES_ADMIN_DATABASE=postgres` e cria automaticamente o banco-alvo se ele não existir; o usuário PostgreSQL precisa ter a permissão `CREATEDB`. O servidor também inicializa o schema quando encontra um banco configurado.
+Depois execute `npm run db:migrate`. Na primeira inicialização, o PlanVision verifica o banco administrativo `POSTGRES_ADMIN_DATABASE=postgres` e cria automaticamente o banco-alvo se ele não existir; o usuário PostgreSQL precisa ter a permissão `CREATEDB`. O servidor também inicializa o schema quando encontra um banco configurado. Para preparar uma instalação real, consulte [`docs/DEPLOY_PRODUCTION.md`](docs/DEPLOY_PRODUCTION.md).
 
 As migrações também criam a biblioteca versionada de símbolos. Ela importa o catálogo inicial da IT4 uma vez; alterações feitas em `/admin.html` ficam no banco e são usadas em análises novas. Desativar um item o retira das próximas decisões sem apagar versões ou afetar análises já criadas.
 

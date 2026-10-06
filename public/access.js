@@ -64,15 +64,8 @@
     $("current-user").textContent = `${state.user.displayName} · @${state.user.username || "conta"}`;
     $("current-role").textContent = state.user.superadmin ? "Superadministrador" : canManageUsers() ? "Gestor de acesso" : "Usuário";
     $("session-expiry").textContent = state.expiresAt ? `Sessão até ${formatDate(state.expiresAt)}` : "";
-    $("library-link").hidden = !userHasPermission("library.read");
-    $("settings-link").hidden = !userHasPermission("admin.settings");
-    renderProfile();
     const canManage = canManageUsers();
     document.querySelectorAll("[data-access-management]").forEach((node) => { node.hidden = !canManage; });
-    $("profile-description").textContent = canManage
-      ? "Confira sua conta e as permissões que estão efetivas para você."
-      : "Confira sua conta e as permissões disponíveis para este perfil.";
-    if (!canManage) setNotice("Seu perfil não tem alçada para administrar usuários. Você ainda pode consultar sua conta e voltar às análises.");
   }
 
   function toast(message, isError = false) {
@@ -135,91 +128,12 @@
     return Boolean(state.user?.superadmin || state.user?.permissions.some((grant) => grant.permissionKey === permissionKey(permission) && grant.canDelegate));
   }
 
-  function userHasPermission(permission) {
-    if (state.user?.superadmin) return true;
-    const implications = {
-      "analyses.create": ["analyses.read_own"],
-      "analyses.review_own": ["analyses.read_own"],
-      "analyses.review_team": ["analyses.read_team"],
-      "analyses.review_all": ["analyses.read_all"],
-      "library.write": ["library.read"]
-    };
-    return Boolean(state.user?.permissions.some((grant) => grant.permissionKey === permission || implications[grant.permissionKey]?.includes(permission)));
-  }
-
   function canManageUsers() {
     if (state.user?.superadmin) return true;
     const hasAdminGrant = state.user?.permissions.some((grant) => grant.permissionKey === "admin.users");
     const canDelegateAdmin = mayDelegatePermission("admin.users");
     const hasDelegationAccess = state.user?.permissions.some((grant) => grant.permissionKey === "access.delegate");
     return Boolean(hasAdminGrant && canDelegateAdmin && hasDelegationAccess);
-  }
-
-  function permissionByKey(key) {
-    const labels = {
-      "analyses.create": "Criar análises",
-      "analyses.read_own": "Ver as próprias análises",
-      "analyses.read_team": "Ver análises da equipe",
-      "analyses.read_all": "Ver todas as análises",
-      "analyses.review_own": "Conferir as próprias análises",
-      "analyses.review_team": "Conferir análises da equipe",
-      "analyses.review_all": "Conferir todas as análises",
-      "library.read": "Consultar a biblioteca",
-      "library.write": "Editar a biblioteca",
-      "admin.settings": "Gerenciar configurações de IA",
-      "admin.users": "Gerenciar usuários da equipe",
-      "access.delegate": "Delegar permissões",
-      "learning.read": "Consultar dados de aprendizado"
-    };
-    return state.permissions.find((permission) => permissionKey(permission) === key) || { key, label: labels[key] || key, group: "" };
-  }
-
-  function renderProfile() {
-    const user = state.user;
-    if (!user) return;
-    const initials = user.displayName.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toLocaleUpperCase("pt-BR") || "PV";
-    $("profile-initials").textContent = initials;
-    $("profile-name").textContent = user.displayName;
-    if (document.activeElement !== $("profile-display-name")) $("profile-display-name").value = user.displayName;
-    $("profile-username").textContent = user.username ? `@${user.username}` : "Conta autenticada";
-    $("profile-manager").textContent = user.superadmin ? "Administração global" : user.managerUserId ? "Vinculado à hierarquia da equipe" : "Conta principal";
-
-    const directKeys = new Set(user.permissions.map((grant) => grant.permissionKey));
-    const implications = {
-      "analyses.create": ["analyses.read_own"],
-      "analyses.review_own": ["analyses.read_own"],
-      "analyses.review_team": ["analyses.read_team"],
-      "analyses.review_all": ["analyses.read_all"],
-      "library.write": ["library.read"]
-    };
-    const effectiveKeys = new Set(directKeys);
-    for (const key of directKeys) for (const implied of implications[key] || []) effectiveKeys.add(implied);
-    const grants = user.superadmin ? state.permissions : [...effectiveKeys].map(permissionByKey);
-    const target = $("my-permissions");
-    target.replaceChildren();
-    if (!grants.length) {
-      const empty = document.createElement("p");
-      empty.className = "empty-inline";
-      empty.textContent = "Nenhuma permissão específica foi concedida a esta conta.";
-      target.append(empty);
-      return;
-    }
-    for (const entry of grants) {
-      const key = permissionKey(entry);
-      const grant = user.permissions.find((candidate) => candidate.permissionKey === key);
-      const pill = document.createElement("span");
-      pill.className = "my-permission-pill";
-      pill.textContent = `${permissionLabel(entry)}${grant ? "" : " · incluído por outro acesso"}`;
-      if (grant?.canDelegate || user.superadmin) pill.title = "Este acesso pode ser delegado conforme a política de permissões";
-      target.append(pill);
-    }
-  }
-
-  function profileStatus(message, isError = false) {
-    const status = $("profile-settings-status");
-    status.textContent = message;
-    status.classList.toggle("error", isError);
-    status.hidden = !message;
   }
 
   function renderInitialPermissions() {
@@ -300,7 +214,6 @@
       row.append(title, description, badge);
       target.append(row);
     }
-    renderProfile();
     renderInitialPermissions();
   }
 
@@ -795,49 +708,6 @@
     state.user = null;
     state.expiresAt = null;
     showLogin("Sessão encerrada.");
-  });
-
-  $("profile-form").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const button = $("profile-save");
-    button.disabled = true;
-    profileStatus("Salvando seu nome…");
-    try {
-      const payload = await api("/api/v1/auth/profile", {
-        method: "PATCH",
-        body: JSON.stringify({ displayName: $("profile-display-name").value.trim() })
-      });
-      state.user = normalizeUser(payload.profile);
-      showAccess();
-      profileStatus("Nome atualizado e registrado no histórico de acesso.");
-    } catch (error) {
-      profileStatus(error.message || "Não foi possível atualizar seu perfil.", true);
-      if (error.status === 401) showLogin("Sua sessão expirou. Entre novamente.");
-    } finally { button.disabled = false; }
-  });
-
-  $("password-form").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const button = $("password-save");
-    const newPassword = $("password-new").value;
-    if (newPassword !== $("password-confirm").value) {
-      profileStatus("A confirmação da nova senha não confere.", true);
-      $("password-confirm").focus();
-      return;
-    }
-    button.disabled = true;
-    profileStatus("Atualizando sua senha…");
-    try {
-      await api("/api/v1/auth/password", {
-        method: "PUT",
-        body: JSON.stringify({ currentPassword: $("password-current").value, newPassword })
-      });
-      $("password-form").reset();
-      profileStatus("Senha atualizada. As outras sessões foram encerradas.");
-    } catch (error) {
-      profileStatus(error.message || "Não foi possível atualizar sua senha.", true);
-      if (error.status === 401) showLogin("A senha atual não confere ou sua sessão expirou.");
-    } finally { button.disabled = false; }
   });
 
   $("show-create").addEventListener("click", () => {

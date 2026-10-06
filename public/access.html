@@ -5,57 +5,30 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#102a43">
     <link rel="icon" href="data:,">
-    <title>Acessos — PlanVision</title>
+    <title>Usuários e permissões — PlanVision</title>
     <link rel="stylesheet" href="/access.css">
-    <script defer src="/access.js"></script>
+    <link rel="stylesheet" href="/account-menu.css?v=20261006-account-nav2">
+    <script defer src="/account-menu.js?v=20261006-account-nav2"></script>
+    <script defer src="/access.js?v=20261006-account-nav1"></script>
   </head>
   <body>
     <header class="topbar">
-      <a class="brand" href="/" aria-label="PlanVision início"><span class="brand-mark">⌁</span><span><strong>PlanVision</strong><small>Gestão de acesso</small></span></a>
-      <nav class="top-actions" aria-label="Navegação administrativa">
-        <a id="library-link" href="/admin.html" hidden>Biblioteca</a>
-        <a id="settings-link" href="/settings.html" hidden>Configurações de IA</a>
-        <a href="/app">← Voltar à análise</a>
-        <button id="logout-button" type="button" hidden>Sair da sessão</button>
-      </nav>
+      <a class="brand" href="/app" aria-label="PlanVision início"><span class="brand-mark">⌁</span><span><strong>PlanVision</strong><small>Usuários e permissões</small></span></a>
+      <nav class="top-actions account-menu-root" data-account-menu aria-label="Menu da conta" hidden></nav>
     </header>
 
     <main class="page-shell">
       <p id="session-loading" class="session-loading" role="status">Verificando sua sessão…</p>
       <section id="access-view" hidden>
         <div class="page-heading">
-          <div><p class="eyebrow">SESSÃO ADMINISTRATIVA</p><h1>Usuários e permissões</h1><p>Crie contas na sua hierarquia e delegue apenas os acessos autorizados. Cada alteração fica registrada.</p></div>
+          <div><p class="eyebrow">ADMINISTRAÇÃO</p><h1>Usuários e permissões</h1><p>Crie contas na sua hierarquia e delegue apenas os acessos autorizados. Cada alteração fica registrada.</p></div>
           <div class="signed-in"><span id="current-user"></span><span id="current-role" class="role-pill"></span><span id="session-expiry" class="session-expiry"></span></div>
         </div>
 
         <div id="page-error" class="notice error-notice" role="alert" hidden></div>
         <div id="page-status" class="notice success-notice" role="status" hidden></div>
 
-        <section class="panel profile-panel" aria-labelledby="profile-heading">
-          <div class="profile-summary">
-            <div class="profile-avatar" id="profile-initials" aria-hidden="true">PV</div>
-            <div class="profile-identity"><p class="eyebrow">MINHA CONTA</p><h2 id="profile-heading">Perfil e acessos</h2><p id="profile-description" class="panel-intro"></p></div>
-          </div>
-          <div class="profile-facts"><div><span>Nome</span><strong id="profile-name"></strong></div><div><span>Usuário</span><strong id="profile-username"></strong></div><div><span>Hierarquia</span><strong id="profile-manager"></strong></div></div>
-          <div class="profile-settings-grid">
-            <form id="profile-form" class="profile-settings-form">
-              <h3>Dados do perfil</h3>
-              <label for="profile-display-name">Nome de exibição<input id="profile-display-name" maxlength="120" autocomplete="name" required></label>
-              <button id="profile-save" class="quiet-button" type="submit">Salvar nome</button>
-            </form>
-            <form id="password-form" class="profile-settings-form">
-              <h3>Alterar senha</h3>
-              <label for="password-current">Senha atual<input id="password-current" type="password" maxlength="200" autocomplete="current-password" required></label>
-              <label for="password-new">Nova senha<input id="password-new" type="password" minlength="12" maxlength="200" autocomplete="new-password" required><small>Use pelo menos 12 caracteres. As outras sessões serão encerradas.</small></label>
-              <label for="password-confirm">Confirmar nova senha<input id="password-confirm" type="password" minlength="12" maxlength="200" autocomplete="new-password" required></label>
-              <button id="password-save" class="quiet-button" type="submit">Atualizar senha</button>
-            </form>
-          </div>
-          <p id="profile-settings-status" class="profile-settings-status" role="status" hidden></p>
-          <div class="profile-permissions"><div><h3>Acessos efetivos</h3><p class="panel-intro">Inclui permissões herdadas por este perfil.</p></div><div id="my-permissions" class="my-permissions"></div></div>
-        </section>
-
-        <div class="access-layout" data-access-management hidden>
+        <div id="access-management" class="access-layout" data-access-management hidden>
           <section class="panel users-panel" aria-labelledby="users-heading">
             <div class="panel-heading">
               <div><p class="eyebrow">CONTAS DA SUA HIERARQUIA</p><h2 id="users-heading">Usuários subordinados <span id="user-count" class="count-badge">0</span></h2></div>

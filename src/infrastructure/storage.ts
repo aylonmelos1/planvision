@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { appendFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 export class Storage {
@@ -36,6 +36,10 @@ export class Storage {
     const destination = path.join(dir, "original.pdf");
     await writeFile(destination, contents, { flag: "wx" });
     return destination;
+  }
+
+  async deleteJobDir(analysisId: string): Promise<void> {
+    await rm(this.jobDir(analysisId), { recursive: true, force: true });
   }
 
   async writeJson(analysisId: string, filename: string, value: unknown): Promise<string> {

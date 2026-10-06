@@ -89,6 +89,7 @@ function dossierSnapshot(snapshot: ReviewSnapshot): ReviewSnapshot {
 
 export class MemoryRepository implements AnalysisRepository {
   private readonly analyses = new Map<string, MemoryAnalysis>();
+  private readonly pendingAnalysisStorageCleanup = new Set<string>();
   private readonly catalog: Catalog;
   private historySequence = 0;
   private dossierSequence = 0;
@@ -212,6 +213,32 @@ export class MemoryRepository implements AnalysisRepository {
     return this.require(id);
   }
 
+  async updateAnalysisName(id: string, name: string, actorUserId?: string): Promise<AnalysisRecord> {
+    const state = this.requireState(id);
+    const previousName = state.record.name;
+    state.record.name = name;
+    state.record.updatedAt = now();
+    this.appendDossierEvent(state, "analysis_metadata_updated", { field: "name", previousValue: previousName, value: name }, actorUserId);
+    return this.require(id);
+  }
+
+  async deleteAnalysis(id: string): Promise<void> {
+    const state = this.requireState(id);
+    if (["queued", "inspecting", "detecting", "validating"].includes(state.record.status)) {
+      throw new PlanvisionError("ANALYSIS_IN_PROGRESS", "Uma análise em andamento não pode ser excluída", 409);
+    }
+    this.analyses.delete(id);
+    this.pendingAnalysisStorageCleanup.add(id);
+  }
+
+  async listPendingAnalysisStorageCleanup(): Promise<string[]> {
+    return [...this.pendingAnalysisStorageCleanup];
+  }
+
+  async completeAnalysisStorageCleanup(id: string): Promise<void> {
+    this.pendingAnalysisStorageCleanup.delete(id);
+  }
+
   async requestAnalysisRetry(id: string, actorUserId?: string): Promise<AnalysisRecord> {
     const state = this.requireState(id);
     if (state.record.status !== "failed") {
@@ -242,25 +269,31 @@ export class MemoryRepository implements AnalysisRepository {
     return this.require(id);
   }
 
-  async listAnalyses(options: { ownerUserId?: string; ownerUserIds?: string[]; limit?: number; offset?: number } = {}): Promise<AnalysisRecord[]> {
+  async listAnalyses(options: { ownerUserId?: string; ownerUserIds?: string[]; limit?: number; offset?: number; search?: string; status?: AnalysisRecord["status"] } = {}): Promise<AnalysisRecord[]> {
     const limit = Math.max(1, Math.min(200, Math.floor(options.limit || 50)));
     const offset = Math.max(0, Math.floor(options.offset || 0));
+    const search = options.search?.trim().toLocaleLowerCase("pt-BR");
     return [...this.analyses.values()]
       .map((state) => state.record)
       .filter((analysis) => options.ownerUserId === undefined || analysis.ownerUserId === options.ownerUserId)
       .filter((analysis) => options.ownerUserIds === undefined || Boolean(analysis.ownerUserId && options.ownerUserIds.includes(analysis.ownerUserId)))
+      .filter((analysis) => !options.status || analysis.status === options.status)
+      .filter((analysis) => !search || `${analysis.name}\n${analysis.originalFilename}`.toLocaleLowerCase("pt-BR").includes(search))
       .sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id))
       .slice(offset, offset + limit)
       .map((record) => this.require(record.id));
   }
 
-  async listAnalysesPage(options: { ownerUserId?: string; ownerUserIds?: string[]; limit?: number; offset?: number; cursor?: { id: string } } = {}): Promise<{ analyses: AnalysisRecord[]; hasMore: boolean; nextCursor?: { id: string } }> {
+  async listAnalysesPage(options: { ownerUserId?: string; ownerUserIds?: string[]; limit?: number; offset?: number; cursor?: { id: string }; search?: string; status?: AnalysisRecord["status"] } = {}): Promise<{ analyses: AnalysisRecord[]; hasMore: boolean; nextCursor?: { id: string } }> {
     const limit = Math.max(1, Math.min(200, Math.floor(options.limit || 50)));
     const offset = Math.max(0, Math.floor(options.offset || 0));
+    const search = options.search?.trim().toLocaleLowerCase("pt-BR");
     const sorted = [...this.analyses.values()]
       .map((state) => state.record)
       .filter((analysis) => options.ownerUserId === undefined || analysis.ownerUserId === options.ownerUserId)
       .filter((analysis) => options.ownerUserIds === undefined || Boolean(analysis.ownerUserId && options.ownerUserIds.includes(analysis.ownerUserId)))
+      .filter((analysis) => !options.status || analysis.status === options.status)
+      .filter((analysis) => !search || `${analysis.name}\n${analysis.originalFilename}`.toLocaleLowerCase("pt-BR").includes(search))
       .sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id));
     const cursorIndex = options.cursor ? sorted.findIndex((analysis) => analysis.id === options.cursor?.id) : -1;
     const eligible = options.cursor ? (cursorIndex >= 0 ? sorted.slice(cursorIndex + 1) : []) : sorted;
@@ -275,11 +308,14 @@ export class MemoryRepository implements AnalysisRepository {
     };
   }
 
-  async countAnalyses(options: { ownerUserId?: string; ownerUserIds?: string[] } = {}): Promise<number> {
+  async countAnalyses(options: { ownerUserId?: string; ownerUserIds?: string[]; search?: string; status?: AnalysisRecord["status"] } = {}): Promise<number> {
+    const search = options.search?.trim().toLocaleLowerCase("pt-BR");
     return [...this.analyses.values()]
       .map((state) => state.record)
       .filter((analysis) => options.ownerUserId === undefined || analysis.ownerUserId === options.ownerUserId)
       .filter((analysis) => options.ownerUserIds === undefined || Boolean(analysis.ownerUserId && options.ownerUserIds.includes(analysis.ownerUserId)))
+      .filter((analysis) => !options.status || analysis.status === options.status)
+      .filter((analysis) => !search || `${analysis.name}\n${analysis.originalFilename}`.toLocaleLowerCase("pt-BR").includes(search))
       .length;
   }
 

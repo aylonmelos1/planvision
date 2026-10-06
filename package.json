@@ -7,6 +7,7 @@
     "dev": "tsx watch src/runtime/server.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/src/runtime/server.js",
+    "start:worker": "node dist/src/runtime/worker.js",
     "worker": "tsx src/runtime/worker.ts",
     "admin:recover": "tsx src/runtime/recover-superadmin.ts",
     "mcp": "tsx src/runtime/mcp-server.ts",

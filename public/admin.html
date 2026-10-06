@@ -7,12 +7,14 @@
     <link rel="icon" href="data:,">
     <title>Biblioteca de símbolos — PlanVision</title>
     <link rel="stylesheet" href="/admin.css">
-    <script defer src="/admin.js"></script>
+    <link rel="stylesheet" href="/account-menu.css?v=20261006-account-nav2">
+    <script defer src="/account-menu.js?v=20261006-account-nav2"></script>
+    <script defer src="/admin.js?v=20261006-account-nav1"></script>
   </head>
   <body>
     <header class="topbar">
       <a class="brand" href="/" aria-label="PlanVision início"><span class="brand-mark">⌁</span><span><strong>PlanVision</strong><small>Biblioteca de símbolos</small></span></a>
-      <div class="top-actions"><a href="/access.html">Usuários</a><a href="/settings.html">Configurações</a><a href="/app">← Voltar à análise</a><button id="logout-button" type="button" hidden>Sair da sessão</button></div>
+      <nav class="top-actions account-menu-root" data-account-menu aria-label="Menu da conta" hidden></nav>
     </header>
 
     <main class="page-shell">

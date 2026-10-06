@@ -1,0 +1,20 @@
+.account-menu-root { position:relative; z-index:30; }
+.account-menu-root .account-menu-trigger { display:inline-flex; width:44px; height:44px; align-items:center; justify-content:center; padding:0; border:1px solid #ffffff45; border-radius:50%; background:#ffffff0a; color:#e8f2f7; cursor:pointer; transition:background .18s ease,border-color .18s ease,transform .18s ease,box-shadow .18s ease; }
+.account-menu-trigger:hover { border-color:#7ee2d2; background:#ffffff16; transform:translateY(-1px); }
+.account-menu-trigger:focus-visible,.account-menu-panel a:focus-visible,.account-menu-logout:focus-visible { outline:3px solid #7ee2d288; outline-offset:2px; }
+.account-menu-trigger:focus-visible { outline:none; box-shadow:0 0 0 3px #7ee2d288; }
+.account-menu-trigger svg { width:23px; height:23px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.account-menu-panel { position:absolute; top:calc(100% + 10px); right:0; width:min(300px,calc(100vw - 24px)); padding:9px; border:1px solid #d6e1e9; border-radius:14px; background:#fff; box-shadow:0 18px 48px #102a4333; color:#102a43; animation:account-menu-enter .16s ease-out; }
+.account-menu-panel[hidden] { display:none!important; }
+.account-menu-identity { display:grid; gap:3px; padding:12px 11px 13px; border-bottom:1px solid #e8eef3; }
+.account-menu-identity strong { overflow:hidden; color:#102a43; font-size:13px; text-overflow:ellipsis; white-space:nowrap; }
+.account-menu-identity span { overflow:hidden; color:#71869b; font-size:11px; text-overflow:ellipsis; white-space:nowrap; }
+.account-menu-links { display:grid; gap:3px; padding:8px 0; }
+.account-menu-links a,.account-menu-panel .account-menu-logout { display:flex; min-height:40px; align-items:center; padding:0 11px; border:0; border-radius:8px; background:transparent; color:#29445c; font:inherit; font-size:12px; font-weight:600; line-height:1.35; text-align:left; text-decoration:none; cursor:pointer; transition:background .15s ease,color .15s ease; }
+.account-menu-links a:hover,.account-menu-links a[aria-current="page"] { background:#edf8f6; color:#087f73; }
+.account-menu-panel .account-menu-logout { width:100%; border-top:1px solid #e8eef3; border-radius:0 0 8px 8px; color:#a33b35; }
+.account-menu-logout:hover { background:#fff3f2; color:#8c2925; }
+.account-menu-links a[hidden] { display:none!important; }
+.account-menu-root[hidden] { display:none!important; }
+@keyframes account-menu-enter { from { opacity:0; transform:translateY(-5px) scale(.985); } to { opacity:1; transform:translateY(0) scale(1); } }
+@media(prefers-reduced-motion:reduce) { .account-menu-panel,.account-menu-trigger { animation:none; transition:none; } }
