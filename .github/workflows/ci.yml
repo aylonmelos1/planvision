@@ -1,0 +1,184 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: planvision-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify-and-publish:
+    name: Build, tests e imagem OCI
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: planvision_test
+          POSTGRES_USER: planvision_test
+          POSTGRES_PASSWORD: planvision_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U planvision_test -d planvision_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    env:
+      PLANVISION_TEST_DATABASE_URL: postgresql://planvision_test:planvision_test_password@localhost:5432/planvision_test
+    outputs:
+      image: ${{ steps.image.outputs.image }}
+      tag: ${{ steps.image.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Auditar dependências de produção
+        run: npm audit --omit=dev --audit-level=moderate
+
+      - name: Compilar
+        run: npm run build
+
+      - name: Executar testes
+        run: npm test -- --testTimeout=15000
+
+      - name: Identificar imagem
+        id: image
+        shell: bash
+        run: |
+          image="ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          tag="sha-${GITHUB_SHA}"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Autenticar no GitHub Container Registry
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master')
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Construir imagem de produção
+        env:
+          IMAGE_NAME: ${{ steps.image.outputs.image }}
+          IMAGE_TAG: ${{ steps.image.outputs.tag }}
+        run: docker build --pull --progress=plain --tag "$IMAGE_NAME:$IMAGE_TAG" .
+
+      - name: Publicar imagem imutável
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master')
+        env:
+          IMAGE_NAME: ${{ steps.image.outputs.image }}
+          IMAGE_TAG: ${{ steps.image.outputs.tag }}
+        run: |
+          docker push "$IMAGE_NAME:$IMAGE_TAG"
+
+      - name: Encerrar sessão do registry
+        if: always() && ((github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'))
+        run: docker logout ghcr.io >/dev/null 2>&1 || true
+
+  deploy:
+    name: Publicar na VPS
+    needs: verify-and-publish
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master')
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment: production
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Conferir secrets de publicação
+        id: preflight
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          PLANVISION_ENV_FILE: ${{ secrets.PLANVISION_ENV_FILE }}
+        shell: bash
+        run: |
+          missing=()
+          for name in VPS_HOST VPS_USER VPS_SSH_KEY VPS_KNOWN_HOSTS PLANVISION_ENV_FILE; do
+            if [[ -z "${!name:-}" ]]; then missing+=("$name"); fi
+          done
+
+          if ((${#missing[@]})); then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Publicação ignorada::Cadastre os secrets do ambiente production: ${missing[*]}. O CI e a imagem foram concluídos; o deploy será habilitado quando eles existirem."
+            exit 0
+          fi
+
+          required_env_keys=(POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD DATABASE_URL AUTH_CHALLENGE_SECRET SETTINGS_ENCRYPTION_KEY ADMIN_PASSWORD ADMIN_EMAIL SMTP_HOST SMTP_PORT SMTP_FROM_EMAIL)
+          for key in "${required_env_keys[@]}"; do
+            if ! printf '%s\n' "$PLANVISION_ENV_FILE" | grep -Eq "^${key}="; then
+              echo "::error title=Arquivo de ambiente inválido::PLANVISION_ENV_FILE não contém a variável obrigatória ${key}."
+              exit 1
+            fi
+          done
+
+          if printf '%s\n' "$PLANVISION_ENV_FILE" | grep -Eiq 'REPLACE_WITH|replace-me|example\.(com|net|test)|smtp\.example'; then
+            echo "::error title=Arquivo de ambiente incompleto::PLANVISION_ENV_FILE ainda contém valores ilustrativos do modelo."
+            exit 1
+          fi
+
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Enviar release e atualizar serviços
+        if: steps.preflight.outputs.ready == 'true'
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_PORT: ${{ vars.VPS_PORT || '22' }}
+          PLANVISION_ENV_FILE: ${{ secrets.PLANVISION_ENV_FILE }}
+          GHCR_TOKEN: ${{ github.token }}
+          IMAGE_NAME: ${{ needs.verify-and-publish.outputs.image }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$IMAGE_NAME" =~ ^ghcr\.io/[a-z0-9_.-]+/[a-z0-9_.-]+$ ]]
+          [[ "$GITHUB_ACTOR" =~ ^[A-Za-z0-9-]+$ ]]
+          [[ "$VPS_PORT" =~ ^[0-9]{1,5}$ ]]
+
+          install -m 700 -d "$HOME/.ssh"
+          printf '%s\n' "$VPS_SSH_KEY" > "$HOME/.ssh/planvision_deploy"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/planvision_deploy" "$HOME/.ssh/known_hosts"
+
+          ssh_args=(-p "$VPS_PORT" -i "$HOME/.ssh/planvision_deploy" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=120)
+          destination="$VPS_USER@$VPS_HOST"
+          release_dir="$HOME/planvision/releases/$GITHUB_SHA"
+
+          ssh "${ssh_args[@]}" "$destination" "mkdir -p \"\$HOME/planvision/releases/$GITHUB_SHA\" \"\$HOME/planvision/shared\""
+
+          printf '%s\n' "$PLANVISION_ENV_FILE" | ssh "${ssh_args[@]}" "$destination" 'umask 077 && mkdir -p "$HOME/planvision/shared" && cat > "$HOME/planvision/shared/.env.production.tmp" && chmod 600 "$HOME/planvision/shared/.env.production.tmp" && mv "$HOME/planvision/shared/.env.production.tmp" "$HOME/planvision/shared/.env.production"'
+
+          git archive --format=tar "$GITHUB_SHA" | ssh "${ssh_args[@]}" "$destination" "tar -xf - -C \"\$HOME/planvision/releases/$GITHUB_SHA\""
+
+          printf '%s\n' "$GHCR_TOKEN" | ssh "${ssh_args[@]}" "$destination" "bash \"\$HOME/planvision/releases/$GITHUB_SHA/deploy/remote-compose-deploy.sh\" '$GITHUB_SHA' '$IMAGE_NAME' '$GITHUB_ACTOR'"
