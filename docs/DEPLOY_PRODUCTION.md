@@ -1,48 +1,47 @@
 # Publicação em produção
 
-Este guia descreve a implantação na VPS usada pelo `calc-risco`. O workflow [`ci.yml`](../.github/workflows/ci.yml) valida o commit, constrói uma imagem OCI, publica uma tag imutável no GitHub Container Registry e, no `master`, atualiza a stack por SSH. A stack está em [`compose.production.yml`](../compose.production.yml).
+O PlanVision é executado na VPS pelo PM2. O arquivo [`ecosystem.config.cjs`](../ecosystem.config.cjs) declara o processo `PlanVision`; o workflow [`ci.yml`](../.github/workflows/ci.yml) usa esse arquivo para iniciar ou recarregar o processo existente depois de validar cada release.
 
-A automação instala API, worker, PostgreSQL e Redis em `~/planvision`, preserva dados em volumes nomeados e publica a API somente em `127.0.0.1:3100` por padrão. Configure o proxy HTTPS já existente na VPS para encaminhar o domínio do PlanVision a esse endereço. A automação não altera DNS, proxy/TLS, firewall, backups ou monitoramento.
+O deploy não cria containers nem bancos. Ele mantém o `.env` em `~/planvision/.env` e os arquivos persistentes em `~/planvision/data`, cria uma pasta de código independente por release e faz esses dois caminhos apontarem para os dados que já existem. PostgreSQL, Redis, proxy HTTPS, DNS, firewall e backups continuam sob a configuração atual da VPS.
 
-Se os secrets do ambiente GitHub `production` ainda não estiverem cadastrados, CI e publicação da imagem continuam, e o job de deploy é ignorado. Depois de cadastrá-los, execute **Actions → CI/CD → Run workflow** no `master`; os próximos pushes aprovados ao `master` farão deploy automaticamente.
+## O que precisa existir na VPS
 
-## Requisitos no servidor
+- PM2 instalado na conta de `VPS_USER` e o processo atual chamado `PlanVision`.
+- NVM em `~/.nvm`, para instalar/selecionar a versão indicada em `.nvmrc` (`22.23.2`).
+- `~/planvision/.env` com a configuração de produção atual.
+- `~/planvision/data` com os arquivos persistentes existentes.
+- Espaço em disco para releases e dependências Node. Releases anteriores são mantidas para rollback.
 
-- Docker Engine e Docker Compose v2 instalados.
-- Um usuário SSH com acesso ao Docker e ao seu diretório pessoal. O acesso ao socket Docker equivale a privilégio administrativo no host; limite a chave e a conta usadas pelo workflow.
-- Acesso de saída ao GitHub Container Registry (`ghcr.io`) e aos registries das imagens Postgres/Redis.
-- Proxy HTTPS existente apontado para a porta local configurada em `PLANVISION_HTTP_PORT` (padrão `3100`). O workflow não abre portas públicas.
-- Espaço para imagens/releases e volumes persistentes de banco, Redis e arquivos.
+O workflow exige os três secrets do ambiente GitHub `production`:
 
-## Configuração do GitHub Actions
+- `VPS_HOST`: IP ou nome DNS da VPS.
+- `VPS_USER`: usuário SSH da VPS.
+- `VPS_SSH_KEY`: chave privada OpenSSH sem passphrase, autorizada para esse usuário.
 
-Crie o ambiente `production` em **Settings → Environments** e cadastre estes três secrets nesse ambiente:
+A porta é opcional: crie a variável `VPS_PORT` no ambiente `production`; sem ela, o workflow usa `22`. A chave pública do servidor já está fixada em [`deploy/production_known_hosts`](../deploy/production_known_hosts), então não é preciso criar um secret para `known_hosts`. O workflow valida a chave privada antes de abrir uma conexão e falha claramente se algum dado estiver ausente ou inválido.
 
-- `VPS_HOST`: endereço IP ou DNS acessível pelo runner do GitHub.
-- `VPS_USER`: usuário SSH do servidor.
-- `VPS_SSH_KEY`: chave privada dedicada para o deploy.
+## Etapas do workflow
 
-A chave pública da VPS fica fixada em [`production_known_hosts`](../deploy/production_known_hosts), no repositório. Ela não é secreta; o workflow mantém a verificação estrita da identidade do servidor. Se o IP ou a chave SSH da VPS mudar, atualize essa entrada somente depois de confirmar a nova impressão digital por um canal confiável. Para uma porta diferente de `22`, inclua também a entrada no formato `[host]:porta`.
+1. Pull requests e pushes executam `npm ci`, auditoria de dependências, compilação, testes com PostgreSQL temporário e validação do ecosystem/deploy.
+2. Em push para `master` ou execução manual no `master`, o workflow arquiva o commit aprovado e transfere-o por SSH para `~/planvision/releases/<commit>-<run>-<tentativa>`.
+3. Na nova pasta, o servidor liga `data` e `.env` aos caminhos persistentes; se `~/planvision/.venv` existir, também liga esse ambiente Python para preservar caminhos relativos como `./.venv/bin/python`. Em seguida instala dependências Node, compila e remove dependências de desenvolvimento.
+4. O script carrega o ecosystem com `pm2 startOrReload ... --env production --update-env`. O nome do processo é sempre `PlanVision`; nenhum outro processo PM2 é alterado.
+5. O deploy espera `/readyz`, salva a lista do PM2 e registra qual release está ativa. Em caso de falha, tenta recarregar a release anterior. Na primeira migração, pode retornar à instalação PM2 legada que já existia na pasta `~/planvision`.
 
-Opcionalmente, defina `VPS_PORT` como uma variável do ambiente; o padrão é `22`. O `GITHUB_TOKEN` do próprio workflow publica e baixa a imagem privada, então não é preciso criar um token separado do GHCR.
+O processo atual usa o worker embutido (`RUN_EMBEDDED_WORKER=true` no `.env`), portanto continua sendo um processo PM2 único. O `kill_timeout` de 31 minutos permite que o encerramento aguarde uma análise ativa. Não altere esse modo para API e worker separados sem planejar a migração da fila e a operação dos processos.
 
-O arquivo `~/planvision/shared/.env.production` é configurado uma vez diretamente na VPS a partir do modelo [`production.env.example`](../deploy/production.env.example), com valores reais, propriedade de `VPS_USER` e permissão `0600`. Ele permanece no servidor entre releases e não entra no Git nem na imagem. O deploy verifica se ele existe; para mudar configurações, edite o arquivo na VPS e execute **Run workflow** para atualizar API e worker.
+Para rollback manual, use o diretório da release anterior e salve a lista PM2:
 
-## Como ocorre o deploy
+```bash
+cd ~/planvision
+pm2 startOrReload "releases/<release-id-anterior>/ecosystem.config.cjs" --env production --update-env
+pm2 save
+```
 
-1. Em pull requests para `master`, o workflow instala dependências, audita pacotes de produção, compila, roda testes com um PostgreSQL de teste e constrói a imagem. Não publica nem acessa a VPS.
-2. Em push para `master`, após os mesmos gates, publica `ghcr.io/<owner>/planvision:sha-<commit>`.
-3. Com os secrets configurados, transfere os arquivos do commit para `~/planvision/releases/<commit>`, usa o `.env.production` já provisionado na VPS, baixa a imagem exata do commit e inicia API e worker na mesma versão.
-4. O deploy espera a API ficar saudável em `/readyz`. Se falhar, o job informa erro para diagnóstico e mantém volumes e releases anteriores; ele não tenta rollback automático de schema.
+Não remova nem substitua `~/planvision/.env` ou `~/planvision/data`. Os caminhos de banco e Redis no `.env` continuam sendo os que o serviço já usa. Migrações são executadas pelo próprio servidor ao iniciar; avalie compatibilidade do schema antes de fazer rollback de código após uma migração.
 
-O worker tem um prazo de parada de 31 minutos para concluir uma análise ativa antes de ser substituído. Não remova nem renomeie os volumes `planvision-production-postgres`, `planvision-production-redis` e `planvision-production-storage`: contêm dados persistentes. Releases anteriores também ficam no host para inspeção e rollback deliberado após avaliar compatibilidade das migrações.
+## Limite operacional conhecido
 
-## Verificações antes de abrir acesso
+O deploy PM2 mantém o runtime Node e a topologia que já existem, mas não instala pacotes de sistema nem prepara o ambiente Python. Na inspeção da VPS em 07/10/2026, o `.env` indicava `./.venv/bin/python`, essa instalação não existia, e também faltavam dependências locais do leitor de PDF (Poppler, Tesseract e módulos Python usados pela análise). O deploy agora emite um aviso se o ambiente Python persistente não existir, sem trocar silenciosamente para outro interpretador. Assim, `/readyz` confirma que API, banco e fila estão acessíveis; ele não comprova que a leitura/análise de PDF está operacional. Antes de considerar a análise validada em produção, provisionar Python 3.11 com `python_worker/requirements.txt`, `poppler-utils`, `tesseract-ocr` e `tesseract-ocr-por`, e executar uma análise canário com uma planta conhecida.
 
-1. Faça backup de banco e arquivos e valide restauração antes da primeira publicação.
-2. Valide o staging local: copie `deploy/staging.env.example` para `.env.staging`, substitua os valores e execute `docker compose --env-file .env.staging -f compose.staging.yml up --build -d`. A API fica em `http://127.0.0.1:3000`, a caixa de e-mail de teste em `http://127.0.0.1:8025`. Esse stack usa Mailpit e começa com Muse/Jev desligados.
-3. Em staging isolado, valide login por e-mail, criação e gestão de usuários, permissões, TOTP, histórico, edição/exclusão de análises, reprocessamento, memorial e relatórios.
-4. Analise plantas de referência com inventário humano; compare candidatos, itens, áreas e quantidades, incluindo falsos positivos e itens ausentes. A conferência humana e a aprovação continuam obrigatórias antes de liberar relatórios.
-5. Depois do primeiro deploy, confirme proxy/TLS, entrega real de e-mails, fila, conclusão de jobs, relatórios, monitoramento e restauração dos backups no destino.
-
-Um workflow verde comprova os gates de código e a prontidão básica da stack, não a acurácia da análise nem os controles operacionais do servidor. A acurácia ainda depende de benchmark independente por classe e tipo de prancha. O MCP atual é local por stdio e herda os privilégios do processo; não o exponha como endpoint remoto multiusuário.
+O staging local segue em containers e pode ser iniciado com [`compose.staging.yml`](../compose.staging.yml) e [`deploy/staging.env.example`](../deploy/staging.env.example). Isso não representa a topologia de produção.

@@ -86,6 +86,7 @@
     if (has(principal, grants, "admin.settings")) links.push(["/settings.html", "Configurações do sistema"]);
 
     const container = root.querySelector(".account-menu-links");
+    container.replaceChildren();
     for (const [href, label] of links) {
       const link = document.createElement("a");
       link.href = href;
@@ -97,27 +98,69 @@
   function markCurrentPage() {
     const path = window.location.pathname.replace(/\/+$/, "") || "/app";
     for (const link of root.querySelectorAll(".account-menu-links a")) {
+      link.removeAttribute("aria-current");
       const target = new URL(link.href).pathname.replace(/\/+$/, "") || "/app";
       if (target === path || (target === "/app" && path.startsWith("/app/"))) link.setAttribute("aria-current", "page");
     }
   }
 
-  void fetch("/api/v1/auth/session/check", {
-    method: "POST",
-    credentials: "same-origin",
-    cache: "no-store",
-    headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "Pragma": "no-cache" },
-    body: "{}"
-  }).then(async (response) => {
-    if (!response.ok) return;
-    const payload = await response.json();
-    const principal = payload.principal;
-    if (!payload.authenticated || !principal) return;
+  function applyPrincipal(principal) {
+    if (!principal) {
+      root.hidden = true;
+      root.querySelector(".account-menu-links").replaceChildren();
+      return;
+    }
     const grants = grantsOf(principal);
     renderLinks(principal, grants);
     root.querySelector("[data-account-name]").textContent = principal.displayName || principal.username || "Conta PlanVision";
     root.querySelector("[data-account-username]").textContent = principal.email || (principal.username ? `@${principal.username}` : "Sessão autenticada");
     root.hidden = false;
     markCurrentPage();
-  }).catch(() => undefined);
+  }
+
+  let sessionRequest;
+  async function refreshSession() {
+    if (sessionRequest) return sessionRequest;
+    sessionRequest = (async () => {
+      try {
+        const response = await fetch("/api/v1/auth/session/check", {
+          method: "POST",
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: { "Content-Type": "application/json", "Cache-Control": "no-cache", "Pragma": "no-cache" },
+          body: "{}"
+        });
+        if (!response.ok) {
+          applyPrincipal(null);
+          return null;
+        }
+        const payload = await response.json();
+        if (!payload.authenticated || !payload.principal) {
+          applyPrincipal(null);
+          return null;
+        }
+        applyPrincipal(payload.principal);
+        return payload;
+      } catch {
+        applyPrincipal(null);
+        return null;
+      } finally {
+        sessionRequest = undefined;
+      }
+    })();
+    return sessionRequest;
+  }
+
+  window.planVisionAuthSession = {
+    refresh: refreshSession,
+    updatePrincipal: applyPrincipal
+  };
+
+  void refreshSession();
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) void refreshSession();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) void refreshSession();
+  });
 })();

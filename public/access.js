@@ -7,7 +7,9 @@
   async function api(url, options = {}) {
     const headers = new Headers(options.headers || {});
     if (options.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
-    const response = await fetch(url, { ...options, headers, credentials: "same-origin" });
+    headers.set("Cache-Control", "no-cache");
+    headers.set("Pragma", "no-cache");
+    const response = await fetch(url, { ...options, headers, credentials: "same-origin", cache: "no-store" });
     const contentType = response.headers.get("content-type") || "";
     const payload = contentType.includes("application/json") ? await response.json() : {};
     if (!response.ok) {
@@ -546,9 +548,11 @@
   }
 
   async function loadUsers() {
+    const actorId = state.user?.id;
     $("users-loading").hidden = false;
     try {
-      const payload = await api("/api/v1/admin/access/users");
+      const payload = await api("/api/v1/admin/access/users/query", { method: "POST", body: "{}" });
+      if (state.user?.id !== actorId) return;
       const list = unwrap(payload, ["users", "items", "subordinates"]);
       state.users = (Array.isArray(list) ? list : []).map(normalizeUser).filter((user) => user.id !== state.user?.id);
       renderUsers();
@@ -563,9 +567,11 @@
       renderRegistrationQueue();
       return;
     }
+    const actorId = state.user.id;
     $("registrations-loading").hidden = false;
     try {
-      const payload = await api("/api/v1/admin/access/registrations/pending");
+      const payload = await api("/api/v1/admin/access/registrations/pending", { method: "POST", body: "{}" });
+      if (state.user?.id !== actorId) return;
       const list = unwrap(payload, ["registrations", "users", "items"]);
       state.pendingRegistrations = (Array.isArray(list) ? list : []).map(normalizeUser);
       renderRegistrationQueue();
@@ -583,9 +589,11 @@
   }
 
   async function loadAudit() {
+    const actorId = state.user?.id;
     $("audit-loading").hidden = false;
     try {
-      const payload = await api("/api/v1/admin/access/audit");
+      const payload = await api("/api/v1/admin/access/audit", { method: "POST", body: "{}" });
+      if (state.user?.id !== actorId) return;
       const list = unwrap(payload, ["events", "audit", "items"]);
       state.audit = Array.isArray(list) ? list.slice(0, 100) : [];
       renderAudit();
@@ -595,6 +603,7 @@
   }
 
   async function refreshAll() {
+    const actorId = state.user?.id;
     if (!canManageUsers()) {
       setNotice("Seu perfil não tem alçada para administrar usuários. Você ainda pode consultar sua conta e voltar às análises.");
       return;
@@ -607,6 +616,7 @@
     ];
     if (state.user?.superadmin) tasks.push({ label: "cadastros pendentes", load: loadPendingRegistrations });
     const results = await Promise.allSettled(tasks.map(({ load }) => load()));
+    if (state.user?.id !== actorId) return;
     renderRegistrationQueue();
     const failures = results.flatMap((result, index) => result.status === "rejected"
       ? [{ label: tasks[index].label, error: result.reason }]
@@ -700,10 +710,19 @@
 
   async function checkSession() {
     try {
-      const payload = await api("/api/v1/auth/session");
+      const payload = await window.planVisionAuthSession?.refresh();
       if (payload?.authenticated === false) return showLogin();
       if (!payload?.principal) return showLogin("A gestão de usuários requer uma conta individual vinculada ao banco de dados.");
-      state.user = normalizeUser(payload.principal);
+      const user = normalizeUser(payload.principal);
+      if (state.user && state.user.id !== user.id) {
+        state.users = [];
+        state.audit = [];
+        state.pendingRegistrations = [];
+        renderUsers();
+        renderAudit();
+        renderRegistrationQueue();
+      }
+      state.user = user;
       state.expiresAt = payload.expiresAt || null;
       showAccess();
       await refreshAll();
@@ -719,6 +738,13 @@
     state.user = null;
     state.expiresAt = null;
     showLogin("Sessão encerrada.");
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) void checkSession();
+  });
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) void checkSession();
   });
 
   $("show-create").addEventListener("click", () => {

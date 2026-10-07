@@ -104,6 +104,7 @@
         method: "PATCH",
         body: JSON.stringify({ displayName: $("display-name").value.trim() })
       });
+      window.planVisionAuthSession?.updatePrincipal(result.profile);
       renderProfile(result.profile);
       feedback("Nome atualizado e registrado no histórico de acesso.");
     } catch (error) {
@@ -155,16 +156,40 @@
   window.addEventListener("hashchange", syncActiveSection);
   syncActiveSection();
 
-  void api("/api/v1/auth/profile").then(({ profile }) => {
-    if (!profile) return goToLogin();
-    renderProfile(profile);
-    $("account-loading").hidden = true;
-    $("account-view").hidden = false;
-    const target = window.location.hash.slice(1);
-    if (target && document.getElementById(target)) requestAnimationFrame(() => document.getElementById(target).scrollIntoView({ block: "start" }));
-  }).catch((error) => {
-    if (error.status !== 401) {
+  let profileRefreshId = 0;
+  let currentProfileId = "";
+  async function refreshProfile() {
+    const refreshId = ++profileRefreshId;
+    try {
+      const session = await window.planVisionAuthSession?.refresh();
+      const profile = session?.principal;
+      if (!profile) return goToLogin();
+      if (refreshId !== profileRefreshId) return;
+      if (currentProfileId && currentProfileId !== profile.id) {
+        $("password-form").reset();
+        feedback("");
+      }
+      currentProfileId = profile.id;
+      renderProfile(profile);
+      $("account-loading").hidden = true;
+      $("account-view").hidden = false;
+      const target = window.location.hash.slice(1);
+      if (target && document.getElementById(target) && !$("account-view").dataset.loaded) {
+        requestAnimationFrame(() => document.getElementById(target).scrollIntoView({ block: "start" }));
+      }
+      $("account-view").dataset.loaded = "true";
+    } catch (error) {
+      if (refreshId !== profileRefreshId) return;
+      if (error.status === 401) return goToLogin();
       $("account-loading").textContent = error.message || "Não foi possível carregar suas configurações.";
     }
+  }
+
+  void refreshProfile();
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) void refreshProfile();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) void refreshProfile();
   });
 })();

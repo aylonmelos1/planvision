@@ -651,14 +651,18 @@ export function createApp(dependencies: ServerDependencies): express.Express {
     } catch (error) { sendAuthenticationError(res, error); }
   });
 
-  app.get("/api/v1/admin/access/registrations/pending", async (_req, res) => {
+  const listPendingRegistrationsHandler = async (req: Request, res: Response): Promise<void> => {
     const emailAuth = emailAuthUnavailable(res);
     if (!emailAuth) return;
     try {
-      const actor = await authenticatedActor(_req);
+      const actor = await authenticatedActor(req);
       res.json({ registrations: await emailAuth.listPendingRegistrations(actor) });
     } catch (error) { sendAuthenticationError(res, error); }
-  });
+  };
+  app.get("/api/v1/admin/access/registrations/pending", listPendingRegistrationsHandler);
+  // Account-scoped collection reads use POST as well as no-store headers so a
+  // misconfigured CDN cannot reuse one administrator's list for another.
+  app.post("/api/v1/admin/access/registrations/pending", listPendingRegistrationsHandler);
   app.post("/api/v1/admin/access/registrations/:userId/approve", async (req, res) => {
     const emailAuth = emailAuthUnavailable(res);
     if (!emailAuth) return;
@@ -814,14 +818,15 @@ export function createApp(dependencies: ServerDependencies): express.Express {
   });
 
   app.get("/api/v1/admin/access/permissions", (_req, res) => res.json({ permissions: ACCESS_PERMISSIONS }));
-  app.get("/api/v1/admin/access/users", async (_req, res) => {
+  const listAccessUsersHandler = async (req: Request, res: Response): Promise<void> => {
     try {
       if (!dependencies.accessControl) throw new PlanvisionError("ACCESS_CONTROL_UNAVAILABLE", "A gestão de usuários exige banco de dados configurado", 503);
-      const actor = principalFrom(res);
-      if (!actor) throw new PlanvisionError("AUTH_REQUIRED", "Entre no PlanVision para continuar", 401);
+      const actor = await authenticatedActor(req);
       res.json({ users: await dependencies.accessControl.listUsers(actor) });
     } catch (error) { sendError(res, error); }
-  });
+  };
+  app.get("/api/v1/admin/access/users", listAccessUsersHandler);
+  app.post("/api/v1/admin/access/users/query", listAccessUsersHandler);
   app.post("/api/v1/admin/access/users", async (req, res) => {
     try {
       if (!dependencies.accessControl) throw new PlanvisionError("ACCESS_CONTROL_UNAVAILABLE", "A gestão de usuários exige banco de dados configurado", 503);
@@ -863,14 +868,15 @@ export function createApp(dependencies: ServerDependencies): express.Express {
       res.json({ user: await dependencies.accessControl.setUserActive(actor, routeParam(req.params.userId), input.active) });
     } catch (error) { sendError(res, error); }
   });
-  app.get("/api/v1/admin/access/audit", async (_req, res) => {
+  const listAccessAuditHandler = async (req: Request, res: Response): Promise<void> => {
     try {
       if (!dependencies.accessControl) throw new PlanvisionError("ACCESS_CONTROL_UNAVAILABLE", "A auditoria de acessos exige banco de dados configurado", 503);
-      const actor = principalFrom(res);
-      if (!actor) throw new PlanvisionError("AUTH_REQUIRED", "Entre no PlanVision para continuar", 401);
+      const actor = await authenticatedActor(req);
       res.json({ events: await dependencies.accessControl.listAudit(actor) });
     } catch (error) { sendError(res, error); }
-  });
+  };
+  app.get("/api/v1/admin/access/audit", listAccessAuditHandler);
+  app.post("/api/v1/admin/access/audit", listAccessAuditHandler);
 
   app.get("/api/v1/admin/settings", async (_req, res) => {
     try {

@@ -87,7 +87,7 @@ docker compose up -d postgres redis
 
 Depois de compilar, execute `npm run build` e `npm run db:migrate:dist`. Na primeira inicialização, o PlanVision verifica o banco administrativo `POSTGRES_ADMIN_DATABASE=postgres` e cria automaticamente o banco-alvo se ele não existir; o usuário PostgreSQL precisa ter a permissão `CREATEDB`. O servidor também inicializa o schema quando encontra um banco configurado. Para implantação na VPS e configuração do workflow GitHub Actions, consulte [`docs/DEPLOY_PRODUCTION.md`](docs/DEPLOY_PRODUCTION.md).
 
-O workflow [`CI/CD`](.github/workflows/ci.yml) testa pull requests e commits de `master`, publica imagens imutáveis no GHCR e implanta na VPS quando os secrets do ambiente `production` estiverem configurados. Use [`deploy/production.env.example`](deploy/production.env.example) como modelo; não adicione valores reais ao repositório.
+O workflow [`CI/CD`](.github/workflows/ci.yml) testa pull requests e commits de `master`; em `master`, envia uma release para a VPS e atualiza o processo `PlanVision` pelo PM2 usando [`ecosystem.config.cjs`](ecosystem.config.cjs). O `.env` e os dados persistentes permanecem na VPS, fora das releases. Os detalhes e os três secrets SSH estão em [`docs/DEPLOY_PRODUCTION.md`](docs/DEPLOY_PRODUCTION.md).
 
 As migrações também criam a biblioteca versionada de símbolos. Ela importa o catálogo inicial da IT4 uma vez; alterações feitas em `/admin.html` ficam no banco e são usadas em análises novas. Desativar um item o retira das próximas decisões sem apagar versões ou afetar análises já criadas.
 

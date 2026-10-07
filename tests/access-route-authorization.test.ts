@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { AccessControlService } from "../src/application/access-control";
-import { Principal } from "../src/domain/access-control";
+import { AccessControlRepository, Principal } from "../src/domain/access-control";
 import { MemoryRepository } from "../src/infrastructure/persistence/memory-repository";
 import { Storage } from "../src/infrastructure/storage";
 import { createApp } from "../src/interfaces/http/server";
@@ -21,6 +21,41 @@ function grant(permission: Principal["permissions"][number]["permission"], canDe
 }
 
 describe("segregação de rotas por permissão", () => {
+  it("lista para o superadministrador contas ativas sem gestor e impede cache compartilhado", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "planvision-access-user-query-"));
+    const storage = new Storage(root); await storage.init();
+    const superadmin: Principal = { ...account("admin", []), superadmin: true };
+    const johnatan: Principal = { ...account("johnatan", []), displayName: "Johnatan", managerUserId: undefined };
+    const accessRepository = {
+      resolveSession: vi.fn(async () => ({ principal: superadmin, expiresAt: "2026-10-05T08:00:00.000Z" })),
+      listUsers: vi.fn(async () => [superadmin, johnatan])
+    } as unknown as AccessControlRepository;
+    const accessControl = new AccessControlService(accessRepository);
+    const app = createApp({
+      repo: new MemoryRepository(catalog), storage, catalog, accessControl,
+      enqueue: async () => undefined,
+      logger: { info: () => undefined, warn: () => undefined, error: () => undefined }
+    });
+    const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => { const instance = app.listen(0, () => resolve(instance)); });
+    const address = server.address(); if (!address || typeof address === "string") throw new Error("server address unavailable");
+    const base = `http://127.0.0.1:${address.port}`;
+    try {
+      const response = await fetch(`${base}/api/v1/admin/access/users/query`, {
+        method: "POST",
+        headers: { cookie: "planvision_session=admin-session", origin: base, "content-type": "application/json" },
+        body: "{}"
+      });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toContain("no-store");
+      const payload = await response.json() as { users: Array<{ id: string; displayName: string }> };
+      expect(payload.users.map((user) => user.id)).toEqual(["admin", "johnatan"]);
+      expect(payload.users[1].displayName).toBe("Johnatan");
+      expect(accessRepository.listUsers).toHaveBeenCalledOnce();
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
   it("limita as páginas de análise, biblioteca, configurações e gestão de acesso ao papel correspondente", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "planvision-access-pages-"));
     const storage = new Storage(root); await storage.init();
