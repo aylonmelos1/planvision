@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "tsx watch src/runtime/server.ts",
     "build": "tsc -p tsconfig.json",
+    "install:all": "bash scripts/install-all.sh",
     "start": "node dist/src/runtime/server.js",
     "start:worker": "node dist/src/runtime/worker.js",
     "worker": "tsx src/runtime/worker.ts",

@@ -56,6 +56,8 @@ uv pip sync --python .venv/bin/python python_worker/requirements.txt
 
 Instale também `poppler-utils`, `tesseract-ocr` e `tesseract-ocr-por` no sistema. Na tela de trabalho, “Continuar depois” deixa o job rodando no servidor; ao retornar, a análise é recuperada pelo histórico local do navegador. O painel opcional “Ver o processo da análise” mostra as etapas sem expor conteúdo do PDF ou credenciais.
 
+Em Ubuntu/Debian, `npm run install:all` instala os pacotes de sistema necessários, prepara Node e Python, sincroniza as dependências travadas e compila a aplicação. Na VPS, o deploy chama esse comando para cada release e conserva os ambientes Python versionados para permitir rollback.
+
 ## Acompanhamento e falhas
 
 Os logs operacionais usam `tslog`. Configure `LOG_FORMAT=json` ou `LOG_FORMAT=pretty` no `.env` (o padrão continua sendo `json`) e defina o nível mínimo com `LOG_LEVEL` (`SILLY`, `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR` ou `FATAL`; o padrão é `INFO`). Valores inválidos interrompem a inicialização com uma mensagem que lista as opções aceitas. No modo pretty, etapas conhecidas aparecem em português com contagens, prancha, lote, duração e códigos seguros quando disponíveis; heartbeats e atualizações repetidas são compactados. Nomes de arquivos, mensagens brutas de erro, prompts, conteúdo do PDF, credenciais e dados pessoais são mascarados. O modo JSON mantém códigos de evento e campos estruturados, com os mesmos dados sensíveis sanitizados. A trilha da análise continua em JSONL em `data/jobs/<analysis-id>/artifacts/analysis-trace.jsonl`; ela não espera o PDF inteiro terminar para aparecer.
@@ -87,7 +89,7 @@ docker compose up -d postgres redis
 
 Depois de compilar, execute `npm run build` e `npm run db:migrate:dist`. Na primeira inicialização, o PlanVision verifica o banco administrativo `POSTGRES_ADMIN_DATABASE=postgres` e cria automaticamente o banco-alvo se ele não existir; o usuário PostgreSQL precisa ter a permissão `CREATEDB`. O servidor também inicializa o schema quando encontra um banco configurado. Para implantação na VPS e configuração do workflow GitHub Actions, consulte [`docs/DEPLOY_PRODUCTION.md`](docs/DEPLOY_PRODUCTION.md).
 
-O workflow [`CI/CD`](.github/workflows/ci.yml) testa pull requests e commits de `master`; em `master`, envia uma release para a VPS e atualiza o processo `PlanVision` pelo PM2 usando [`ecosystem.config.cjs`](ecosystem.config.cjs). O `.env` e os dados persistentes permanecem na VPS, fora das releases. Os detalhes e os três secrets SSH estão em [`docs/DEPLOY_PRODUCTION.md`](docs/DEPLOY_PRODUCTION.md).
+O workflow [`CI/CD`](.github/workflows/ci.yml) testa pull requests e commits de `master` e `development`; somente `master` envia releases para a VPS e atualiza `PlanVision` pelo PM2 usando [`ecosystem.config.cjs`](ecosystem.config.cjs). O `.env` e os dados persistentes permanecem na VPS, fora das releases. Os detalhes e os três secrets SSH estão em [`docs/DEPLOY_PRODUCTION.md`](docs/DEPLOY_PRODUCTION.md).
 
 As migrações também criam a biblioteca versionada de símbolos. Ela importa o catálogo inicial da IT4 uma vez; alterações feitas em `/admin.html` ficam no banco e são usadas em análises novas. Desativar um item o retira das próximas decisões sem apagar versões ou afetar análises já criadas.
 

@@ -2,6 +2,7 @@ const path = require("node:path");
 
 const homeDirectory = process.env.HOME || __dirname;
 const nodeBinary = process.env.PLANVISION_NODE_BINARY || process.execPath;
+const pythonBinary = process.env.PLANVISION_PYTHON_BINARY || path.join(__dirname, ".venv", "bin", "python");
 const logDirectory = path.join(homeDirectory, ".pm2", "logs");
 
 module.exports = {
@@ -21,7 +22,8 @@ module.exports = {
       out_file: path.join(logDirectory, "planvision-out.log"),
       error_file: path.join(logDirectory, "planvision-error.log"),
       env_production: {
-        NODE_ENV: "production"
+        NODE_ENV: "production",
+        PYTHON_BINARY: pythonBinary
       }
     }
   ]

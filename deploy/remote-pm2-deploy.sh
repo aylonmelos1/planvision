@@ -12,22 +12,18 @@ release_dir="$planvision_root/releases/$release_id"
 runtime_env_file="$planvision_root/.env"
 persistent_data="$planvision_root/data"
 release_marker="$planvision_root/.current_release"
+python_environments="$planvision_root/python-envs"
 
 [[ -f "$release_dir/package.json" && -f "$release_dir/ecosystem.config.cjs" ]] || { echo "Arquivos da release incompletos" >&2; exit 2; }
 [[ -f "$runtime_env_file" ]] || { echo "Arquivo $runtime_env_file ausente; configure o ambiente de produção no servidor." >&2; exit 2; }
 [[ -d "$persistent_data" ]] || { echo "Diretório persistente $persistent_data ausente; o deploy não vai criar um diretório vazio no lugar dos dados atuais." >&2; exit 2; }
 
-mkdir -p "$planvision_root/releases"
+mkdir -p "$planvision_root/releases" "$python_environments"
 
 # Cada release usa seu próprio código e dependências; .env e data continuam no caminho persistente atual.
 rm -rf -- "$release_dir/data"
 ln -s "$persistent_data" "$release_dir/data"
 ln -s "$runtime_env_file" "$release_dir/.env"
-if [[ -d "$planvision_root/.venv" ]]; then
-  ln -s "$planvision_root/.venv" "$release_dir/.venv"
-else
-  printf 'Aviso: %s/.venv não existe; a análise de PDF não terá o runtime Python configurado.\n' "$planvision_root" >&2
-fi
 
 export NVM_DIR="$HOME/.nvm"
 [[ -s "$NVM_DIR/nvm.sh" ]] || { echo "NVM não encontrado em $NVM_DIR" >&2; exit 2; }
@@ -45,11 +41,23 @@ export PLANVISION_NODE_BINARY="$node_binary"
 pm2_binary="$(find "$NVM_DIR/versions/node" -path '*/bin/pm2' -print 2>/dev/null | sort -V | tail -n 1)"
 [[ -n "$pm2_binary" ]] || { echo "PM2 não encontrado nas instalações Node do usuário" >&2; exit 2; }
 
-printf 'Preparando código e dependências da release %s\n' "$release_sha"
+python_lock_hash="$(sha256sum "$release_dir/python_worker/requirements.txt" | awk '{print $1}')"
+python_version="$(tr -d '[:space:]' < "$release_dir/.python-version")"
+[[ "$python_version" == 3.11 ]] || { echo "Versão Python inválida em .python-version" >&2; exit 2; }
+python_environment="$python_environments/py${python_version//./}-$python_lock_hash"
+
+printf 'Preparando código, Python e dependências da release %s\n' "$release_sha"
 cd "$release_dir"
-"$npm_binary" ci
-"$npm_binary" run build
-"$npm_binary" prune --omit=dev
+PLANVISION_PYTHON_ENV="$python_environment" "$npm_binary" run install:all -- --production
+[[ -x "$python_environment/bin/python" ]] || { echo "O instalador não deixou um ambiente Python funcional em $python_environment" >&2; exit 2; }
+ln -s "$python_environment" "$release_dir/.venv"
+
+nvm use "$node_version" >/dev/null
+node_binary="$(command -v node)"
+export PLANVISION_NODE_BINARY="$node_binary"
+export PLANVISION_PYTHON_BINARY="$release_dir/.venv/bin/python"
+pm2_binary="$(find "$NVM_DIR/versions/node" -path '*/bin/pm2' -print 2>/dev/null | sort -V | tail -n 1)"
+[[ -n "$pm2_binary" ]] || { echo "PM2 não encontrado nas instalações Node do usuário" >&2; exit 2; }
 
 port="$("$node_binary" - "$release_dir" <<'NODE'
 const path = require("node:path");
@@ -107,11 +115,18 @@ wait_for_readiness() {
 
 rollback() {
   local rollback_config="$legacy_config"
+  local rollback_python_binary=""
   if [[ -n "$previous_release" && -f "$planvision_root/releases/$previous_release/ecosystem.config.cjs" ]]; then
     rollback_config="$planvision_root/releases/$previous_release/ecosystem.config.cjs"
   fi
+  if [[ -x "$(dirname "$rollback_config")/.venv/bin/python" ]]; then
+    rollback_python_binary="$(dirname "$rollback_config")/.venv/bin/python"
+  elif [[ -x "$planvision_root/.venv/bin/python" ]]; then
+    rollback_python_binary="$planvision_root/.venv/bin/python"
+  fi
   printf 'A release não ficou pronta; restaurando a configuração PM2 anterior.\n' >&2
   if env PATH="$(dirname "$node_binary"):$PATH" PLANVISION_NODE_BINARY="$node_binary" \
+      PLANVISION_PYTHON_BINARY="$rollback_python_binary" \
       "$pm2_binary" startOrReload "$rollback_config" --env production --update-env \
       && wait_for_readiness; then
     "$pm2_binary" save >/dev/null
@@ -123,6 +138,7 @@ rollback() {
 
 printf 'Recarregando somente o processo PlanVision pelo ecosystem.config.cjs\n'
 if ! env PATH="$(dirname "$node_binary"):$PATH" PLANVISION_NODE_BINARY="$node_binary" \
+    PLANVISION_PYTHON_BINARY="$PLANVISION_PYTHON_BINARY" \
     "$pm2_binary" startOrReload "$release_dir/ecosystem.config.cjs" --env production --update-env; then
   rollback
   exit 1
