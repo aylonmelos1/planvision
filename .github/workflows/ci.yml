@@ -117,12 +117,11 @@ jobs:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
-          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
-          PLANVISION_ENV_FILE: ${{ secrets.PLANVISION_ENV_FILE }}
+          VPS_PORT: ${{ vars.VPS_PORT || '22' }}
         shell: bash
         run: |
           missing=()
-          for name in VPS_HOST VPS_USER VPS_SSH_KEY VPS_KNOWN_HOSTS PLANVISION_ENV_FILE; do
+          for name in VPS_HOST VPS_USER VPS_SSH_KEY; do
             if [[ -z "${!name:-}" ]]; then missing+=("$name"); fi
           done
 
@@ -132,16 +131,10 @@ jobs:
             exit 0
           fi
 
-          required_env_keys=(POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD DATABASE_URL AUTH_CHALLENGE_SECRET SETTINGS_ENCRYPTION_KEY ADMIN_PASSWORD ADMIN_EMAIL SMTP_HOST SMTP_PORT SMTP_FROM_EMAIL)
-          for key in "${required_env_keys[@]}"; do
-            if ! printf '%s\n' "$PLANVISION_ENV_FILE" | grep -Eq "^${key}="; then
-              echo "::error title=Arquivo de ambiente inválido::PLANVISION_ENV_FILE não contém a variável obrigatória ${key}."
-              exit 1
-            fi
-          done
-
-          if printf '%s\n' "$PLANVISION_ENV_FILE" | grep -Eiq 'REPLACE_WITH|replace-me|example\.(com|net|test)|smtp\.example'; then
-            echo "::error title=Arquivo de ambiente incompleto::PLANVISION_ENV_FILE ainda contém valores ilustrativos do modelo."
+          known_hosts_target="$VPS_HOST"
+          if [[ "$VPS_PORT" != '22' ]]; then known_hosts_target="[$VPS_HOST]:$VPS_PORT"; fi
+          if ! ssh-keygen -F "$known_hosts_target" -f deploy/production_known_hosts >/dev/null 2>&1; then
+            echo "::error title=VPS não reconhecida::VPS_HOST/VPS_PORT não corresponde à chave pública fixada em deploy/production_known_hosts."
             exit 1
           fi
 
@@ -153,9 +146,7 @@ jobs:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
-          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
           VPS_PORT: ${{ vars.VPS_PORT || '22' }}
-          PLANVISION_ENV_FILE: ${{ secrets.PLANVISION_ENV_FILE }}
           GHCR_TOKEN: ${{ github.token }}
           IMAGE_NAME: ${{ needs.verify-and-publish.outputs.image }}
         shell: bash
@@ -168,7 +159,7 @@ jobs:
 
           install -m 700 -d "$HOME/.ssh"
           printf '%s\n' "$VPS_SSH_KEY" > "$HOME/.ssh/planvision_deploy"
-          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          install -m 600 deploy/production_known_hosts "$HOME/.ssh/known_hosts"
           chmod 600 "$HOME/.ssh/planvision_deploy" "$HOME/.ssh/known_hosts"
 
           ssh_args=(-p "$VPS_PORT" -i "$HOME/.ssh/planvision_deploy" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=120)
@@ -176,8 +167,6 @@ jobs:
           release_dir="$HOME/planvision/releases/$GITHUB_SHA"
 
           ssh "${ssh_args[@]}" "$destination" "mkdir -p \"\$HOME/planvision/releases/$GITHUB_SHA\" \"\$HOME/planvision/shared\""
-
-          printf '%s\n' "$PLANVISION_ENV_FILE" | ssh "${ssh_args[@]}" "$destination" 'umask 077 && mkdir -p "$HOME/planvision/shared" && cat > "$HOME/planvision/shared/.env.production.tmp" && chmod 600 "$HOME/planvision/shared/.env.production.tmp" && mv "$HOME/planvision/shared/.env.production.tmp" "$HOME/planvision/shared/.env.production"'
 
           git archive --format=tar "$GITHUB_SHA" | ssh "${ssh_args[@]}" "$destination" "tar -xf - -C \"\$HOME/planvision/releases/$GITHUB_SHA\""
 

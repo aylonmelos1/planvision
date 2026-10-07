@@ -16,7 +16,8 @@ release_dir="$planvision_root/releases/$release_sha"
 compose_file="$release_dir/compose.production.yml"
 runtime_env_file="$planvision_root/shared/.env.production"
 [[ -f "$compose_file" ]] || { echo "Arquivo Compose não encontrado na release" >&2; exit 2; }
-[[ -f "$runtime_env_file" ]] || { echo "Arquivo de ambiente de produção não encontrado" >&2; exit 2; }
+[[ -f "$runtime_env_file" ]] || { echo "Arquivo $runtime_env_file ausente. Configure o ambiente de produção uma vez no servidor antes do primeiro deploy." >&2; exit 2; }
+chmod 600 "$runtime_env_file"
 
 task_docker_config="$(mktemp -d "$HOME/.planvision-docker-config.XXXXXX")"
 cleanup() {

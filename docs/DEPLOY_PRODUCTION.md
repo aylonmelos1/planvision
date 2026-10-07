@@ -16,23 +16,23 @@ Se os secrets do ambiente GitHub `production` ainda não estiverem cadastrados, 
 
 ## Configuração do GitHub Actions
 
-Crie o ambiente `production` em **Settings → Environments** e cadastre estes secrets nesse ambiente:
+Crie o ambiente `production` em **Settings → Environments** e cadastre estes três secrets nesse ambiente:
 
 - `VPS_HOST`: endereço IP ou DNS acessível pelo runner do GitHub.
 - `VPS_USER`: usuário SSH do servidor.
 - `VPS_SSH_KEY`: chave privada dedicada para o deploy.
-- `VPS_KNOWN_HOSTS`: linha(s) de host key confirmada(s) por um canal confiável. O workflow não consulta nem confia automaticamente em `ssh-keyscan` durante o deploy.
-- `PLANVISION_ENV_FILE`: conteúdo completo do arquivo [`production.env.example`](../deploy/production.env.example), com todos os valores ilustrativos trocados pelos valores reais.
+
+A chave pública da VPS fica fixada em [`production_known_hosts`](../deploy/production_known_hosts), no repositório. Ela não é secreta; o workflow mantém a verificação estrita da identidade do servidor. Se o IP ou a chave SSH da VPS mudar, atualize essa entrada somente depois de confirmar a nova impressão digital por um canal confiável. Para uma porta diferente de `22`, inclua também a entrada no formato `[host]:porta`.
 
 Opcionalmente, defina `VPS_PORT` como uma variável do ambiente; o padrão é `22`. O `GITHUB_TOKEN` do próprio workflow publica e baixa a imagem privada, então não é preciso criar um token separado do GHCR.
 
-O secret `PLANVISION_ENV_FILE` é enviado por SSH e salvo em `~/planvision/shared/.env.production` com permissão `0600`. Ele não entra no checkout, na imagem ou nos logs. Para alterar configuração, atualize o secret e execute **Run workflow**; cada publicação seguinte sincroniza o valor atualizado.
+O arquivo `~/planvision/shared/.env.production` é configurado uma vez diretamente na VPS a partir do modelo [`production.env.example`](../deploy/production.env.example), com valores reais, propriedade de `VPS_USER` e permissão `0600`. Ele permanece no servidor entre releases e não entra no Git nem na imagem. O deploy verifica se ele existe; para mudar configurações, edite o arquivo na VPS e execute **Run workflow** para atualizar API e worker.
 
 ## Como ocorre o deploy
 
 1. Em pull requests para `master`, o workflow instala dependências, audita pacotes de produção, compila, roda testes com um PostgreSQL de teste e constrói a imagem. Não publica nem acessa a VPS.
 2. Em push para `master`, após os mesmos gates, publica `ghcr.io/<owner>/planvision:sha-<commit>`.
-3. Com os secrets configurados, transfere os arquivos do commit para `~/planvision/releases/<commit>`, atualiza `~/planvision/shared/.env.production`, baixa a imagem exata do commit e inicia API e worker na mesma versão.
+3. Com os secrets configurados, transfere os arquivos do commit para `~/planvision/releases/<commit>`, usa o `.env.production` já provisionado na VPS, baixa a imagem exata do commit e inicia API e worker na mesma versão.
 4. O deploy espera a API ficar saudável em `/readyz`. Se falhar, o job informa erro para diagnóstico e mantém volumes e releases anteriores; ele não tenta rollback automático de schema.
 
 O worker tem um prazo de parada de 31 minutos para concluir uma análise ativa antes de ser substituído. Não remova nem renomeie os volumes `planvision-production-postgres`, `planvision-production-redis` e `planvision-production-storage`: contêm dados persistentes. Releases anteriores também ficam no host para inspeção e rollback deliberado após avaliar compatibilidade das migrações.
