@@ -65,6 +65,7 @@ async function persistQueueEvent(
 export type AnalysisDispatcher = {
   enqueue: (analysisId: string, executionAttempt?: number) => Promise<void>;
   prepareRetry: (analysisId: string, nextExecutionAttempt: number) => Promise<void>;
+  checkReady: () => Promise<void>;
   close: () => Promise<void>;
 };
 
@@ -154,6 +155,7 @@ export async function createDispatcher(
           throw new PlanvisionError("ANALYSIS_QUEUE_BUSY", "Uma tentativa anterior ainda está sendo encerrada", 409);
         }
       },
+      checkReady: async () => undefined,
       close: async () => undefined
     };
   }
@@ -390,6 +392,13 @@ export async function createDispatcher(
 
   return {
     enqueue: enqueueJob,
+    checkReady: async () => {
+      await connection.ping();
+      await queue.getJobCounts("wait", "active");
+      if (!config.runEmbeddedWorker && await queue.getWorkersCount() === 0) {
+        throw new Error("Nenhum worker está registrado na fila de análise");
+      }
+    },
     prepareRetry: async (analysisId, nextExecutionAttempt) => {
       const candidateIds = [...new Set([
         executionJobId(analysisId, Math.max(0, nextExecutionAttempt - 1)),

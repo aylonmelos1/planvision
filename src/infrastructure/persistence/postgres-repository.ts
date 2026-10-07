@@ -250,65 +250,83 @@ export class PostgresRepository implements AnalysisRepository {
       await migrationClient.query("SELECT pg_advisory_unlock(hashtext($1)::bigint)", ["planvision:schema-migrations"]).catch(() => undefined);
       migrationClient.release();
     }
-    let seededCatalogChanged = false;
-    for (const item of this.catalog.items) {
-      const inserted = await this.pool.query(
-        `INSERT INTO catalog_items (id,catalog_version,name,description,visual_description,visual_profile,category,unit,measurement_type,aliases,reference_page,origin,item_version,reference_image_ids)
-         VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10::jsonb,$11,$12,1,'[]'::jsonb)
-         ON CONFLICT (id) DO NOTHING`,
-        [item.id, this.catalog.version, item.name, item.description || "", item.visualDescription || null,
-          item.visualProfile ? JSON.stringify(item.visualProfile) : null, item.category, item.unit,
-          item.measurementType, JSON.stringify(item.aliases), item.referencePage, item.origin || "it4"]
-      );
-      if (inserted.rowCount) seededCatalogChanged = true;
-      const hasVersion = await this.pool.query("SELECT 1 FROM symbol_library_versions WHERE item_id=$1 LIMIT 1", [item.id]);
-      if (hasVersion.rowCount === 0) {
-        // Existing catalog rows predate versioning. Seed their first immutable
-        // version from the curated JSON once; later startups never overwrite
-        // administrator edits or re-enable archived items.
-        const stored = await this.pool.query("SELECT active,created_at FROM catalog_items WHERE id=$1", [item.id]);
-        await this.pool.query(
-          `UPDATE catalog_items SET catalog_version=$2,name=$3,description=$4,visual_description=$5,visual_profile=$6::jsonb,category=$7,unit=$8,
-             measurement_type=$9,aliases=$10::jsonb,reference_page=$11,origin=$12,item_version=1,updated_at=now()
-           WHERE id=$1`,
+    // Multiple API/worker processes can cold-start together. Serialize and
+    // transact the data bootstrap as one unit so they cannot both create the
+    // same initial item version or publish duplicate seed releases. The
+    // transaction also keeps the previous behavior: rows that already have a
+    // version are left untouched, including administrator edits and inactive
+    // items.
+    const catalogClient = await this.pool.connect();
+    try {
+      await catalogClient.query("BEGIN");
+      await catalogClient.query("SELECT pg_advisory_xact_lock(hashtext($1)::bigint)", ["planvision:catalog-bootstrap"]);
+
+      let seededCatalogChanged = false;
+      for (const item of this.catalog.items) {
+        const inserted = await catalogClient.query(
+          `INSERT INTO catalog_items (id,catalog_version,name,description,visual_description,visual_profile,category,unit,measurement_type,aliases,reference_page,origin,item_version,reference_image_ids)
+           VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10::jsonb,$11,$12,1,'[]'::jsonb)
+           ON CONFLICT (id) DO NOTHING`,
           [item.id, this.catalog.version, item.name, item.description || "", item.visualDescription || null,
             item.visualProfile ? JSON.stringify(item.visualProfile) : null, item.category, item.unit,
             item.measurementType, JSON.stringify(item.aliases), item.referencePage, item.origin || "it4"]
         );
-        await this.pool.query(
-          `INSERT INTO symbol_library_versions(item_id,version,name,description,visual_description,visual_profile,category,unit,measurement_type,aliases,reference_page,reference_image_ids,change_note,created_at)
-           VALUES ($1,1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9::jsonb,$10,'[]'::jsonb,'Versão inicial importada do catálogo curado',$11)`,
-          [item.id, item.name, item.description || "", item.visualDescription || null,
-            item.visualProfile ? JSON.stringify(item.visualProfile) : null, item.category, item.unit, item.measurementType,
-            JSON.stringify(item.aliases), item.referencePage, stored.rows[0]?.created_at || now()]
-        );
-        seededCatalogChanged = true;
-      }
-      if (item.visualProfile) {
-        const backfilled = await this.pool.query(
-          `UPDATE catalog_items SET visual_profile=$2::jsonb,catalog_version=$3
-           WHERE id=$1 AND visual_profile IS NULL AND origin='it4' AND item_version=1`,
-          [item.id, JSON.stringify(item.visualProfile), this.catalog.version]
-        );
-        if (backfilled.rowCount) {
-          await this.pool.query(
-            `UPDATE symbol_library_versions SET visual_profile=$2::jsonb
-             WHERE item_id=$1 AND version=1 AND visual_profile IS NULL`,
-            [item.id, JSON.stringify(item.visualProfile)]
+        if (inserted.rowCount) seededCatalogChanged = true;
+        const hasVersion = await catalogClient.query("SELECT 1 FROM symbol_library_versions WHERE item_id=$1 LIMIT 1", [item.id]);
+        if (hasVersion.rowCount === 0) {
+          // Existing catalog rows predate versioning. Seed their first immutable
+          // version from the curated JSON once; later startups never overwrite
+          // administrator edits or re-enable archived items.
+          const stored = await catalogClient.query("SELECT active,created_at FROM catalog_items WHERE id=$1", [item.id]);
+          await catalogClient.query(
+            `UPDATE catalog_items SET catalog_version=$2,name=$3,description=$4,visual_description=$5,visual_profile=$6::jsonb,category=$7,unit=$8,
+               measurement_type=$9,aliases=$10::jsonb,reference_page=$11,origin=$12,item_version=1,updated_at=now()
+             WHERE id=$1`,
+            [item.id, this.catalog.version, item.name, item.description || "", item.visualDescription || null,
+              item.visualProfile ? JSON.stringify(item.visualProfile) : null, item.category, item.unit,
+              item.measurementType, JSON.stringify(item.aliases), item.referencePage, item.origin || "it4"]
+          );
+          await catalogClient.query(
+            `INSERT INTO symbol_library_versions(item_id,version,name,description,visual_description,visual_profile,category,unit,measurement_type,aliases,reference_page,reference_image_ids,change_note,created_at)
+             VALUES ($1,1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9::jsonb,$10,'[]'::jsonb,'Versão inicial importada do catálogo curado',$11)`,
+            [item.id, item.name, item.description || "", item.visualDescription || null,
+              item.visualProfile ? JSON.stringify(item.visualProfile) : null, item.category, item.unit, item.measurementType,
+              JSON.stringify(item.aliases), item.referencePage, stored.rows[0]?.created_at || now()]
           );
           seededCatalogChanged = true;
         }
+        if (item.visualProfile) {
+          const backfilled = await catalogClient.query(
+            `UPDATE catalog_items SET visual_profile=$2::jsonb,catalog_version=$3
+             WHERE id=$1 AND visual_profile IS NULL AND origin='it4' AND item_version=1`,
+            [item.id, JSON.stringify(item.visualProfile), this.catalog.version]
+          );
+          if (backfilled.rowCount) {
+            await catalogClient.query(
+              `UPDATE symbol_library_versions SET visual_profile=$2::jsonb
+               WHERE item_id=$1 AND version=1 AND visual_profile IS NULL`,
+              [item.id, JSON.stringify(item.visualProfile)]
+            );
+            seededCatalogChanged = true;
+          }
+        }
       }
-    }
-    const [release, current] = await Promise.all([
-      this.pool.query("SELECT 1 FROM symbol_library_catalog_releases LIMIT 1"),
-      this.pool.query("SELECT 1 FROM symbol_library_state WHERE singleton=TRUE")
-    ]);
-    if (current.rowCount === 0 || seededCatalogChanged) {
-      const version = release.rowCount === 0
-        ? this.catalog.version
-        : "it4-seed-" + this.catalog.version + "-" + Date.now() + "-" + randomUUID().slice(0, 8);
-      await this.createCatalogRelease(this.pool, version, this.catalog.source);
+      const [release, current] = await Promise.all([
+        catalogClient.query("SELECT 1 FROM symbol_library_catalog_releases LIMIT 1"),
+        catalogClient.query("SELECT 1 FROM symbol_library_state WHERE singleton=TRUE")
+      ]);
+      if (current.rowCount === 0 || seededCatalogChanged) {
+        const version = release.rowCount === 0
+          ? this.catalog.version
+          : "it4-seed-" + this.catalog.version + "-" + Date.now() + "-" + randomUUID().slice(0, 8);
+        await this.createCatalogRelease(catalogClient, version, this.catalog.source);
+      }
+      await catalogClient.query("COMMIT");
+    } catch (error) {
+      await catalogClient.query("ROLLBACK");
+      throw error;
+    } finally {
+      catalogClient.release();
     }
   }
 

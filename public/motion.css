@@ -78,3 +78,139 @@
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+/* Landing page motion: hero entrance, feature-card reveal, and CTA feedback only. */
+@media (prefers-reduced-motion: no-preference) {
+  .landing-page .lp-hero-copy h1.lp-hero-enter,
+  .landing-page .lp-hero-copy .hero-lead.lp-hero-enter {
+    animation: lp-hero-enter 500ms ease-out both;
+  }
+
+  .landing-page .lp-stage-card.lp-motion-reveal {
+    opacity: 0;
+    transform: translateY(20px);
+    transition: opacity 500ms ease-out var(--lp-reveal-delay, 0ms),
+      transform 500ms ease-out var(--lp-reveal-delay, 0ms);
+  }
+
+  .landing-page .lp-stage-card.lp-motion-reveal.is-in-view {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  .landing-page .button {
+    position: relative;
+    isolation: isolate;
+    transform: scale(1);
+    transition: transform 150ms ease-in-out;
+  }
+
+  .landing-page .button::before {
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    border-radius: inherit;
+    background: #0f766e;
+    box-shadow: 0 13px 26px #087f7330;
+    content: "";
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 150ms ease-in-out;
+  }
+
+  .landing-page .button-light::before {
+    background: #edf9f6;
+    box-shadow: 0 12px 24px #0b897b1b;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .landing-page .button:hover {
+      transform: scale(1.03);
+      background: var(--teal);
+      box-shadow: 0 9px 20px #087f7324;
+    }
+
+    .landing-page .button-light:hover {
+      background: #fff;
+      box-shadow: none;
+      color: var(--navy);
+    }
+
+    .landing-page .button:hover::before { opacity: 1; }
+  }
+
+  .landing-page .button:focus-visible {
+    outline: 3px solid #8bd0c5;
+    outline-offset: 3px;
+  }
+
+  .landing-page .nav-link,
+  .landing-page .text-link,
+  .landing-page .lp-inline-link {
+    transform: none;
+    transition: none;
+  }
+
+  .landing-page .nav-link:hover,
+  .landing-page .text-link:hover,
+  .landing-page .lp-inline-link:hover { transform: none; }
+
+  /* Retire older landing-only loops and hover motion outside the requested set. */
+  .landing-page .lp-product,
+  .landing-page .lp-workspace,
+  .landing-page .lp-plan-pin,
+  .landing-page .lp-plan-label,
+  .landing-page .lp-review-card,
+  .landing-page .lp-flowline .is-current i { animation: none; }
+
+  .landing-page .lp-review-card { transition: none; }
+  .landing-page .lp-review-card:hover {
+    transform: none;
+    box-shadow: 0 14px 30px #17395416;
+  }
+
+  .landing-page .lp-evidence,
+  .landing-page .lp-evidence-icon { transition: none; }
+  .landing-page .lp-evidence:hover {
+    border-color: transparent;
+    background: #f5f8fa;
+  }
+  .landing-page .lp-evidence:hover .lp-evidence-icon { transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing-page .button,
+  .landing-page .button::before,
+  .landing-page .lp-stage-card.lp-motion-reveal,
+  .landing-page .lp-review-card,
+  .landing-page .lp-evidence,
+  .landing-page .lp-evidence-icon { transition: none !important; }
+
+  .landing-page .button:hover,
+  .landing-page .button:focus-visible,
+  .landing-page .nav-link:hover,
+  .landing-page .text-link:hover,
+  .landing-page .lp-inline-link:hover,
+  .landing-page .lp-stage-card.lp-motion-reveal,
+  .landing-page .lp-evidence:hover .lp-evidence-icon {
+    transform: none !important;
+  }
+
+  .landing-page .nav-link,
+  .landing-page .text-link,
+  .landing-page .lp-inline-link { transition: none !important; }
+
+  .landing-page .lp-hero-copy h1.lp-hero-enter,
+  .landing-page .lp-hero-copy .hero-lead.lp-hero-enter,
+  .landing-page .lp-product,
+  .landing-page .lp-workspace,
+  .landing-page .lp-plan-pin,
+  .landing-page .lp-plan-label,
+  .landing-page .lp-review-card,
+  .landing-page .lp-flowline .is-current i { animation: none !important; }
+}
+
+@keyframes lp-hero-enter {
+  from { opacity: 0; transform: translateY(20px); }
+  to { opacity: 1; transform: translateY(0); }
+}

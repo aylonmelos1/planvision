@@ -12,6 +12,37 @@ import { EmailAuthenticationService } from "../src/application/email-authenticat
 import { AccessControlRepository, Principal } from "../src/domain/access-control";
 
 describe("API HTTP", () => {
+  it("separa liveness de prontidão e não expõe detalhes internos na resposta", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "planvision-readiness-"));
+    const storage = new Storage(root); await storage.init();
+    const checkReadiness = vi.fn<() => Promise<void>>().mockRejectedValue(new Error("detalhe do banco"));
+    const app = createApp({
+      repo: new MemoryRepository(catalog), storage, catalog, enqueue: async () => undefined,
+      checkReadiness, logger: { info: () => undefined, warn: () => undefined, error: () => undefined }
+    });
+    const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => { const instance = app.listen(0, () => resolve(instance)); });
+    const address = server.address(); if (!address || typeof address === "string") throw new Error("server address unavailable");
+    const base = `http://127.0.0.1:${address.port}`;
+    try {
+      const liveness = await fetch(`${base}/healthz`);
+      expect(liveness.status).toBe(200);
+      expect(await liveness.json()).toMatchObject({ ok: true, service: "planvision" });
+
+      const notReady = await fetch(`${base}/readyz`);
+      expect(notReady.status).toBe(503);
+      const notReadyBody = await notReady.json();
+      expect(notReadyBody).toMatchObject({ ready: false, service: "planvision" });
+      expect(JSON.stringify(notReadyBody)).not.toContain("detalhe do banco");
+
+      checkReadiness.mockResolvedValue(undefined);
+      const ready = await fetch(`${base}/readyz`);
+      expect(ready.status).toBe(200);
+      expect(await ready.json()).toMatchObject({ ready: true, service: "planvision" });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
   it("não permite que a rota legada crie sessão só com senha e protege os arquivos do app", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "planvision-auth-gate-"));
     const storage = new Storage(root); await storage.init();

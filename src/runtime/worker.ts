@@ -21,9 +21,28 @@ async function main(): Promise<void> {
   await getRuntimeConfig();
   const dispatcher = await createDispatcher(postgres, storage, catalog, { ...config, runEmbeddedWorker: true }, logger, getRuntimeConfig);
   logger.info("worker_ready");
-  const close = async (): Promise<void> => { await dispatcher.close(); await postgres.close(); };
-  process.once("SIGINT", () => void close());
-  process.once("SIGTERM", () => void close());
+  let closePromise: Promise<void> | undefined;
+  const close = (): Promise<void> => {
+    if (closePromise) return closePromise;
+    closePromise = (async () => {
+      logger.info("worker_draining");
+      try {
+        await dispatcher.close();
+      } finally {
+        await postgres.close();
+      }
+      logger.info("worker_stopped");
+    })();
+    return closePromise;
+  };
+  const handleShutdown = (): void => {
+    void close().catch(() => {
+      process.exitCode = 1;
+      logger.error("worker_shutdown_failed");
+    });
+  };
+  process.once("SIGINT", handleShutdown);
+  process.once("SIGTERM", handleShutdown);
 }
 
 main().catch((error) => {

@@ -30,10 +30,12 @@ Os limites e as regras de dependência estão em [`docs/ARQUITETURA.md`](docs/AR
 ## Executar localmente
 
 ```bash
-npm install
+npm ci
 cp .env.example .env
 npm run dev
 ```
+
+Use Node.js `22.23.2` (`.nvmrc`). The production image uses the same Node release.
 
 Abra `http://127.0.0.1:3000`. Sem PostgreSQL ou Redis configurados, o MVP usa armazenamento em memória e processamento local em segundo plano. Com `DATABASE_URL` e `REDIS_URL`, usa PostgreSQL e BullMQ. Se apenas Redis estiver configurado, ele é ignorado para evitar que a fila sobreviva a um cadastro que está somente na memória.
 
@@ -45,7 +47,14 @@ Para processar uma planta sem abrir a interface:
 npm run analyze -- docs/PLANTA_EXEMPLO.pdf
 ```
 
-O worker Python usa Poppler quando disponível. PyMuPDF, OpenCV e Tesseract são opcionais; quando ausentes, o sistema mantém a extração de metadados/texto e marca o resultado como necessitando revisão. Na tela de trabalho, “Continuar depois” deixa o job rodando no servidor; ao retornar, a análise é recuperada pelo histórico local do navegador. O painel opcional “Ver o processo da análise” mostra as etapas sem expor conteúdo do PDF ou credenciais.
+O worker Python precisa do Poppler (`pdfinfo`, `pdftohtml` e `pdftoppm`) para ler e rasterizar PDFs. PyMuPDF e OpenCV completam a detecção geométrica e visual; sem eles, o sistema marca o resultado como incompleto e exige revisão. Tesseract em português e RapidOCR habilitam os caminhos locais de OCR. O perfil de produção fixa essas dependências em [`python_worker/requirements.txt`](python_worker/requirements.txt); para instalação manual, use Python 3.11 (`.python-version`) e:
+
+```bash
+uv venv --python 3.11 .venv
+uv pip sync --python .venv/bin/python python_worker/requirements.txt
+```
+
+Instale também `poppler-utils`, `tesseract-ocr` e `tesseract-ocr-por` no sistema. Na tela de trabalho, “Continuar depois” deixa o job rodando no servidor; ao retornar, a análise é recuperada pelo histórico local do navegador. O painel opcional “Ver o processo da análise” mostra as etapas sem expor conteúdo do PDF ou credenciais.
 
 ## Acompanhamento e falhas
 
@@ -76,7 +85,7 @@ Defina `PLANVISION_LOCAL_POSTGRES_PASSWORD` no `.env`; use a mesma senha, codifi
 docker compose up -d postgres redis
 ```
 
-Depois execute `npm run db:migrate`. Na primeira inicialização, o PlanVision verifica o banco administrativo `POSTGRES_ADMIN_DATABASE=postgres` e cria automaticamente o banco-alvo se ele não existir; o usuário PostgreSQL precisa ter a permissão `CREATEDB`. O servidor também inicializa o schema quando encontra um banco configurado. Para preparar uma instalação real, consulte [`docs/DEPLOY_PRODUCTION.md`](docs/DEPLOY_PRODUCTION.md).
+Depois de compilar, execute `npm run build` e `npm run db:migrate:dist`. Na primeira inicialização, o PlanVision verifica o banco administrativo `POSTGRES_ADMIN_DATABASE=postgres` e cria automaticamente o banco-alvo se ele não existir; o usuário PostgreSQL precisa ter a permissão `CREATEDB`. O servidor também inicializa o schema quando encontra um banco configurado. Para preparar uma instalação real, consulte [`docs/DEPLOY_PRODUCTION.md`](docs/DEPLOY_PRODUCTION.md).
 
 As migrações também criam a biblioteca versionada de símbolos. Ela importa o catálogo inicial da IT4 uma vez; alterações feitas em `/admin.html` ficam no banco e são usadas em análises novas. Desativar um item o retira das próximas decisões sem apagar versões ou afetar análises já criadas.
 
@@ -108,14 +117,7 @@ Para conferir a configuração sem enviar imagens, execute `npm run muse:check`.
 
 As decisões do Muse são armazenadas em cache por hash do lote, modelo, catálogo e imagens (`MUSE_CACHE_DIR`, por padrão `data/cache/muse`). Repetir a mesma análise não refaz chamadas remotas; uma nova imagem, modelo ou conjunto de evidências produz outra chave. O cache guarda somente a resposta estruturada do provedor, sem credencial nem prompt; ao ler, o adaptador revalida IDs, candidatos e coordenadas.
 
-Para habilitar a leitura vetorial e melhorar a leitura local, crie um ambiente Python e instale as dependências opcionais de visão computacional e OCR:
-
-```bash
-uv venv .venv
-uv pip install --python .venv/bin/python PyMuPDF opencv-python-headless pytesseract pypdf numpy Pillow
-```
-
-O worker mantém uma prévia leve para a interface e gera uma fonte de análise em alta resolução. A detecção de candidatos combina rótulos de texto, componentes vermelho/verde e formas vetoriais compactas independentes de cor, como curvas circulares, quadriláteros e grupos de contornos próximos. O recorte, a descrição geométrica e a origem da detecção ficam associados ao mesmo candidato; o log de inspeção mostra quantos vieram de cada pista. Essa primeira busca vetorial é limitada e ainda precisa ser medida contra ocorrências marcadas por uma pessoa. Cada candidato enviado ao Muse possui uma imagem de contexto e uma aproximação do mesmo ponto, com a posição calculada localmente e presa ao detector; o modelo classifica o símbolo, mas não pode deslocar a marcação para um item vizinho. Os códigos próximos são enviados como pistas adicionais, sem transformar código ou cor em identidade automática. Se nenhuma pista local gerar candidatos, o sistema usa quatro recortes sobrepostos como fallback. `VISION_DPI=180` é o padrão; aumente somente em máquinas com memória suficiente. O binário `tesseract-ocr` também precisa estar instalado no sistema para o OCR funcionar; sem ele, o texto vetorial continua sendo usado e o relatório registra o aviso. Quando instalado, o OCR faz uma passada na página e outra somente na camada vermelha para recuperar códigos pequenos.
+O worker mantém uma prévia leve para a interface e gera uma fonte de análise em alta resolução. A detecção de candidatos combina rótulos de texto, componentes vermelho/verde e formas vetoriais compactas independentes de cor, como curvas circulares, quadriláteros e grupos de contornos próximos. O recorte, a descrição geométrica e a origem da detecção ficam associados ao mesmo candidato; o log de inspeção mostra quantos vieram de cada pista. Essa primeira busca vetorial é limitada e ainda precisa ser medida contra ocorrências marcadas por uma pessoa. Cada candidato enviado ao Muse possui uma imagem de contexto e uma aproximação do mesmo ponto, com a posição calculada localmente e presa ao detector; o modelo classifica o símbolo, mas não pode deslocar a marcação para um item vizinho. Os códigos próximos são enviados como pistas adicionais, sem transformar código ou cor em identidade automática. Se nenhuma pista local gerar candidatos, o sistema usa quatro recortes sobrepostos como fallback. `VISION_DPI=180` é o padrão; aumente somente em máquinas com memória suficiente. O OCR tenta Tesseract em toda a página e na camada vermelha; se o binário não estiver disponível, RapidOCR é usado quando instalado. A imagem OCI de produção instala ambos, além do Poppler obrigatório.
 
 Na conferência, a planta pode ser ampliada com `Ctrl` + rolagem e navegada arrastando o desenho. Clique diretamente numa marcação para ajustar sua área; as alças ficam presas à imagem e não se deslocam durante o pan/zoom. As ações de aceitar, descartar, reclassificar, corrigir posição/área e adicionar ocorrência possuem histórico: use os botões no topo ou `Ctrl+Z` para desfazer e `Ctrl+Y` (ou `Ctrl+Shift+Z`) para refazer.
 

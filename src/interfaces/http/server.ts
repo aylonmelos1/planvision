@@ -47,6 +47,7 @@ export type ServerDependencies = {
   runtimeConfig?: AppConfig;
   getRuntimeConfig?: () => Promise<AppConfig>;
   databaseSettingsEnabled?: boolean;
+  checkReadiness?: () => Promise<void>;
 };
 
 const ADMIN_SESSION_COOKIE = "planvision_admin";
@@ -462,6 +463,15 @@ export function createApp(dependencies: ServerDependencies): express.Express {
     res.json({ ok: true, service: "planvision" });
   });
 
+  app.get("/readyz", async (_req, res) => {
+    try {
+      await dependencies.checkReadiness?.();
+      res.json({ ready: true, service: "planvision" });
+    } catch {
+      res.status(503).json({ ready: false, service: "planvision" });
+    }
+  });
+
   const sessionToken = (req: Request): string | undefined => cookieFromHeader(req.headers.cookie, ACCESS_SESSION_COOKIE);
   const authClientKey = (req: Request): string => req.ip || req.socket.remoteAddress || "unknown";
   const principalFrom = (res: Response): Principal | undefined => res.locals.principal as Principal | undefined;
@@ -648,7 +658,7 @@ export function createApp(dependencies: ServerDependencies): express.Express {
         "POST /v1/auth/login/challenge", "POST /v1/auth/login/verify",
         "POST /v1/auth/session", "POST /v1/admin/session"
       ]);
-      if (publicAuthEndpoints.has(`${req.method} ${req.path}`) || req.path === "/healthz") { next(); return; }
+      if (publicAuthEndpoints.has(`${req.method} ${req.path}`) || req.path === "/healthz" || req.path === "/readyz") { next(); return; }
       void dependencies.accessControl.resolveSession(sessionToken(req)).then((session) => {
         if (!session) {
           res.status(401).json({ error: { code: "AUTH_REQUIRED", message: "Entre no PlanVision para continuar" } });

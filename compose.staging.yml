@@ -1,0 +1,117 @@
+name: planvision-staging
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?Defina POSTGRES_DB em .env.staging}
+      POSTGRES_USER: ${POSTGRES_USER:?Defina POSTGRES_USER em .env.staging}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD em .env.staging}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  mailpit:
+    image: axllent/mailpit:v1.27
+    ports:
+      - "127.0.0.1:${PLANVISION_MAILPIT_UI_PORT:-8025}:8025"
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file:
+      - .env.staging
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 3000
+      DATABASE_URL: ${DATABASE_URL:?Defina DATABASE_URL usando postgres como host}
+      REDIS_URL: redis://redis:6379
+      POSTGRES_ADMIN_DATABASE: ${POSTGRES_ADMIN_DATABASE:-postgres}
+      STORAGE_ROOT: /var/lib/planvision
+      RUN_EMBEDDED_WORKER: "false"
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+      SMTP_SECURE: "false"
+      SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-planvision@localhost}
+      SMTP_FROM_NAME: ${SMTP_FROM_NAME:-PlanVision Staging}
+      AUTH_CHALLENGE_SECRET: ${AUTH_CHALLENGE_SECRET:?Defina AUTH_CHALLENGE_SECRET em .env.staging}
+      SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:?Defina SETTINGS_ENCRYPTION_KEY em .env.staging}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Defina ADMIN_PASSWORD em .env.staging}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:?Defina ADMIN_EMAIL em .env.staging}
+      MUSE_ENABLED: ${MUSE_ENABLED:-false}
+      MUSE_API_KEY: ${MUSE_API_KEY:-}
+      MUSE_CACHE_DIR: /var/lib/planvision/cache/muse
+      JEV_ENABLED: ${JEV_ENABLED:-false}
+      TYPESAFE_API_KEY: ${TYPESAFE_API_KEY:-}
+      LOG_FORMAT: ${LOG_FORMAT:-pretty}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports:
+      - "127.0.0.1:${PLANVISION_STAGING_PORT:-3000}:3000"
+    volumes:
+      - analysis-storage:/var/lib/planvision
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/readyz').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      start_period: 45s
+      retries: 6
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["node", "dist/src/runtime/worker.js"]
+    healthcheck:
+      disable: true
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: ${DATABASE_URL:?Defina DATABASE_URL usando postgres como host}
+      REDIS_URL: redis://redis:6379
+      POSTGRES_ADMIN_DATABASE: ${POSTGRES_ADMIN_DATABASE:-postgres}
+      STORAGE_ROOT: /var/lib/planvision
+      SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:?Defina SETTINGS_ENCRYPTION_KEY em .env.staging}
+      MUSE_ENABLED: ${MUSE_ENABLED:-false}
+      MUSE_API_KEY: ${MUSE_API_KEY:-}
+      MUSE_CACHE_DIR: /var/lib/planvision/cache/muse
+      JEV_ENABLED: ${JEV_ENABLED:-false}
+      TYPESAFE_API_KEY: ${TYPESAFE_API_KEY:-}
+      LOG_FORMAT: ${LOG_FORMAT:-pretty}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes:
+      - analysis-storage:/var/lib/planvision
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    stop_grace_period: 31m
+
+volumes:
+  postgres-data:
+  redis-data:
+  analysis-storage:

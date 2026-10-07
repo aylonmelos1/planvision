@@ -16,6 +16,8 @@
     "muse:check": "tsx src/runtime/muse-check.ts",
     "db:ensure": "tsx src/runtime/ensure-database.ts",
     "db:migrate": "tsx src/runtime/migrate.ts",
+    "db:ensure:dist": "node dist/src/runtime/ensure-database.js",
+    "db:migrate:dist": "node dist/src/runtime/migrate.js",
     "test": "vitest run",
     "test:watch": "vitest"
   },
@@ -41,5 +43,8 @@
     "tsx": "^4.20.3",
     "typescript": "^5.9.2",
     "vitest": "^3.2.4"
+  },
+  "engines": {
+    "node": ">=22.23.2 <23"
   }
 }

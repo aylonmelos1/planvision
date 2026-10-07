@@ -29,7 +29,7 @@ async function main(): Promise<void> {
     bootstrapAdminEmailConfigured: Boolean(config.adminEmail),
     emailChallengeSecretConfigured: Boolean(config.emailAuth?.challengeSecret && Buffer.byteLength(config.emailAuth.challengeSecret, "utf8") >= 32),
     emailDeliveryConfigured: emailDeliveryConfigured(config.emailAuth),
-    emailConfigurationMayBeInDatabase: Boolean(config.databaseUrl),
+    effectiveEmailConfigurationResolved: !config.databaseUrl,
     host: config.host,
     singleUserPasswordConfigured: Boolean(config.singleUserPassword)
   });
@@ -39,12 +39,14 @@ async function main(): Promise<void> {
   await storage.init();
 
   let repo: AnalysisRepository;
+  let databasePool: Pool | undefined;
   let accessControl: AccessControlService | undefined;
   let emailAuthentication: EmailAuthenticationService | undefined;
   let closeRepository = async (): Promise<void> => undefined;
   if (config.databaseUrl) {
     await ensurePostgresDatabase(config.databaseUrl, config.postgresAdminDatabase);
     const pool = new Pool({ connectionString: config.databaseUrl });
+    databasePool = pool;
     const postgres = new PostgresRepository(pool, catalog);
     await postgres.initialize();
     repo = postgres;
@@ -82,26 +84,50 @@ async function main(): Promise<void> {
     bootstrapAdminEmailConfigured: Boolean(config.adminEmail),
     emailChallengeSecretConfigured: Boolean(activeRuntimeConfig.emailAuth?.challengeSecret && Buffer.byteLength(activeRuntimeConfig.emailAuth.challengeSecret, "utf8") >= 32),
     emailDeliveryConfigured: emailDeliveryConfigured(activeRuntimeConfig.emailAuth),
-    emailConfigurationMayBeInDatabase: Boolean(config.databaseUrl),
+    effectiveEmailConfigurationResolved: true,
     host: config.host,
     singleUserPasswordConfigured: Boolean(config.singleUserPassword)
   });
   const dispatcher = await createDispatcher(repo, storage, catalog, config, logger, getRuntimeConfig);
-  const app = createApp({ repo, storage, catalog, enqueue: dispatcher.enqueue, prepareRetry: dispatcher.prepareRetry, logger, singleUserPassword: config.singleUserPassword, adminPassword: config.adminPassword, adminUsername: config.adminUsername, accessControl, emailAuthentication, maxUploadBytes: config.maxUploadBytes, muse: config.muse, runtimeConfig: config, getRuntimeConfig, databaseSettingsEnabled: Boolean(config.databaseUrl) });
+  const checkReadiness = async (): Promise<void> => {
+    if (databasePool) await databasePool.query("SELECT 1");
+    await dispatcher.checkReady();
+  };
+  const app = createApp({ repo, storage, catalog, enqueue: dispatcher.enqueue, prepareRetry: dispatcher.prepareRetry, logger, singleUserPassword: config.singleUserPassword, adminPassword: config.adminPassword, adminUsername: config.adminUsername, accessControl, emailAuthentication, maxUploadBytes: config.maxUploadBytes, muse: config.muse, runtimeConfig: config, getRuntimeConfig, databaseSettingsEnabled: Boolean(config.databaseUrl), checkReadiness });
   const server = app.listen(config.port, config.host, () => logger.info("server_ready", { address: `http://${config.host}:${config.port}` }));
   const storageCleanupTimer = setInterval(() => {
     void retryPendingAnalysisStorageCleanup({ repo, storage, logger });
   }, 60_000);
   storageCleanupTimer.unref();
 
-  const shutdown = async (): Promise<void> => {
-    clearInterval(storageCleanupTimer);
-    server.close();
-    await dispatcher.close();
-    await closeRepository();
+  let shutdownPromise: Promise<void> | undefined;
+  const shutdown = (): Promise<void> => {
+    if (shutdownPromise) return shutdownPromise;
+    shutdownPromise = (async () => {
+      clearInterval(storageCleanupTimer);
+      logger.info("server_draining");
+      const serverClosed = new Promise<void>((resolve, reject) => {
+        server.close((error) => error ? reject(error) : resolve());
+      });
+      server.closeIdleConnections();
+      await serverClosed;
+      try {
+        await dispatcher.close();
+      } finally {
+        await closeRepository();
+      }
+      logger.info("server_stopped");
+    })();
+    return shutdownPromise;
   };
-  process.once("SIGINT", () => void shutdown());
-  process.once("SIGTERM", () => void shutdown());
+  const handleShutdown = (): void => {
+    void shutdown().catch(() => {
+      process.exitCode = 1;
+      logger.error("server_shutdown_failed");
+    });
+  };
+  process.once("SIGINT", handleShutdown);
+  process.once("SIGTERM", handleShutdown);
 }
 
 main().catch((error) => {

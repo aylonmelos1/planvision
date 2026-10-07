@@ -8,7 +8,8 @@ export type RuntimeIdentityRequirements = {
   emailChallengeSecretConfigured?: boolean;
   emailDeliveryConfigured?: boolean;
   bootstrapAdminEmailConfigured?: boolean;
-  emailConfigurationMayBeInDatabase?: boolean;
+  /** True only after environment and persisted settings have been merged. */
+  effectiveEmailConfigurationResolved: boolean;
 };
 
 /** Prevent weak bootstrap credentials and externally exposed, unauthenticated memory mode. */
@@ -31,7 +32,7 @@ export function assertRuntimeIdentityRequirements(requirements: RuntimeIdentityR
   if (!requirements.bootstrapAdminEmailConfigured) {
     throw new Error("Em produção, configure ADMIN_EMAIL para identificar o superadministrador inicial.");
   }
-  if (!requirements.emailConfigurationMayBeInDatabase) {
+  if (requirements.effectiveEmailConfigurationResolved) {
     if (!requirements.emailChallengeSecretConfigured) {
       throw new Error("Em produção, configure AUTH_CHALLENGE_SECRET com pelo menos 32 bytes aleatórios.");
     }
