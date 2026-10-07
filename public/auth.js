@@ -122,7 +122,12 @@
 
   async function redirectIfAlreadyAuthenticated() {
     try {
-      const response = await fetch("/api/v1/auth/session", { credentials: "same-origin", headers: { Accept: "application/json" } });
+      const response = await fetch("/api/v1/auth/session/check", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: "{}"
+      });
       if (!response.ok) return false;
       const payload = await response.json().catch(() => ({}));
       if (!payload.authenticated) return false;

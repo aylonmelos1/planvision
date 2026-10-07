@@ -217,6 +217,15 @@ function accessCookieOptions(secure: boolean) {
   return { httpOnly: true, sameSite: "strict" as const, secure, path: "/", maxAge: ACCESS_SESSION_TTL_MS };
 }
 
+function preventCaching(res: Response): void {
+  res.setHeader("Cache-Control", "private, no-store, no-cache, max-age=0, must-revalidate");
+  res.setHeader("CDN-Cache-Control", "no-store");
+  res.setHeader("Cloudflare-CDN-Cache-Control", "no-store");
+  res.setHeader("Pragma", "no-cache");
+  res.setHeader("Expires", "0");
+  res.vary("Cookie");
+}
+
 function requireAdminSession(dependencies: ServerDependencies) {
   return (req: Request, res: Response, next: NextFunction): void => {
     if (!dependencies.adminPassword) {
@@ -356,6 +365,12 @@ export function createApp(dependencies: ServerDependencies): express.Express {
 
   app.disable("x-powered-by");
   app.use(express.json({ limit: "2mb" }));
+  // Authentication and API responses can contain account data. Keep them out
+  // of browser and CDN caches, including unauthenticated errors.
+  app.use("/api", (_req, res, next) => {
+    preventCaching(res);
+    next();
+  });
   // The public entry point is always the presentation site. Serve it explicitly
   // so an older SPA/auth bundle or a cached app shell cannot turn `/` into a
   // login dialog again.
@@ -414,6 +429,7 @@ export function createApp(dependencies: ServerDependencies): express.Express {
     "/security-totp/index.html": path.join(publicDir, "account.html")
   };
   app.get(Object.keys(protectedPages), (req, res) => {
+    preventCaching(res);
     if (!dependencies.accessControl) { res.redirect(`/login?next=${encodeURIComponent(req.path)}`); return; }
     void dependencies.accessControl.resolveSession(cookieFromHeader(req.headers.cookie, ACCESS_SESSION_COOKIE))
       .then((session) => {
@@ -439,6 +455,7 @@ export function createApp(dependencies: ServerDependencies): express.Express {
   // Guard the whole app subtree before static serving, including index.html
   // aliases and any assets added under public/app in future.
   app.use("/app", (req, res, next) => {
+    preventCaching(res);
     if (!dependencies.accessControl) {
       res.redirect(`/login?next=${encodeURIComponent(req.originalUrl)}`);
       return;
@@ -728,6 +745,7 @@ export function createApp(dependencies: ServerDependencies): express.Express {
   });
 
   const currentSessionHandler = async (req: Request, res: Response): Promise<void> => {
+    preventCaching(res);
     if (dependencies.accessControl) {
       const session = await dependencies.accessControl.resolveSession(sessionToken(req));
       if (!session) { res.status(401).json({ error: { code: "AUTH_REQUIRED", message: "Entre no PlanVision para continuar" } }); return; }
@@ -747,6 +765,9 @@ export function createApp(dependencies: ServerDependencies): express.Express {
   };
 
   app.get("/api/v1/auth/session", (req, res) => { void currentSessionHandler(req, res).catch((error) => sendError(res, error)); });
+  // POST avoids replaying stale cached GET /auth/session responses at a CDN.
+  // The API authentication middleware rejects requests without a valid cookie.
+  app.post("/api/v1/auth/session/check", (req, res) => { void currentSessionHandler(req, res).catch((error) => sendError(res, error)); });
   app.delete("/api/v1/auth/session", (req, res) => { void logoutHandler(req, res).catch((error) => sendError(res, error)); });
   app.get("/api/v1/admin/session", (req, res) => { void currentSessionHandler(req, res).catch((error) => sendError(res, error)); });
   app.delete("/api/v1/admin/session", (req, res) => { void logoutHandler(req, res).catch((error) => sendError(res, error)); });
