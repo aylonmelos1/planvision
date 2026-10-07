@@ -600,18 +600,29 @@
       return;
     }
     setNotice("");
-    const tasks = [loadUsers(), loadPermissions(), loadAudit()];
-    if (state.user?.superadmin) tasks.push(loadPendingRegistrations());
-    const results = await Promise.allSettled(tasks);
+    const tasks = [
+      { label: "usuários subordinados", load: loadUsers },
+      { label: "catálogo de permissões", load: loadPermissions },
+      { label: "histórico de acessos", load: loadAudit }
+    ];
+    if (state.user?.superadmin) tasks.push({ label: "cadastros pendentes", load: loadPendingRegistrations });
+    const results = await Promise.allSettled(tasks.map(({ load }) => load()));
     renderRegistrationQueue();
-    const failures = results.filter((result) => result.status === "rejected");
-    const authFailure = failures.find((result) => result.reason?.status === 401);
+    const failures = results.flatMap((result, index) => result.status === "rejected"
+      ? [{ label: tasks[index].label, error: result.reason }]
+      : []);
+    const authFailure = failures.find((result) => result.error?.status === 401);
     if (authFailure) return showLogin("Sua sessão expirou. Entre novamente.");
     if (failures.length) {
-      const denied = failures.some((result) => result.reason?.status === 403);
-      setNotice(denied
-        ? "Sua conta não tem alçada para uma ou mais funções de gestão. Peça ao administrador para revisar suas permissões."
-        : failures[0].reason?.message || "Não foi possível carregar todos os dados de acesso.", true);
+      const csrfFailures = failures.filter((result) => result.error?.code === "CSRF_ORIGIN_REJECTED");
+      if (csrfFailures.length) {
+        setNotice(`A validação de origem bloqueou o carregamento de ${csrfFailures.map((result) => result.label).join(", ")}. Atualize a página e tente novamente.`, true);
+      } else {
+        const denied = failures.filter((result) => result.error?.status === 403).map((result) => result.label);
+        setNotice(denied.length
+          ? `A API negou acesso a: ${denied.join(", ")}. Confira as permissões desta conta.`
+          : `Não foi possível carregar ${failures.map((result) => result.label).join(", ")}: ${failures[0].error?.message || "erro inesperado"}`, true);
+      }
     }
   }
 

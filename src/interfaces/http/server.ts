@@ -477,7 +477,10 @@ export function createApp(dependencies: ServerDependencies): express.Express {
   const principalFrom = (res: Response): Principal | undefined => res.locals.principal as Principal | undefined;
   const authenticatedActor = async (req: Request): Promise<Principal> => {
     if (!dependencies.accessControl) throw new PlanvisionError("ACCESS_CONTROL_UNAVAILABLE", "A gestão de acesso exige banco de dados configurado", 503);
-    if (sessionToken(req) && !hasSameOrigin(req)) throw new PlanvisionError("CSRF_ORIGIN_REJECTED", "A origem da solicitação não corresponde à sessão autenticada", 403);
+    const isSafeMethod = ["GET", "HEAD", "OPTIONS"].includes(req.method);
+    if (!isSafeMethod && sessionToken(req) && !hasSameOrigin(req)) {
+      throw new PlanvisionError("CSRF_ORIGIN_REJECTED", "A origem da solicitação não corresponde à sessão autenticada", 403);
+    }
     const session = await dependencies.accessControl.resolveSession(sessionToken(req));
     if (!session) throw new PlanvisionError("AUTH_REQUIRED", "Entre no PlanVision para continuar", 401);
     return session.principal;
