@@ -171,7 +171,7 @@
       ["analysis", "Análise de plantas", "Limites e resolução da leitura local de PDFs."],
       ["jev", "Jev", "Classificação de candidatos e parâmetros de confiança."],
       ["muse", "Muse", "Leitura visual de imagens e sugestões de cadastro."],
-      ["auth", "Acesso e e-mail", "Segredo dos códigos e provedor usado para login, cadastro e confirmação de e-mail."]
+      ["auth", "Acesso e e-mail", "Segredo de autenticação e envio de e-mails para cadastro, atualização de endereço e recuperação de senha."]
     ]) {
       const group = document.createElement("section");
       group.className = "settings-group";

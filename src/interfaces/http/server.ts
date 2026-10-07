@@ -428,6 +428,10 @@ export function createApp(dependencies: ServerDependencies): express.Express {
     "/security-totp/": path.join(publicDir, "account.html"),
     "/security-totp/index.html": path.join(publicDir, "account.html")
   };
+  const sendAccessDeniedPage = (res: Response): void => {
+    preventCaching(res);
+    res.status(403).sendFile(path.join(publicDir, "errors", "403.html"));
+  };
   app.get(Object.keys(protectedPages), (req, res) => {
     preventCaching(res);
     if (!dependencies.accessControl) { res.redirect(`/login?next=${encodeURIComponent(req.path)}`); return; }
@@ -435,7 +439,7 @@ export function createApp(dependencies: ServerDependencies): express.Express {
       .then((session) => {
         if (!session) { res.redirect(`/login?next=${encodeURIComponent(req.path)}`); return; }
         if (!canAccessProtectedPage(req.path, session.principal)) {
-          res.status(403).send("Sua conta não tem permissão para acessar esta área do PlanVision.");
+          sendAccessDeniedPage(res);
           return;
         }
         if (req.path.startsWith("/security/totp") || req.path.startsWith("/security-totp")) {
@@ -467,7 +471,7 @@ export function createApp(dependencies: ServerDependencies): express.Express {
           return;
         }
         if (!canAccessProtectedPage("/app", session.principal)) {
-          res.status(403).send("Sua conta não tem permissão para acessar análises no PlanVision.");
+          sendAccessDeniedPage(res);
           return;
         }
         next();
@@ -475,6 +479,11 @@ export function createApp(dependencies: ServerDependencies): express.Express {
       .catch(() => res.status(500).send("Não foi possível validar a sessão"));
   });
   app.use(express.static(publicDir));
+
+  app.get("/404", (_req, res) => {
+    preventCaching(res);
+    res.status(404).sendFile(path.join(publicDir, "errors", "404.html"));
+  });
 
   app.get("/healthz", async (_req, res) => {
     res.json({ ok: true, service: "planvision" });
@@ -515,7 +524,7 @@ export function createApp(dependencies: ServerDependencies): express.Express {
 
   const emailAuthUnavailable = (res: Response): EmailAuthenticationService | undefined => {
     if (!dependencies.emailAuthentication) {
-      res.status(503).json({ error: { code: "AUTHENTICATION_NOT_CONFIGURED", message: "A autenticação por e-mail não está configurada neste processo" } });
+      res.status(503).json({ error: { code: "AUTHENTICATION_NOT_CONFIGURED", message: "A autenticação de conta não está configurada neste processo" } });
       return undefined;
     }
     return dependencies.emailAuthentication;
@@ -558,7 +567,13 @@ export function createApp(dependencies: ServerDependencies): express.Express {
     if (!emailAuth) return;
     try {
       const input = authLoginBodySchema.parse(req.body);
-      res.json(await emailAuth.beginLogin(input.username, input.password, authClientKey(req)));
+      const result = await emailAuth.beginLogin(input.username, input.password, authClientKey(req));
+      if ("token" in result) {
+        res.cookie(ACCESS_SESSION_COOKIE, result.token, accessCookieOptions(process.env.NODE_ENV === "production"));
+        res.json({ authenticated: true, principal: result.session.principal, expiresAt: result.session.expiresAt });
+        return;
+      }
+      res.json(result);
     } catch (error) { sendAuthenticationError(res, error); }
   });
   app.post("/api/v1/auth/login/verify", async (req, res) => {
@@ -662,12 +677,12 @@ export function createApp(dependencies: ServerDependencies): express.Express {
     } catch (error) { sendAuthenticationError(res, error); }
   });
 
-  // Password-only endpoints stay closed even when database or mail config is unavailable.
+  // Legacy endpoints stay closed so no authentication path can bypass the account login flow.
   app.post("/api/v1/auth/session", (req, res) => {
-    res.status(410).json({ error: { code: "EMAIL_OTP_REQUIRED", message: "Use /api/v1/auth/login/challenge e /api/v1/auth/login/verify para entrar" } });
+    res.status(410).json({ error: { code: "LEGACY_AUTH_ENDPOINT", message: "Este endpoint foi desativado. Use /api/v1/auth/login/challenge para entrar" } });
   });
   app.post("/api/v1/admin/session", (req, res) => {
-    res.status(410).json({ error: { code: "EMAIL_OTP_REQUIRED", message: "Use a autenticação de conta com código por e-mail" } });
+    res.status(410).json({ error: { code: "LEGACY_AUTH_ENDPOINT", message: "Este endpoint foi desativado. Use a autenticação de conta do PlanVision" } });
   });
 
   app.use("/api", (req, res, next) => {
@@ -1487,6 +1502,18 @@ export function createApp(dependencies: ServerDependencies): express.Express {
       if (!artifact) throw new PlanvisionError("ARTIFACT_NOT_FOUND", "O relatório ainda não foi gerado", 404);
       res.download(dependencies.storage.safeDownloadPath(artifact.path), kind === "csv" ? "quantificacao.csv" : "relatorio.md");
     } catch (error) { sendError(res, error); }
+  });
+
+  // Only browser document navigations receive the branded 404. Unknown API
+  // endpoints and missing static assets retain their existing response paths.
+  app.use((req, res, next) => {
+    const acceptsHtml = /(?:^|,)\s*(?:text\/html|application\/xhtml\+xml)(?:\s*;[^,]*)?/i.test(req.get("accept") || "");
+    if (req.method !== "GET" || req.path === "/api" || req.path.startsWith("/api/") || !acceptsHtml) {
+      next();
+      return;
+    }
+    preventCaching(res);
+    res.status(404).sendFile(path.join(publicDir, "errors", "404.html"));
   });
 
   app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => sendError(res, error));

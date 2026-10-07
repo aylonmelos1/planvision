@@ -60,7 +60,7 @@ describe("API HTTP", () => {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: "admin", password: "secret" })
       });
       expect(legacy.status).toBe(410);
-      expect(await legacy.json()).toMatchObject({ error: { code: "EMAIL_OTP_REQUIRED" } });
+      expect(await legacy.json()).toMatchObject({ error: { code: "LEGACY_AUTH_ENDPOINT" } });
       expect(login).not.toHaveBeenCalled();
       for (const pathname of ["/app", "/app/", "/app/index.html", "/app/private.js", "/admin.html"]) {
         const protectedPage = await fetch(`${base}${pathname}`, { redirect: "manual" });
@@ -90,7 +90,7 @@ describe("API HTTP", () => {
           body: JSON.stringify({ username: "admin", password: "senha-legada" })
         });
         expect(response.status, pathname).toBe(410);
-        expect(await response.json()).toMatchObject({ error: { code: "EMAIL_OTP_REQUIRED" } });
+        expect(await response.json()).toMatchObject({ error: { code: "LEGACY_AUTH_ENDPOINT" } });
         expect(response.headers.get("set-cookie"), pathname).toBeNull();
       }
     } finally {
@@ -98,7 +98,7 @@ describe("API HTTP", () => {
     }
   });
 
-  it("cria cookie somente após a rota de verificação do código", async () => {
+  it("cria cookie somente após validar o segundo fator do autenticador", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "planvision-auth-otp-"));
     const storage = new Storage(root); await storage.init();
     const principal: Principal = {
@@ -107,7 +107,7 @@ describe("API HTTP", () => {
       createdAt: "2026-10-05T00:00:00.000Z", permissions: [{ permission: "analyses.create", canDelegate: false, grantedAt: "2026-10-05T00:00:00.000Z" }]
     };
     const emailAuthentication = {
-      beginLogin: vi.fn(async () => ({ challengeId: "11111111-1111-4111-8111-111111111111", deliveryHint: "o••••@example.com" })),
+      beginLogin: vi.fn(async () => ({ challengeId: "11111111-1111-4111-8111-111111111111", method: "totp" as const })),
       verifyLogin: vi.fn(async () => ({ token: "otp-session-token", session: { principal, expiresAt: "2026-10-05T08:00:00.000Z" } })),
       beginRegistration: vi.fn(async () => ({ challengeId: "22222222-2222-4222-8222-222222222222", deliveryHint: "o••••@example.com" })),
       verifyRegistration: vi.fn(async () => ({ registered: true as const, pendingApproval: true as const }))
@@ -129,7 +129,7 @@ describe("API HTTP", () => {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: "operador", password: "senha-segura-2026" })
       });
       expect(challenge.status).toBe(200);
-      expect(await challenge.json()).toMatchObject({ challengeId: "11111111-1111-4111-8111-111111111111" });
+      expect(await challenge.json()).toMatchObject({ challengeId: "11111111-1111-4111-8111-111111111111", method: "totp" });
       expect(challenge.headers.get("set-cookie")).toBeNull();
 
       const verified = await fetch(`${base}/api/v1/auth/login/verify`, {

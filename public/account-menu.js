@@ -10,13 +10,7 @@
     </button>
     <div class="account-menu-panel" hidden>
       <div class="account-menu-identity"><strong data-account-name>Conta PlanVision</strong><span data-account-username></span></div>
-      <div class="account-menu-links" aria-label="Áreas do PlanVision">
-        <a id="analysis-entry-link" href="/app">Análises</a>
-        <a id="library-entry-link" href="/admin.html" hidden>Biblioteca de símbolos</a>
-        <a id="users-entry-link" href="/access.html#access-management" hidden>Usuários e permissões</a>
-        <a id="security-entry-link" href="/account.html">Configurações do usuário</a>
-        <a id="settings-entry-link" href="/settings.html" hidden>Configurações do sistema</a>
-      </div>
+      <div class="account-menu-links" aria-label="Áreas do PlanVision"></div>
       <button id="logout-button" class="account-menu-logout" type="button">Sair da conta</button>
     </div>`;
 
@@ -68,6 +62,38 @@
     return grants.some((grant) => grant.key === key || (implied[grant.key] || []).includes(key));
   }
 
+  function canAccessAnalysisWorkspace(principal, grants) {
+    return principal?.superadmin || [
+      "analyses.create", "analyses.read_own", "analyses.read_team", "analyses.read_all",
+      "analyses.review_own", "analyses.review_team", "analyses.review_all"
+    ].some((permission) => has(principal, grants, permission));
+  }
+
+  function canManageUsers(principal, grants) {
+    if (principal?.superadmin) return true;
+    return has(principal, grants, "admin.users") &&
+      grants.some((grant) => grant.key === "admin.users" && grant.canDelegate) &&
+      has(principal, grants, "access.delegate");
+  }
+
+  function renderLinks(principal, grants) {
+    const links = [];
+    if (canAccessAnalysisWorkspace(principal, grants)) links.push(["/app", "Análises"]);
+    if (has(principal, grants, "library.read")) links.push(["/admin.html", "Biblioteca de símbolos"]);
+    if (canManageUsers(principal, grants)) links.push(["/access.html#access-management", "Usuários e permissões"]);
+    // Every authenticated user can reach their own profile and security settings.
+    links.push(["/account.html", "Configurações do usuário"]);
+    if (has(principal, grants, "admin.settings")) links.push(["/settings.html", "Configurações do sistema"]);
+
+    const container = root.querySelector(".account-menu-links");
+    for (const [href, label] of links) {
+      const link = document.createElement("a");
+      link.href = href;
+      link.textContent = label;
+      container.append(link);
+    }
+  }
+
   function markCurrentPage() {
     const path = window.location.pathname.replace(/\/+$/, "") || "/app";
     for (const link of root.querySelectorAll(".account-menu-links a")) {
@@ -76,16 +102,19 @@
     }
   }
 
-  void fetch("/api/v1/auth/session", { credentials: "same-origin", cache: "no-store" }).then(async (response) => {
+  void fetch("/api/v1/auth/session/check", {
+    method: "POST",
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "Pragma": "no-cache" },
+    body: "{}"
+  }).then(async (response) => {
     if (!response.ok) return;
     const payload = await response.json();
     const principal = payload.principal;
-    if (!principal) return;
+    if (!payload.authenticated || !principal) return;
     const grants = grantsOf(principal);
-    root.querySelector("#library-entry-link").hidden = !has(principal, grants, "library.read");
-    const mayDelegateUserManagement = principal.superadmin || (grants.some((grant) => grant.key === "admin.users" && grant.canDelegate) && has(principal, grants, "access.delegate"));
-    root.querySelector("#users-entry-link").hidden = !mayDelegateUserManagement;
-    root.querySelector("#settings-entry-link").hidden = !has(principal, grants, "admin.settings");
+    renderLinks(principal, grants);
     root.querySelector("[data-account-name]").textContent = principal.displayName || principal.username || "Conta PlanVision";
     root.querySelector("[data-account-username]").textContent = principal.email || (principal.username ? `@${principal.username}` : "Sessão autenticada");
     root.hidden = false;

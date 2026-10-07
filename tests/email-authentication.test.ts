@@ -85,25 +85,22 @@ describe("email authentication challenges", () => {
     expect(sent).toHaveLength(0);
   });
 
-  it("fails explicitly for accounts without email and verifies unverified admin email only with the OTP", async () => {
+  it("allows password login without an e-mail verification challenge", async () => {
     const passwordHash = await hash("Senha-segura-para-cadastro-2026", 4);
+    const session: AuthSession = { principal: { ...principal, email: undefined, emailVerified: false }, expiresAt: "2026-10-05T20:00:00.000Z" };
     const noEmail = setup({
-      findUserByUsername: vi.fn(async () => ({ ...principal, email: undefined, passwordHash }))
+      findUserByUsername: vi.fn(async () => ({ ...principal, email: undefined, passwordHash })),
+      createPasswordLoginSession: vi.fn(async () => session)
     });
-    await expect(noEmail.service.beginLogin("operador", "Senha-segura-para-cadastro-2026", "127.0.0.1"))
-      .rejects.toMatchObject({ code: "ACCOUNT_EMAIL_REQUIRED" });
+    const result = await noEmail.service.beginLogin("operador", "Senha-segura-para-cadastro-2026", "127.0.0.1", new Date("2026-10-05T12:00:00.000Z"));
+    if (!("token" in result)) throw new Error("A conta sem TOTP deveria entrar diretamente");
 
-    const session: AuthSession = { principal: { ...principal, emailVerified: true }, expiresAt: "2026-10-05T20:00:00.000Z" };
-    const configured = setup({
-      findUserByUsername: vi.fn(async () => ({ ...principal, passwordHash })),
-      verifyLoginChallenge: vi.fn(async () => ({ status: "verified" as const, value: session }))
-    });
-    const challenge = await configured.service.beginLogin("operador", "Senha-segura-para-cadastro-2026", "127.0.0.1");
-    const result = await configured.service.verifyLogin(challenge.challengeId, configured.sent[0].code, "127.0.0.1", new Date("2026-10-05T12:00:00.000Z"));
-    const verifyInput = vi.mocked(configured.repository.verifyLoginChallenge).mock.calls[0][0];
-    expect(result.session.principal.emailVerified).toBe(true);
-    expect(verifyInput.sessionTokenHash).toBe(createHash("sha256").update(result.token).digest("hex"));
-    expect(verifyInput.sessionTokenHash).not.toBe(result.token);
+    const sessionInput = vi.mocked(noEmail.repository.createPasswordLoginSession).mock.calls[0][0];
+    expect(result.session).toEqual(session);
+    expect(sessionInput.sessionTokenHash).toBe(createHash("sha256").update(result.token).digest("hex"));
+    expect(sessionInput.sessionTokenHash).not.toBe(result.token);
+    expect(noEmail.repository.createAuthChallenge).not.toHaveBeenCalled();
+    expect(noEmail.sent).toHaveLength(0);
   });
 
   it("stops on persistent rate limits and cancels an undeliverable challenge without leaking provider details", async () => {

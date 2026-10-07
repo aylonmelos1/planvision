@@ -28,7 +28,7 @@ export const runtimeSettingDefinitions: RuntimeSettingDefinition[] = [
   { key: "MUSE_API_KEY", envName: "MUSE_API_KEY", group: "muse", label: "Chave da API Muse", description: "Criptografada no banco; nunca volta visível pela API.", kind: "secret" },
   { key: "MUSE_MODEL", envName: "MUSE_MODEL", group: "muse", label: "Modelo Muse", description: "Identificador do modelo de leitura visual.", kind: "select", options: ["muse-spark-1.3"], allowCustom: true },
   { key: "MUSE_BASE_URL", envName: "MUSE_BASE_URL", group: "muse", label: "URL base Muse", description: "URL HTTP ou HTTPS da API visual.", kind: "text" },
-  { key: "AUTH_CHALLENGE_SECRET", envName: "AUTH_CHALLENGE_SECRET", group: "auth", label: "Segredo dos códigos de acesso", description: "Criptografado no banco; assina códigos e limites contra tentativas.", kind: "secret" },
+  { key: "AUTH_CHALLENGE_SECRET", envName: "AUTH_CHALLENGE_SECRET", group: "auth", label: "Segredo de autenticação", description: "Criptografado no banco; protege códigos de cadastro, recuperação de senha, alteração de e-mail e limites de tentativas.", kind: "secret" },
   { key: "AUTH_EMAIL_API_URL", envName: "AUTH_EMAIL_API_URL", group: "auth", label: "Endpoint de envio de e-mail", description: "API compatível com o formato de envio Resend. Novos códigos usam este endpoint.", kind: "text" },
   { key: "AUTH_EMAIL_API_KEY", envName: "AUTH_EMAIL_API_KEY", group: "auth", label: "Chave da API de e-mail", description: "Criptografada no banco; nunca volta visível pela API.", kind: "secret" },
   { key: "AUTH_EMAIL_FROM", envName: "AUTH_EMAIL_FROM", group: "auth", label: "Remetente da API de e-mail", description: "Endereço verificado pelo provedor HTTP de e-mail.", kind: "text" },

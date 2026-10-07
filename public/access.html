@@ -8,7 +8,7 @@
     <title>Usuários e permissões — PlanVision</title>
     <link rel="stylesheet" href="/access.css">
     <link rel="stylesheet" href="/account-menu.css?v=20261006-account-nav2">
-    <script defer src="/account-menu.js?v=20261006-account-nav2"></script>
+    <script defer src="/account-menu.js?v=20261007-menu-session1"></script>
     <script defer src="/access.js?v=20261007-access-errors1"></script>
   </head>
   <body>
@@ -36,11 +36,11 @@
             </div>
 
             <form id="create-form" class="create-form" hidden>
-              <div class="create-heading"><div><h3>Novo usuário</h3><p>Escolha o acesso inicial. Senhas precisam ter pelo menos 12 caracteres; o primeiro código confirma o e-mail.</p></div><button id="cancel-create" class="quiet-button" type="button">Cancelar</button></div>
+              <div class="create-heading"><div><h3>Novo usuário</h3><p>Escolha o acesso inicial. Senhas precisam ter pelo menos 12 caracteres. A verificação em duas etapas é opcional e será configurada pela pessoa na própria conta.</p></div><button id="cancel-create" class="quiet-button" type="button">Cancelar</button></div>
               <div class="create-grid">
                 <label>Nome de exibição<input id="new-display-name" name="displayName" maxlength="120" required autocomplete="name"></label>
                 <label>Usuário<input id="new-username" name="username" minlength="2" maxlength="80" required autocomplete="off" autocapitalize="none" spellcheck="false"></label>
-                <label>E-mail para confirmação em duas etapas<input id="new-email" name="email" type="email" maxlength="254" required autocomplete="email"><small>O usuário confirmará o endereço ao receber o primeiro código.</small></label>
+                <label>E-mail de contato e recuperação<input id="new-email" name="email" type="email" maxlength="254" required autocomplete="email"><small>A confirmação deste endereço não é exigida para entrar; ela permite usar a recuperação de senha.</small></label>
                 <label>Senha inicial<input id="new-password" name="password" type="password" minlength="12" maxlength="200" required autocomplete="new-password"><small>A senha não será exibida novamente.</small></label>
               </div>
               <fieldset id="initial-permissions" class="initial-permissions"><legend>Acessos iniciais</legend><p class="field-hint">Conceda apenas permissões que você pode delegar. Os acessos podem ser alterados depois.</p><div id="initial-permission-list" class="initial-permission-list"></div></fieldset>

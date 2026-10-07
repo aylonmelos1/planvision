@@ -650,6 +650,52 @@ export class PostgresAccessControlRepository implements AccessControlRepository 
     } finally { client.release(); }
   }
 
+  async createPasswordLoginSession(input: {
+    userId: string;
+    expectedPasswordHash: string;
+    sessionTokenHash: string;
+    sessionExpiresAt: string;
+    now: string;
+  }): Promise<AuthSession | undefined> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const userResult = await client.query(
+        "SELECT * FROM access_users WHERE id=$1 FOR UPDATE",
+        [input.userId]
+      );
+      const row = userResult.rows[0] as DbRow | undefined;
+      if (!row || String(row.password_hash) !== input.expectedPasswordHash
+        || !Boolean(row.active) || String(row.registration_status) !== "approved"
+        || row.totp_enabled_at) {
+        await client.query("COMMIT");
+        return undefined;
+      }
+
+      await client.query(
+        "INSERT INTO access_sessions(id,user_id,token_hash,created_at,expires_at) VALUES ($1,$2,$3,$4,$5)",
+        [randomUUID(), input.userId, input.sessionTokenHash, input.now, input.sessionExpiresAt]
+      );
+      await this.insertAudit(client, {
+        actorUserId: input.userId,
+        targetUserId: input.userId,
+        action: "session_started"
+      });
+      const grantsResult = await client.query(
+        "SELECT * FROM access_user_permission_grants WHERE user_id=$1 ORDER BY permission_key",
+        [input.userId]
+      );
+      await client.query("COMMIT");
+      return {
+        principal: principal(row, grantsFrom(grantsResult.rows as DbRow[])),
+        expiresAt: input.sessionExpiresAt
+      };
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally { client.release(); }
+  }
+
   async disableTotp(input: { userId: string; matchedStep?: number; recoveryCodeHash?: string; now: string }): Promise<boolean> {
     const client = await this.pool.connect();
     try {

@@ -2,14 +2,14 @@
 <html lang="pt-BR">
   <head>
     <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#102a43">
-    <link rel="icon" href="data:,"><link rel="stylesheet" href="/auth.css?v=20261006-password-reset1"><link rel="stylesheet" href="/motion.css?v=20261006-motion1"><script defer src="/auth.js?v=20261007-session-check1"></script>
+    <link rel="icon" href="data:,"><link rel="stylesheet" href="/auth.css?v=20261006-password-reset1"><link rel="stylesheet" href="/motion.css?v=20261006-motion1"><script defer src="/auth.js?v=20261007-optional-totp-login1"></script>
     <title>Entrar — PlanVision</title>
   </head>
   <body class="auth-page" data-page="login">
     <header class="auth-header"><a class="brand" href="/" aria-label="PlanVision início"><span class="brand-mark" aria-hidden="true">⌁</span><span><strong>PlanVision</strong><small>QUANTIFICAÇÃO PPCI</small></span></a><a class="auth-header-link" href="/">← Conhecer o PlanVision</a></header>
     <main class="auth-layout">
-      <aside class="auth-aside"><p class="eyebrow"><span class="eyebrow-dot"></span> ACESSO AO AMBIENTE</p><h1>Seu trabalho com plantas, organizado em um só lugar.</h1><p>Entre para acompanhar análises, revisar marcações e consultar o histórico liberado para sua conta.</p><div class="auth-aside-note"><span class="aside-icon" aria-hidden="true">⌖</span><span><strong>Uma etapa de segurança a mais</strong><small>Depois da senha, confirmamos sua identidade com um código enviado por e-mail.</small></span></div><div class="aside-grid" aria-hidden="true"><span></span><span></span><span></span><span></span></div></aside>
-      <section class="auth-card" aria-labelledby="page-title"><div class="auth-card-mark" aria-hidden="true">⌁</div><p class="eyebrow">BEM-VINDO DE VOLTA</p><h2 id="page-title">Entre na sua conta</h2><p class="auth-intro">Informe seu usuário e senha. Em seguida, enviaremos um código de confirmação ao seu e-mail.</p>
+      <aside class="auth-aside"><p class="eyebrow"><span class="eyebrow-dot"></span> ACESSO AO AMBIENTE</p><h1>Seu trabalho com plantas, organizado em um só lugar.</h1><p>Entre para acompanhar análises, revisar marcações e consultar o histórico liberado para sua conta.</p><div class="auth-aside-note"><span class="aside-icon" aria-hidden="true">⌖</span><span><strong>Segurança configurada por você</strong><small>Ative a verificação em duas etapas nas configurações da conta para exigir seu aplicativo autenticador no acesso.</small></span></div><div class="aside-grid" aria-hidden="true"><span></span><span></span><span></span><span></span></div></aside>
+      <section class="auth-card" aria-labelledby="page-title"><div class="auth-card-mark" aria-hidden="true">⌁</div><p class="eyebrow">BEM-VINDO DE VOLTA</p><h2 id="page-title">Entre na sua conta</h2><p class="auth-intro">Informe seu usuário e senha. Se você ativou a verificação em duas etapas, também será solicitado o código do seu autenticador.</p>
         <div id="auth-notice" class="auth-notice" role="status" hidden></div>
         <form id="login-form" class="auth-form" novalidate>
           <label for="username">Usuário</label><input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required>
@@ -19,9 +19,9 @@
         </form>
         <p class="auth-switch auth-forgot-link"><a href="/esqueci-senha">Esqueci minha senha</a></p>
         <p class="auth-switch">Ainda não tem conta? <a href="/cadastro">Solicite seu cadastro</a></p>
-        <p class="auth-security"><span aria-hidden="true">▣</span> Sua senha e o código não ficam salvos neste navegador.</p>
+        <p class="auth-security"><span aria-hidden="true">▣</span> Sua senha não fica salva neste navegador. O código do autenticador é solicitado se você ativar essa proteção.</p>
       </section>
     </main>
-    <footer class="auth-footer"><a href="/">PlanVision</a><span>Acesso protegido por confirmação de e-mail</span></footer>
+    <footer class="auth-footer"><a href="/">PlanVision</a><span>A senha protege sua conta; o segundo fator é opcional e configurado por você.</span></footer>
   </body>
 </html>

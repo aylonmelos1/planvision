@@ -164,6 +164,11 @@
           password: $("password").value
         });
         $("password").value = "";
+        if (payload.authenticated === true) {
+          sessionStorage.removeItem(challengeStorageKey);
+          window.location.replace(next);
+          return;
+        }
         startVerification({ challengeId: payload.challengeId, deliveryHint: payload.deliveryHint, method: payload.method, flow: "login", destination: next });
       } catch (error) {
         $("password").value = "";
@@ -235,6 +240,12 @@
         ? "Sem o aplicativo? Use um dos códigos de recuperação guardados ao ativar a verificação em duas etapas."
         : "Não recebeu? Confira a caixa de spam ou volte ao login para solicitar outro código.";
     }
+    if (flow === "login" && challengeId && challenge?.method !== "totp") {
+      $("page-title").textContent = "Acesse com sua senha";
+      $("delivery-copy").textContent = "O código por e-mail deixou de ser usado para entrar. Volte ao login e informe seu usuário e senha.";
+      form.hidden = true;
+      $("verify-help").textContent = "A verificação em duas etapas, quando ativada, usa o aplicativo autenticador configurado na sua conta.";
+    }
     if (challengeMissing) {
       setError("Esta confirmação não está mais disponível. Volte e solicite um novo código.");
       form.hidden = true;
@@ -279,7 +290,7 @@
           $("verify-help").hidden = true;
           $("approval-complete").hidden = false;
           $("approval-complete-title").textContent = "E-mail atualizado";
-          $("approval-complete-copy").textContent = "O endereço foi confirmado e já poderá receber os códigos de acesso da conta.";
+          $("approval-complete-copy").textContent = "O endereço foi confirmado e poderá ser usado para recuperar a senha e receber comunicações da conta.";
           $("approval-complete-link").href = "/access.html";
           $("approval-complete-link").textContent = "Voltar ao gerenciamento";
           setNotice("Novo endereço de e-mail confirmado.");

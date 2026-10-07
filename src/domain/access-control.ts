@@ -148,6 +148,13 @@ export interface AccessControlRepository {
   disableTotp(input: { userId: string; matchedStep?: number; recoveryCodeHash?: string; now: string }): Promise<boolean>;
   verifyRegistrationChallenge(input: { id: string; codeHash: string; now: string }): Promise<AuthChallengeVerification<AccessUser>>;
   verifyLoginChallenge(input: { id: string; codeHash: string; now: string; sessionTokenHash: string; sessionExpiresAt: string }): Promise<AuthChallengeVerification<AuthSession>>;
+  createPasswordLoginSession(input: {
+    userId: string;
+    expectedPasswordHash: string;
+    sessionTokenHash: string;
+    sessionExpiresAt: string;
+    now: string;
+  }): Promise<AuthSession | undefined>;
   verifyEmailUpdateChallenge(input: { id: string; userId: string; codeHash: string; now: string }): Promise<AuthChallengeVerification<AccessUser>>;
   completePasswordResetChallenge(input: { id: string; codeHash: string; newPasswordHash: string; now: string }): Promise<AuthChallengeVerification<true>>;
   listPendingRegistrations(): Promise<Principal[]>;

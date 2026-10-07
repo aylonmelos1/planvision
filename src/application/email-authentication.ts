@@ -39,6 +39,7 @@ export type RegistrationInput = {
 };
 
 export type ChallengeResponse = { challengeId: string; method: "email" | "totp"; deliveryHint?: string };
+export type BeginLoginResponse = ChallengeResponse | { token: string; session: AuthSession };
 
 function normalizeEmail(email: string): string {
   return email.trim().normalize("NFKC").toLocaleLowerCase("en-US");
@@ -77,7 +78,7 @@ function assertChallengeCode(code: string): void {
   if (!/^\d{6}$/.test(code)) throw new PlanvisionError("INVALID_VERIFICATION_CODE", "Informe o código de seis dígitos", 400);
 }
 
-function authCodePurpose(purpose: AuthChallengePurpose): EmailCodePurpose {
+function authCodePurpose(purpose: Exclude<AuthChallengePurpose, "login">): EmailCodePurpose {
   return purpose;
 }
 
@@ -199,7 +200,7 @@ export class EmailAuthenticationService {
     return { reset: true };
   }
 
-  public async beginLogin(username: string, password: string, clientKey: string, now = new Date()): Promise<ChallengeResponse> {
+  public async beginLogin(username: string, password: string, clientKey: string, now = new Date()): Promise<BeginLoginResponse> {
     const runtime = await this.requireRuntime();
     const normalizedUsername = normalizeUsername(username);
     await this.enforceLimits([
@@ -232,12 +233,19 @@ export class EmailAuthenticationService {
       });
       return { challengeId, method: "totp" };
     }
-    if (!user.email) throw new PlanvisionError("ACCOUNT_EMAIL_REQUIRED", "A conta ainda não tem e-mail cadastrado. Peça a um administrador para atualizar o cadastro", 403);
-    if (!runtime.sender.isConfigured()) throw new PlanvisionError("EMAIL_DELIVERY_UNAVAILABLE", "O envio de e-mail não está configurado", 503);
-    const emailNormalized = normalizeEmail(user.email);
-    return this.issueChallenge({ purpose: "login", userId: user.id, email: user.email, emailNormalized }, [
-      this.rateLimit(runtime.challengeSecret!, "login-email-code", emailNormalized, 5, 60 * 60 * 1_000)
-    ], runtime, now);
+    const token = randomUUID().replaceAll("-", "") + randomUUID().replaceAll("-", "");
+    const expiresAt = new Date(now.getTime() + 8 * 60 * 60 * 1_000).toISOString();
+    const session = await this.repository.createPasswordLoginSession({
+      userId: user.id,
+      expectedPasswordHash: user.passwordHash,
+      sessionTokenHash: createHash("sha256").update(token).digest("hex"),
+      sessionExpiresAt: expiresAt,
+      now: now.toISOString()
+    });
+    if (!session) {
+      throw new PlanvisionError("LOGIN_STATE_CHANGED", "As configurações da conta mudaram. Tente entrar novamente", 409);
+    }
+    return { token, session };
   }
 
   public async verifyLogin(challengeId: string, code: string, clientKey: string, now = new Date()): Promise<{ token: string; session: AuthSession }> {
@@ -278,14 +286,7 @@ export class EmailAuthenticationService {
         sessionExpiresAt: expiresAt
       });
     } else {
-      assertChallengeCode(code);
-      result = await this.repository.verifyLoginChallenge({
-        id: challengeId,
-        codeHash: codeHash(runtime.challengeSecret!, challengeId, code),
-        now: now.toISOString(),
-        sessionTokenHash,
-        sessionExpiresAt: expiresAt
-      });
+      throw new PlanvisionError("INVALID_OR_EXPIRED_CODE", "Esta confirmação não está mais disponível. Entre novamente com sua senha", 401);
     }
     if (result.status !== "verified") throw new PlanvisionError("INVALID_OR_EXPIRED_CODE", "O código é inválido ou expirou", 401);
     return { token, session: result.value };
@@ -435,7 +436,8 @@ export class EmailAuthenticationService {
   }
 
   private async issueChallenge(
-    input: Omit<Parameters<AccessControlRepository["createAuthChallenge"]>[0], "id" | "codeHash" | "createdAt" | "expiresAt">,
+    input: Omit<Parameters<AccessControlRepository["createAuthChallenge"]>[0], "id" | "purpose" | "codeHash" | "createdAt" | "expiresAt">
+      & { purpose: Exclude<AuthChallengePurpose, "login"> },
     sendRateLimits: AuthRateLimit[],
     runtime: EmailAuthenticationRuntime,
     now: Date
@@ -477,7 +479,7 @@ export class EmailAuthenticationService {
 
   private requireChallengeSecret(secret?: string): string {
     if (!secret || Buffer.byteLength(secret, "utf8") < 32) {
-      throw new PlanvisionError("AUTH_CHALLENGE_NOT_CONFIGURED", "A autenticação por código não está configurada neste processo", 503);
+      throw new PlanvisionError("AUTH_CHALLENGE_NOT_CONFIGURED", "O segredo de autenticação não está configurado neste processo", 503);
     }
     return secret;
   }

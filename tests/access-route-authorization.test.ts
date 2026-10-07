@@ -48,8 +48,11 @@ describe("segregação de rotas por permissão", () => {
     try {
       expect((await getPage("analyst", "/app")).status).toBe(200);
       expect((await getPage("analyst", "/admin.html")).status).toBe(403);
-      expect((await getPage("analyst", "/settings.html")).status).toBe(403);
-      expect((await getPage("analyst", "/access.html")).status).toBe(403);
+      const settingsDenied = await getPage("analyst", "/settings.html");
+      expect(settingsDenied.status).toBe(403);
+      expect(settingsDenied.headers.get("content-type")).toContain("text/html");
+      expect(await settingsDenied.text()).toContain("Você se perdeu por aqui?");
+      expect(await (await getPage("analyst", "/access.html")).text()).toContain("Voltar para minha conta");
 
       expect((await getPage("librarian", "/admin.html")).status).toBe(200);
       expect((await getPage("librarian", "/app")).status).toBe(403);
@@ -91,6 +94,31 @@ describe("segregação de rotas por permissão", () => {
         const response = await fetch(`${base}${pathname}`, { headers: { cookie: "planvision_session=reports-session" } });
         expect(response.status, pathname).toBe(403);
       }
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("serve uma página 404 de navegação sem converter erros da API em HTML", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "planvision-not-found-"));
+    const storage = new Storage(root); await storage.init();
+    const app = createApp({
+      repo: new MemoryRepository(catalog), storage, catalog,
+      enqueue: async () => undefined,
+      logger: { info: () => undefined, warn: () => undefined, error: () => undefined }
+    });
+    const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => { const instance = app.listen(0, () => resolve(instance)); });
+    const address = server.address(); if (!address || typeof address === "string") throw new Error("server address unavailable");
+    const base = `http://127.0.0.1:${address.port}`;
+    try {
+      const notFound = await fetch(`${base}/caminho-que-nao-existe`, { headers: { accept: "text/html" } });
+      expect(notFound.status).toBe(404);
+      expect(notFound.headers.get("content-type")).toContain("text/html");
+      expect(await notFound.text()).toContain("Este caminho não existe.");
+
+      const apiNotFound = await fetch(`${base}/api/v1/analyses/00000000-0000-4000-8000-000000000000`, { headers: { accept: "text/html" } });
+      expect(apiNotFound.status).toBe(404);
+      expect(apiNotFound.headers.get("content-type")).toContain("application/json");
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

@@ -309,7 +309,7 @@
       emailForm.className = "user-email-form";
       emailForm.hidden = true;
       const emailLabel = document.createElement("label");
-      emailLabel.textContent = "Endereço para códigos de acesso";
+      emailLabel.textContent = "E-mail de contato e recuperação";
       const emailInput = document.createElement("input");
       emailInput.type = "email";
       emailInput.maxLength = 254;
@@ -323,7 +323,7 @@
       const sendCode = document.createElement("button");
       sendCode.type = "submit";
       sendCode.className = "primary-button";
-      sendCode.textContent = "Enviar código para confirmar";
+      sendCode.textContent = "Enviar código para confirmar endereço";
       const cancelEmail = document.createElement("button");
       cancelEmail.type = "button";
       cancelEmail.className = "quiet-button";

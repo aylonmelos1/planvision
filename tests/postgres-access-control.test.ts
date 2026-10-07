@@ -3,6 +3,62 @@ import type { Pool } from "pg";
 import { PostgresAccessControlRepository } from "../src/infrastructure/persistence/postgres-access-control";
 
 describe("PostgresAccessControlRepository", () => {
+  it("cria sessão de senha em transação somente se a conta continua ativa e sem TOTP", async () => {
+    const calls: Array<{ sql: string; values?: unknown[] }> = [];
+    const client = {
+      query: vi.fn(async (sql: string, values?: unknown[]) => {
+        calls.push({ sql, values });
+        if (sql.includes("SELECT * FROM access_users WHERE id=$1 FOR UPDATE")) {
+          return {
+            rowCount: 1,
+            rows: [{
+              id: "user-1", username: "operador", display_name: "Operador", password_hash: "bcrypt-hash",
+              email: null, email_verified_at: null, registration_status: "approved", active: true,
+              superadmin: false, created_at: "2026-10-05T00:00:00.000Z", totp_enabled_at: null
+            }]
+          };
+        }
+        return { rowCount: 0, rows: [] };
+      }),
+      release: vi.fn()
+    };
+    const pool = { connect: vi.fn(async () => client) } as unknown as Pool;
+    const repository = new PostgresAccessControlRepository(pool);
+
+    const session = await repository.createPasswordLoginSession({
+      userId: "user-1", expectedPasswordHash: "bcrypt-hash", sessionTokenHash: "sha256-token-hash",
+      sessionExpiresAt: "2026-10-05T08:00:00.000Z", now: "2026-10-05T00:00:00.000Z"
+    });
+
+    expect(session?.principal.id).toBe("user-1");
+    expect(calls.find((call) => call.sql.includes("INSERT INTO access_sessions"))?.values).toEqual([
+      expect.any(String), "user-1", "sha256-token-hash", "2026-10-05T00:00:00.000Z", "2026-10-05T08:00:00.000Z"
+    ]);
+    expect(calls.at(-1)?.sql).toBe("COMMIT");
+    expect(client.release).toHaveBeenCalledOnce();
+  });
+
+  it("não cria sessão direta quando TOTP foi ativado depois da validação da senha", async () => {
+    const calls: string[] = [];
+    const client = {
+      query: vi.fn(async (sql: string) => {
+        calls.push(sql);
+        return sql.includes("SELECT * FROM access_users WHERE id=$1 FOR UPDATE")
+          ? { rowCount: 1, rows: [{ password_hash: "bcrypt-hash", active: true, registration_status: "approved", totp_enabled_at: "2026-10-05T00:00:00.000Z" }] }
+          : { rowCount: 0, rows: [] };
+      }),
+      release: vi.fn()
+    };
+    const repository = new PostgresAccessControlRepository({ connect: async () => client } as unknown as Pool);
+
+    await expect(repository.createPasswordLoginSession({
+      userId: "user-1", expectedPasswordHash: "bcrypt-hash", sessionTokenHash: "sha256-token-hash",
+      sessionExpiresAt: "2026-10-05T08:00:00.000Z", now: "2026-10-05T00:00:00.000Z"
+    })).resolves.toBeUndefined();
+    expect(calls.some((sql) => sql.includes("INSERT INTO access_sessions"))).toBe(false);
+    expect(calls.at(-1)).toBe("COMMIT");
+  });
+
   it("registra a criação do superadmin inicial na mesma transação do bootstrap", async () => {
     const calls: Array<{ sql: string; values?: unknown[] }> = [];
     const client = {

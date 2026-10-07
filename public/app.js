@@ -89,19 +89,7 @@
     return (principal.permissions || []).some((grant) => grant.permission === permission || (implied[grant.permission] || []).includes(permission));
   }
 
-  function principalCanManageUsers() {
-    const principal = state.principal;
-    if (principal?.superadmin) return true;
-    const canDelegateUsers = (principal?.permissions || []).some((grant) => grant.permission === "admin.users" && grant.canDelegate);
-    return canDelegateUsers && principalHas("access.delegate");
-  }
-
-  function renderAccessNavigation() {
-    if (byId("security-entry-link")) byId("security-entry-link").hidden = !state.principal;
-    if (byId("library-entry-link")) byId("library-entry-link").hidden = !principalHas("library.read");
-    if (byId("settings-entry-link")) byId("settings-entry-link").hidden = !principalHas("admin.settings");
-    if (byId("users-entry-link")) byId("users-entry-link").hidden = !principalCanManageUsers();
-    if (byId("logout-button")) byId("logout-button").hidden = !state.principal;
+  function renderAnalysisAccess() {
     if (byId("start-button")) {
       byId("start-button").disabled = Boolean(state.principal && !principalHas("analyses.create"));
       byId("start-button").title = byId("start-button").disabled ? "Sua conta não tem permissão para criar análises." : "";
@@ -2653,16 +2641,22 @@
   byId("logout-button").addEventListener("click", async () => {
     await fetch("/api/v1/auth/session", { method: "DELETE", credentials: "same-origin", headers: authHeaders() }).catch(() => undefined);
     state.principal = null;
-    renderAccessNavigation();
+    renderAnalysisAccess();
     window.location.assign("/login?next=%2Fapp");
   });
 
-  void fetch("/api/v1/auth/session", { credentials: "same-origin" }).then(async (response) => {
+  void fetch("/api/v1/auth/session/check", {
+    method: "POST",
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "Pragma": "no-cache" },
+    body: "{}"
+  }).then(async (response) => {
     if (response.status === 401) { redirectToLogin(); return; }
     if (!response.ok) { showToast("Não foi possível verificar sua sessão. Atualize a página para tentar novamente."); return; }
     const payload = await response.json();
     state.principal = payload.principal || null;
-    renderAccessNavigation();
+    renderAnalysisAccess();
     const rememberedAnalysis = new URLSearchParams(window.location.search).get("analysis") || localStorage.getItem(analysisStorageKey) || readAnalysisIds()[0];
     if (rememberedAnalysis) void openAnalysis(rememberedAnalysis);
     else void refreshBackgroundCard();
