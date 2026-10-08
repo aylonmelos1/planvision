@@ -14,7 +14,7 @@ export type ReviewFeedbackAction = "accept" | "reject" | "move" | "resize" | "re
 export type ReviewFeedbackTarget = "finding" | "candidate";
 export type DiscardReasonCode = "not_security_item" | "outside_plan_area" | "duplicate" | "detection_artifact" | "wrong_class" | "uncertain" | "other";
 export type ReviewFeedbackLabel = "class_confirmed" | "class_corrected" | "false_positive" | "localization_corrected" | "manual_positive";
-export type DetectionSource = "vector" | "ocr" | "cv" | "muse" | "jev" | "manual";
+export type DetectionSource = "vector" | "ocr" | "cv" | "muse" | "gemini" | "jev" | "manual";
 export type CandidateDetectionMethod = "project_code" | "safety_color" | "pdf_vector_geometry";
 export type MeasurementType = "point" | "line_area";
 export type CandidateStatus = "classified" | "ambiguous" | "unclassified" | "rejected";
@@ -80,6 +80,14 @@ export type Evidence = {
     reason: string;
   }>;
   museSelectedAttempt?: 1 | 2;
+  visionAttempts?: Array<{
+    attempt: 1 | 2;
+    itemId?: string;
+    alternatives: CandidateAlternative[];
+    confidence: Confidence;
+    reason: string;
+  }>;
+  visionSelectedAttempt?: 1 | 2;
   /** Choice returned by Jev, including `manual_review`; not a class label. */
   jevChoice?: string;
   rawScore?: number;
@@ -107,12 +115,12 @@ export type VisualMatch = {
 };
 
 /**
- * Layered, neutral visual profile shared by Muse drafts, the symbol library,
+ * Layered, neutral visual profile shared by visual-model drafts, the symbol library,
  * and Jev's textual comparison. Empty fields mean "not observed", not "absent".
  */
 export type VisualDescriptionProfile = {
   schemaVersion: "planvision.visual-description.v1";
-  source?: "muse_generated" | "curated_text" | "human_reviewed";
+  source?: "muse_generated" | "gemini_generated" | "curated_text" | "human_reviewed";
   globalForm: {
     silhouette: string;
     composition: string[];
@@ -222,7 +230,7 @@ export type VisionTile = {
   width: number;
   height: number;
   referencePages?: number[];
-  /** Caixa calculada pelo detector local; o Muse não pode alterá-la. */
+  /** Caixa calculada pelo detector local; modelos visuais não podem alterá-la. */
   candidateBbox?: BBox;
   candidateKind?: "point" | "line_area" | "unknown";
   detectionMethod?: CandidateDetectionMethod;
@@ -230,7 +238,7 @@ export type VisionTile = {
   anchorText?: string;
   nearbyCodeTexts?: string[];
   shapeDescription?: string;
-  /** Optional Muse description of this candidate, separate from its class. */
+  /** Optional model-generated description of this candidate, separate from its class. */
   visualProfile?: VisualDescriptionProfile;
   spatialTextRelations?: SpatialTextRelation[];
   expandedShapeDescription?: string;
@@ -363,11 +371,11 @@ export type AnalysisProvenance = {
     visionDpi: number;
     maxPages: number;
     timeoutMs: number;
-    pageSegmentation: "muse_content_regions" | "local_only";
+    pageSegmentation: "muse_content_regions" | "gemini_content_regions" | "local_only";
     uncertainScopePolicy: "exclude_known_nonplan_regions_keep_unscoped_candidates_for_review";
   };
   models: {
-    decisionProvider: "jev" | "muse" | "baseline";
+    decisionProvider: "jev" | "muse" | "gemini" | "baseline";
     jev: {
       enabled: boolean;
       configured: boolean;
@@ -379,6 +387,14 @@ export type AnalysisProvenance = {
       autoAcceptMinProbability?: number;
     };
     muse: {
+      enabled: boolean;
+      configured: boolean;
+      model?: string;
+      layoutRetries?: number;
+      usedForPageSegmentation: boolean;
+      availableForCandidateDescription: boolean;
+    };
+    gemini: {
       enabled: boolean;
       configured: boolean;
       model?: string;
@@ -405,6 +421,11 @@ export type AnalysisProvenance = {
     candidatesSentToMuseClassification: number;
     museDecisionsReturned: number;
     candidatesSentToMuseFallback: number;
+    candidatesSentToGeminiDescription?: number;
+    candidatesDescribedByGemini?: number;
+    candidatesSentToGeminiClassification?: number;
+    geminiDecisionsReturned?: number;
+    candidatesSentToGeminiFallback?: number;
     candidatesSentToJev: number;
     jevDecisionsReturned: number;
     findingsReturned: number;
@@ -417,12 +438,17 @@ export type AnalysisProvenance = {
       jevClassification?: number;
       museClassification?: number;
       legacyVisualFallback?: number;
+      geminiVisualDescription?: number;
+      geminiClassification?: number;
+      geminiFallback?: number;
     };
     stageFailures?: {
       pageSegmentation?: number;
       jevClassification?: number;
       museClassification?: number;
       legacyVisualFallback?: number;
+      geminiClassification?: number;
+      geminiFallback?: number;
     };
   };
 };
@@ -666,7 +692,7 @@ export type PipelinePage = {
   previewPath?: string;
   /** Reduced full-page image used only to identify plan and information regions. */
   layoutPreviewPath?: string;
-  /** Muse's content-based page segmentation; internal to the analysis pipeline. */
+  /** Content-based page segmentation; internal to the analysis pipeline. */
   scopeRegions?: PageRegion[];
   layoutPageType?: LayoutPageType;
   layoutConfidence?: number;

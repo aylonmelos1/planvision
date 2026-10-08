@@ -4,8 +4,11 @@ import { AppConfig } from "../../config/index";
 export type AnalysisProviderSelection = {
   usingJev: boolean;
   usingMuse: boolean;
+  usingGemini: boolean;
   museForPageSegmentation: boolean;
+  geminiForPageSegmentation: boolean;
   museAvailableForCandidateDescription: boolean;
+  geminiAvailableForCandidateDescription: boolean;
 };
 
 /**
@@ -20,7 +23,8 @@ export function buildAnalysisProvenance(
   capturedAt = new Date().toISOString()
 ): AnalysisProvenance {
   const jevEnabled = Boolean(config.jev?.enabled);
-  const museEnabled = config.muse.enabled;
+  const museEnabled = config.visionProvider === "muse" && config.muse.enabled;
+  const geminiEnabled = config.visionProvider === "gemini";
   return {
     schemaVersion: "planvision.analysis-provenance.v1",
     capturedAt,
@@ -43,11 +47,12 @@ export function buildAnalysisProvenance(
       visionDpi: config.visionDpi,
       maxPages: config.maxPages,
       timeoutMs: config.analysisTimeoutMs,
-      pageSegmentation: selection.museForPageSegmentation ? "muse_content_regions" : "local_only",
+      pageSegmentation: selection.museForPageSegmentation ? "muse_content_regions"
+        : selection.geminiForPageSegmentation ? "gemini_content_regions" : "local_only",
       uncertainScopePolicy: "exclude_known_nonplan_regions_keep_unscoped_candidates_for_review"
     },
     models: {
-      decisionProvider: selection.usingJev ? "jev" : selection.usingMuse ? "muse" : "baseline",
+      decisionProvider: selection.usingJev ? "jev" : selection.usingGemini ? "gemini" : selection.usingMuse ? "muse" : "baseline",
       jev: {
         enabled: jevEnabled,
         configured: Boolean(config.jev?.apiKey && config.jev?.endpoint && config.jev?.model),
@@ -66,6 +71,13 @@ export function buildAnalysisProvenance(
         ...(museEnabled ? { model: config.muse.model, layoutRetries: config.muse.layoutRetries } : {}),
         usedForPageSegmentation: selection.museForPageSegmentation,
         availableForCandidateDescription: selection.museAvailableForCandidateDescription
+      },
+      gemini: {
+        enabled: geminiEnabled,
+        configured: Boolean(config.gemini.apiKey && config.gemini.model),
+        ...(geminiEnabled ? { model: config.gemini.model, layoutRetries: config.gemini.layoutRetries } : {}),
+        usedForPageSegmentation: selection.geminiForPageSegmentation,
+        availableForCandidateDescription: selection.geminiAvailableForCandidateDescription
       }
     },
     contracts: {

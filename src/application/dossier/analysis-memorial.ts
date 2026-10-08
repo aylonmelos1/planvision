@@ -118,6 +118,7 @@ export function buildAnalysisMemorial(analysis: AnalysisRecord, events: Analysis
   const models = record(provenance?.models);
   const jev = record(models?.jev);
   const muse = record(models?.muse);
+  const gemini = record(models?.gemini);
   const catalog = record(provenance?.catalog);
   const execution = record(provenance?.execution);
   const stageDurations = record(execution?.stageDurationsMs);
@@ -137,10 +138,12 @@ export function buildAnalysisMemorial(analysis: AnalysisRecord, events: Analysis
     `- Jev: ${jev?.enabled === true ? `${text(jev.model)} · ${jev.configured === true ? "configurado" : "sem credencial/configuração"} · lote ${text(jev.batchSize, "n/d")}` : "desativado"}`,
     `- Muse: ${muse?.enabled === true ? `${text(muse.model)} · ${muse.configured === true ? "configurado" : "sem credencial/configuração"}` : "desativado"}`,
     `- Muse em delimitação de página: ${muse?.usedForPageSegmentation === true ? "sim" : "não"}; descrição dos candidatos disponível: ${muse?.availableForCandidateDescription === true ? "sim" : "não"}`,
+    `- Gemini: ${gemini?.enabled === true ? `${text(gemini.model)} · ${gemini.configured === true ? "configurado" : "sem credencial/configuração"}` : "desativado"}`,
+    `- Gemini em delimitação de página: ${gemini?.usedForPageSegmentation === true ? "sim" : "não"}; descrição dos candidatos disponível: ${gemini?.availableForCandidateDescription === true ? "sim" : "não"}`,
     `- Resolução configurada: prévia ${text(pipelineConfig?.previewDpi, "n/d")} DPI · análise visual ${text(pipelineConfig?.visionDpi, "n/d")} DPI · limite ${text(pipelineConfig?.maxPages, "n/d")} páginas`,
     `- Política de área incerta: ${text(pipelineConfig?.uncertainScopePolicy)}`,
     `- Itens/versionamento: ${catalogItems.map((item) => `${text(item.id)}@v${text(item.version, "1")}`).join(", ") || "nenhum registrado"}`,
-    execution ? `- Etapas: ${text(execution.pagesInspected, "0")} página(s); ${text(execution.layoutPagesSucceeded, "0")}/${text(execution.layoutPagesSubmitted, "0")} leituras de layout concluídas; ${text(execution.layoutScopesApplied, "0")} áreas aplicadas; ${text(execution.layoutCandidatesPreservedOnUncertainty, "0")} candidatos preservados por incerteza; ${text(execution.candidatesDetected, "0")} candidatos; Muse descreveu ${text(execution.candidatesDescribedByMuse, "0")}/${text(execution.candidatesSentToMuseDescription, "0")}; Jev retornou ${text(execution.jevDecisionsReturned, "0")} decisões.` : "- A execução não chegou ao registro final de métricas.",
+    execution ? `- Etapas: ${text(execution.pagesInspected, "0")} página(s); ${text(execution.layoutPagesSucceeded, "0")}/${text(execution.layoutPagesSubmitted, "0")} leituras de layout concluídas; ${text(execution.layoutScopesApplied, "0")} áreas aplicadas; ${text(execution.layoutCandidatesPreservedOnUncertainty, "0")} candidatos preservados por incerteza; ${text(execution.candidatesDetected, "0")} candidatos; Muse descreveu ${text(execution.candidatesDescribedByMuse, "0")}/${text(execution.candidatesSentToMuseDescription, "0")}; Gemini descreveu ${text(execution.candidatesDescribedByGemini, "0")}/${text(execution.candidatesSentToGeminiDescription, "0")}; Jev retornou ${text(execution.jevDecisionsReturned, "0")} decisões.` : "- A execução não chegou ao registro final de métricas.",
     ...(execution ? [durationLine, stageFailureLine] : []),
     "- Proteção de dados: o dossiê salva metadados e evidências estruturadas; chaves, prompts/respostas brutas e bytes de imagem não são registrados neste evento."
   ] : ["Configuração efetiva da execução não registrada nesta sessão."];

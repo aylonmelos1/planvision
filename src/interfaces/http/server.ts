@@ -281,7 +281,7 @@ function safeOperationalMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error || "erro desconhecido");
   return message
     .replace(/Bearer\s+[^\s"']+/gi, "Bearer <redacted>")
-    .replace(/(MUSE_API_KEY|DATABASE_URL|REDIS_URL)\s*[=:]\s*[^\s"']+/gi, "$1=<redacted>")
+    .replace(/(MUSE_API_KEY|GEMINI_API_KEY|DATABASE_URL|REDIS_URL)\s*[=:]\s*[^\s"']+/gi, "$1=<redacted>")
     .slice(0, 400);
 }
 

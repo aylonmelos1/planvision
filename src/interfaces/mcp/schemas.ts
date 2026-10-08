@@ -4,7 +4,7 @@ const shortText = (max: number) => z.string().trim().min(1).max(max);
 
 const visualProfileSchema = z.object({
   schemaVersion: z.literal("planvision.visual-description.v1"),
-  source: z.enum(["muse_generated", "curated_text"]).optional(),
+  source: z.enum(["muse_generated", "gemini_generated", "curated_text"]).optional(),
   globalForm: z.object({
     silhouette: z.string().max(300).default(""),
     composition: z.array(shortText(300)).max(12).default([])

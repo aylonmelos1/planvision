@@ -918,10 +918,11 @@
     const stageEvent = [...events].reverse().find((event) => event.event === "analysis_progress");
     const stage = String(analysis.progressStage || stageEvent?.stage || "");
     const stageKey = stage.toLocaleLowerCase("pt-BR");
+    const visualModelName = stageKey.includes("gemini") ? "Gemini" : "Muse";
     const hasEvent = (...names) => events.some((event) => names.includes(event.event));
-    const hasPageLayout = hasEvent("muse_page_layout_stage_started", "muse_page_layout_started", "muse_page_layout_completed", "muse_page_layout_uncertain", "muse_page_layout_failed");
-    const hasMuseDescription = hasEvent("muse_visual_description_batch_started", "muse_visual_description_batch_completed", "muse_visual_description_batch_failed", "muse_visual_descriptions_completed");
-    const hasLegacyMuse = hasEvent("muse_page_started", "muse_batch_started", "muse_batch_heartbeat", "muse_batch_completed", "muse_page_completed", "muse_legacy_fallback_started", "muse_legacy_fallback_completed", "muse_legacy_fallback_failed");
+    const hasPageLayout = hasEvent("muse_page_layout_stage_started", "muse_page_layout_started", "muse_page_layout_completed", "muse_page_layout_uncertain", "muse_page_layout_failed", "gemini_page_layout_stage_started", "gemini_page_layout_started", "gemini_page_layout_completed", "gemini_page_layout_uncertain", "gemini_page_layout_failed");
+    const hasVisualDescription = hasEvent("muse_visual_description_batch_started", "muse_visual_description_batch_completed", "muse_visual_description_batch_failed", "muse_visual_descriptions_completed", "gemini_visual_description_batch_started", "gemini_visual_description_batch_completed", "gemini_visual_description_batch_failed", "gemini_visual_descriptions_completed");
+    const hasLegacyVision = hasEvent("muse_page_started", "muse_batch_started", "muse_batch_heartbeat", "muse_batch_completed", "muse_page_completed", "muse_legacy_fallback_started", "muse_legacy_fallback_completed", "muse_legacy_fallback_failed", "gemini_page_started", "gemini_batch_started", "gemini_batch_heartbeat", "gemini_batch_completed", "gemini_page_completed", "gemini_legacy_fallback_started", "gemini_legacy_fallback_completed", "gemini_legacy_fallback_failed");
     const hasJev = hasEvent("jev_page_started", "jev_batch_started", "jev_batch_heartbeat", "jev_batch_completed", "jev_retry_batch_started", "jev_retry_batch_completed");
     const completed = ["ready_for_review", "approved"].includes(analysis.status);
     let phase = "queued";
@@ -932,8 +933,8 @@
       activeStep = 6;
     } else if (analysis.status === "failed") {
       phase = "failed";
-      if (stageKey.includes("muse") && /(delimit|separ|mape|regi[oõ]es|p[aá]gina inteira)/.test(stageKey)) activeStep = 2;
-      else if (stageKey.includes("muse")) activeStep = 3;
+      if ((stageKey.includes("muse") || stageKey.includes("gemini")) && /(delimit|separ|mape|regi[oõ]es|p[aá]gina inteira)/.test(stageKey)) activeStep = 2;
+      else if (stageKey.includes("muse") || stageKey.includes("gemini")) activeStep = 3;
       else if (stageKey.includes("jev") && (hasJev || /avaliou|reavaliando|lote/.test(stageKey))) activeStep = 4;
       else if (stageKey.includes("jev")) activeStep = 2;
       else if (stageKey.includes("pdf") || stageKey.includes("prancha")) activeStep = 1;
@@ -942,10 +943,10 @@
       phase = "review";
       activeStep = 5;
     } else if (analysis.status === "detecting") {
-      if (stageKey.includes("muse") && /(delimit|separ|mape|regi[oõ]es|p[aá]gina inteira)/.test(stageKey)) {
+      if ((stageKey.includes("muse") || stageKey.includes("gemini")) && /(delimit|separ|mape|regi[oõ]es|p[aá]gina inteira)/.test(stageKey)) {
         phase = "layout";
         activeStep = 2;
-      } else if (stageKey.includes("muse") || stageKey.includes("comparando evidências visuais")) {
+      } else if (stageKey.includes("muse") || stageKey.includes("gemini") || stageKey.includes("comparando evidências visuais")) {
         phase = "muse";
         activeStep = 3;
       } else if (stageKey.includes("jev") && (hasJev || /avaliou|reavaliando|lote/.test(stageKey))) {
@@ -964,25 +965,25 @@
     }
 
     const inspection = [...events].reverse().find((event) => event.event === "pdf_inspection_completed");
-    const museDescriptions = [...events].reverse().find((event) => event.event === "muse_visual_descriptions_completed");
-    const layoutCompletions = events.filter((event) => event.event === "muse_page_layout_completed").length;
-    const layoutAttempts = events.filter((event) => ["muse_page_layout_completed", "muse_page_layout_uncertain", "muse_page_layout_failed"].includes(event.event)).length;
+    const visualDescriptions = [...events].reverse().find((event) => ["muse_visual_descriptions_completed", "gemini_visual_descriptions_completed"].includes(event.event));
+    const layoutCompletions = events.filter((event) => ["muse_page_layout_completed", "gemini_page_layout_completed"].includes(event.event)).length;
+    const layoutAttempts = events.filter((event) => ["muse_page_layout_completed", "muse_page_layout_uncertain", "muse_page_layout_failed", "gemini_page_layout_completed", "gemini_page_layout_uncertain", "gemini_page_layout_failed"].includes(event.event)).length;
     const pages = Number(inspection?.pages || 0);
     const candidates = Number(inspection?.candidates || 0);
     const skippedLayout = activeStep > 2 && !hasPageLayout;
-    const skippedMuse = activeStep >= 4 && !hasMuseDescription && !hasLegacyMuse;
+    const skippedVisualModel = activeStep >= 4 && !hasVisualDescription && !hasLegacyVision;
     const skippedJev = completed && !hasJev;
     const layoutDone = layoutCompletions > 0
       ? `${layoutCompletions} página(s) com áreas delimitadas`
       : layoutAttempts > 0 ? `${layoutAttempts} página(s) analisada(s); áreas incertas mantidas para revisão` : "Planta separada das áreas informativas";
-    const museDone = museDescriptions
-      ? `${Number(museDescriptions.described || 0)}/${Number(museDescriptions.requested || 0)} descrições geradas`
+    const visualDescriptionDone = visualDescriptions
+      ? `${Number(visualDescriptions.described || 0)}/${Number(visualDescriptions.requested || 0)} descrições geradas`
       : "Descrição visual concluída";
     const steps = [
       { title: "PDF recebido", number: "1", done: "Arquivo preservado", current: "Arquivo na fila do processamento." },
       { title: "Leitura local", number: "2", done: `${pages || "Pranchas"}${pages ? ` prancha(s) · ${candidates} candidato(s)` : " e candidatos preparados"}`, current: "Leitor local extraindo estrutura, texto e geometria da planta." },
-      { title: "Delimitar áreas", number: "3", done: layoutDone, current: "Muse identifica planta, legenda, detalhes e informações sem presumir a posição na folha." },
-      { title: "Descrição Muse", number: "4", done: museDone, current: "Muse descreve forma global, cor, textura e detalhes observáveis." },
+      { title: "Delimitar áreas", number: "3", done: layoutDone, current: `${visualModelName} identifica planta, legenda, detalhes e informações sem presumir a posição na folha.` },
+      { title: "Descrição visual", number: "4", done: visualDescriptionDone, current: `${visualModelName} descreve forma global, cor, textura e detalhes observáveis.` },
       { title: "Decisão Jev", number: "5", done: "Decisões por candidato", current: "Jev compara cada ficha com os significados da biblioteca." },
       { title: "Conferência", number: "✓", done: "Resultado disponível", current: "Validando marcações e preparando a tela de conferência." }
     ];
@@ -990,7 +991,7 @@
     const list = byId("analysis-steps");
     if (list) {
       renderAnalysisSteps(list, steps.map((step, index) => {
-        const isSkipped = (index === 2 && skippedLayout) || (index === 3 && skippedMuse) || (index === 4 && skippedJev);
+        const isSkipped = (index === 2 && skippedLayout) || (index === 3 && skippedVisualModel) || (index === 4 && skippedJev);
         const isCurrent = index === activeStep && !completed;
         const isComplete = completed || (index < activeStep && !isSkipped);
         const className = isCurrent ? "is-current" : isSkipped ? "is-skipped" : isComplete ? "is-complete" : "";
@@ -999,9 +1000,9 @@
           : isCurrent && index === activeStep
             ? index === 1 && analysis.status === "inspecting"
               ? "Lendo páginas e geometrias"
-              : index === 2 && (stageKey.includes("jev") || stageKey.includes("muse"))
+              : index === 2 && (stageKey.includes("jev") || stageKey.includes("muse") || stageKey.includes("gemini"))
                 ? stage
-                : index === 3 && stageKey.includes("muse")
+                : index === 3 && (stageKey.includes("muse") || stageKey.includes("gemini"))
                   ? stage
                   : index === 4 && stageKey.includes("jev")
                     ? stage
@@ -1015,11 +1016,11 @@
 
     let narrative = "O PDF está na fila e será processado em segundo plano.";
     if (analysis.status === "inspecting") {
-      narrative = "O leitor local está examinando as páginas e extraindo texto e geometria vetorial. Muse e Jev entram depois que essa leitura terminar.";
+      narrative = "O leitor local está examinando as páginas e extraindo texto e geometria vetorial. A análise visual e a classificação do Jev entram depois que essa leitura terminar.";
     } else if (analysis.status === "detecting" && activeStep === 2) {
-      narrative = `Muse está analisando a página inteira para separar plantas, legendas, detalhes e áreas informativas. ${stage}`;
+      narrative = `${visualModelName} está analisando a página inteira para separar plantas, legendas, detalhes e áreas informativas. ${stage}`;
     } else if (analysis.status === "detecting" && activeStep === 3) {
-      narrative = `Muse está analisando os candidatos e montando descrições visuais estruturadas. ${stage}`;
+      narrative = `${visualModelName} está analisando os candidatos e montando descrições visuais estruturadas. ${stage}`;
     } else if (analysis.status === "detecting" && activeStep === 4) {
       narrative = `Jev está comparando as evidências descritas com os significados cadastrados na biblioteca. ${stage}`;
     } else if (analysis.status === "detecting") {
@@ -1046,8 +1047,8 @@
       queued: "Na fila do worker",
       pdf: analysis.status === "inspecting" ? "Leitura local da prancha" : "Detecção de símbolos",
       context: "Preparando evidências",
-      layout: "Muse delimitando áreas",
-      muse: "Muse descrevendo símbolos",
+      layout: `${visualModelName} delimitando áreas`,
+      muse: `${visualModelName} descrevendo símbolos`,
       jev: "Jev comparando opções",
       review: "Preparando conferência",
       ready: "Pronto para conferir",
@@ -1581,7 +1582,7 @@
     byId("finding-count").textContent = String(activeFindings.length);
     byId("pending-count").textContent = String(pendingCount);
 
-    const sourceNames = { vector: "leitura vetorial", cv: "visão local", ocr: "OCR", jev: "Jev", muse: "Muse", manual: "inclusão manual" };
+    const sourceNames = { vector: "leitura vetorial", cv: "visão local", ocr: "OCR", jev: "Jev", muse: "Muse", gemini: "Gemini", manual: "inclusão manual" };
     const sourceCounts = new Map();
     activeFindings.forEach((finding) => sourceCounts.set(finding.source || "visual", (sourceCounts.get(finding.source || "visual") || 0) + 1));
     const sourceSummary = [...sourceCounts.entries()].map(([source, count]) => `${count} ${sourceNames[source] || source}`).join(", ");
@@ -1700,7 +1701,7 @@
       ? "Aprovada automaticamente · alta confiança"
       : finding.reviewStatus === "suggested" && finding.confidence === "alta" ? "Alta confiança · pronta para aprovação" : finding.reviewStatus === "suggested" ? "Precisa conferir" : finding.reviewStatus === "rejected" ? "Descartado" : finding.reviewStatus === "corrected" ? "Corrigido" : "Aceito";
     const choices = catalogOptions(reviewCatalogItems(), finding.itemId);
-    const sourceLabel = ({ vector: "Leitura vetorial", cv: "Visão local", ocr: "OCR", jev: "Jev", muse: "Muse", manual: "Adicionado manualmente" })[finding.source] || finding.source || "visual";
+    const sourceLabel = ({ vector: "Leitura vetorial", cv: "Visão local", ocr: "OCR", jev: "Jev", muse: "Muse", gemini: "Gemini", manual: "Adicionado manualmente" })[finding.source] || finding.source || "visual";
     const storedScore = [finding.evidence?.confidenceScore, finding.evidence?.rawScore]
       .find((value) => typeof value === "number" && Number.isFinite(value));
     const estimatedScore = storedScore === undefined && finding.confidence === "media"
@@ -2284,6 +2285,28 @@
     muse_batch_failed: "Lote visual falhou",
     muse_page_completed: "Prancha comparada",
     muse_page_failed: "Prancha visual falhou",
+    gemini_page_started: "Gemini comparando os candidatos",
+    gemini_page_layout_stage_started: "Gemini iniciou a separação de áreas",
+    gemini_page_layout_started: "Gemini lendo a prancha inteira",
+    gemini_page_layout_completed: "Gemini delimitou as áreas da prancha",
+    gemini_page_layout_uncertain: "Gemini manteve a área da planta para revisão",
+    gemini_page_layout_failed: "Gemini não delimitou a planta",
+    gemini_visual_description_batch_started: "Gemini descrevendo candidatos",
+    gemini_visual_description_batch_completed: "Lote de descrições do Gemini concluído",
+    gemini_visual_description_batch_failed: "Lote de descrições do Gemini falhou",
+    gemini_visual_descriptions_completed: "Descrições visuais do Gemini concluídas",
+    gemini_legacy_fallback_started: "Fallback visual do Gemini iniciado",
+    gemini_legacy_fallback_completed: "Sugestões visuais do Gemini para conferência",
+    gemini_legacy_fallback_failed: "Fallback visual do Gemini falhou",
+    gemini_batch_started: "Lote Gemini enviado",
+    gemini_batch_heartbeat: "Worker aguardando lote Gemini",
+    gemini_batch_completed: "Lote Gemini concluído",
+    gemini_batch_failed: "Lote Gemini falhou",
+    gemini_page_completed: "Gemini concluiu a prancha",
+    gemini_page_failed: "Análise visual Gemini falhou",
+    gemini_configuration_invalid: "Configuração do Gemini incompleta",
+    gemini_visual_description_unavailable: "Gemini indisponível para descrever os candidatos",
+    gemini_selected_with_jev_visual_description: "Gemini descrevendo candidatos para Jev",
     jev_page_started: "Jev avaliando os candidatos",
     jev_batch_started: "Enviando lote de decisões ao Jev",
     jev_decision_context_prepared: "Formato do símbolo, textos próximos e IT4 enviados ao Jev",

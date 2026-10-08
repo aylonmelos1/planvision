@@ -7,7 +7,15 @@ const configuredMuseKey = process.env.MUSE_API_KEY?.trim();
 const museApiKey = configuredMuseKey && !configuredMuseKey.toLowerCase().startsWith("cole-sua-chave")
   ? configuredMuseKey
   : undefined;
+const geminiApiKey = process.env.GEMINI_API_KEY?.trim() || undefined;
 const typeSafeApiKey = process.env.TYPESAFE_API_KEY?.trim() || undefined;
+
+const visionProvider = (value: string | undefined): "muse" | "gemini" => {
+  const normalized = value?.trim().toLowerCase();
+  if (!normalized || normalized === "muse") return "muse";
+  if (normalized === "gemini") return "gemini";
+  throw new Error("VISION_PROVIDER inválido. Valores aceitos: muse, gemini.");
+};
 
 const bool = (value: string | undefined, fallback: boolean): boolean => {
   if (value === undefined) return fallback;
@@ -86,9 +94,16 @@ export type AppConfig = {
     smtpFromName?: string;
   };
   settingsEncryptionKey?: string;
+  visionProvider: "muse" | "gemini";
   muse: {
     enabled: boolean;
     baseUrl: string;
+    apiKey?: string;
+    model: string;
+    layoutRetries: number;
+    cacheDir?: string;
+  };
+  gemini: {
     apiKey?: string;
     model: string;
     layoutRetries: number;
@@ -149,6 +164,7 @@ export const config: AppConfig = {
     smtpFromName: process.env.SMTP_FROM_NAME?.trim() || undefined
   },
   settingsEncryptionKey: process.env.SETTINGS_ENCRYPTION_KEY?.trim() || undefined,
+  visionProvider: visionProvider(process.env.VISION_PROVIDER),
   muse: {
     enabled: bool(process.env.MUSE_ENABLED, false),
     baseUrl: process.env.MUSE_BASE_URL || "https://api.meta.ai/v1",
@@ -156,6 +172,12 @@ export const config: AppConfig = {
     model: process.env.MUSE_MODEL || "muse-spark-1.3",
     layoutRetries: nonNegativeInteger(process.env.MUSE_LAYOUT_RETRIES, 1),
     cacheDir: absolute(process.env.MUSE_CACHE_DIR, "./data/cache/muse")
+  },
+  gemini: {
+    apiKey: geminiApiKey,
+    model: process.env.GEMINI_MODEL || "gemini-3.8-flash",
+    layoutRetries: nonNegativeInteger(process.env.GEMINI_LAYOUT_RETRIES, 1),
+    cacheDir: absolute(process.env.GEMINI_CACHE_DIR, "./data/cache/gemini")
   },
   jev: {
     enabled: bool(process.env.JEV_ENABLED, false),

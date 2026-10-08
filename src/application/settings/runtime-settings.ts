@@ -5,7 +5,7 @@ import { decryptSettingSecret } from "../../infrastructure/settings-crypto";
 
 export type RuntimeSettingKind = "boolean" | "text" | "secret" | "select" | "integer" | "range";
 export type RuntimeSettingDefinition = {
-  key: string; envName: string; group: "analysis" | "jev" | "muse" | "auth"; label: string; description: string;
+  key: string; envName: string; group: "analysis" | "jev" | "muse" | "gemini" | "auth"; label: string; description: string;
   kind: RuntimeSettingKind; min?: number; max?: number; step?: number; options?: string[]; allowCustom?: boolean;
 };
 
@@ -15,6 +15,7 @@ export const runtimeSettingDefinitions: RuntimeSettingDefinition[] = [
   { key: "MAX_UPLOAD_BYTES", envName: "MAX_UPLOAD_BYTES", group: "analysis", label: "Tamanho máximo do PDF (bytes)", description: "Limite do arquivo enviado para análise.", kind: "integer", min: 1_048_576, max: 1_073_741_824, step: 1_048_576 },
   { key: "PREVIEW_DPI", envName: "PREVIEW_DPI", group: "analysis", label: "DPI da prévia", description: "Resolução usada para exibir a planta na conferência.", kind: "integer", min: 72, max: 300, step: 12 },
   { key: "VISION_DPI", envName: "VISION_DPI", group: "analysis", label: "DPI da análise", description: "Resolução usada nas etapas locais de visão e OCR.", kind: "integer", min: 72, max: 600, step: 12 },
+  { key: "VISION_PROVIDER", envName: "VISION_PROVIDER", group: "analysis", label: "Provedor para análise visual", description: "Seleciona qual modelo multimodal descreve e classifica imagens. Jev continua sendo o decisor principal quando está ativo.", kind: "select", options: ["muse", "gemini"] },
   { key: "JEV_ENABLED", envName: "JEV_ENABLED", group: "jev", label: "Usar Jev nas análises", description: "Ativa o Jev como classificador principal.", kind: "boolean" },
   { key: "TYPESAFE_API_KEY", envName: "TYPESAFE_API_KEY", group: "jev", label: "Chave da API Jev", description: "Criptografada no banco; nunca volta visível pela API.", kind: "secret" },
   { key: "JEV_MODEL", envName: "JEV_MODEL", group: "jev", label: "Modelo Jev", description: "Identificador do modelo usado nas decisões.", kind: "select", options: ["jev-latest"], allowCustom: true },
@@ -29,6 +30,9 @@ export const runtimeSettingDefinitions: RuntimeSettingDefinition[] = [
   { key: "MUSE_MODEL", envName: "MUSE_MODEL", group: "muse", label: "Modelo Muse", description: "Identificador do modelo de leitura visual.", kind: "select", options: ["muse-spark-1.3"], allowCustom: true },
   { key: "MUSE_BASE_URL", envName: "MUSE_BASE_URL", group: "muse", label: "URL base Muse", description: "URL HTTP ou HTTPS da API visual.", kind: "text" },
   { key: "MUSE_LAYOUT_RETRIES", envName: "MUSE_LAYOUT_RETRIES", group: "muse", label: "Novas tentativas para delimitar a prancha", description: "Reavalia a página quando a primeira leitura não encontra uma área de planta confiável. Cada tentativa acrescenta uma chamada ao Muse.", kind: "integer", min: 0, max: 3, step: 1 },
+  { key: "GEMINI_API_KEY", envName: "GEMINI_API_KEY", group: "gemini", label: "Chave da API Gemini", description: "Criptografada no banco; nunca volta visível pela API.", kind: "secret" },
+  { key: "GEMINI_MODEL", envName: "GEMINI_MODEL", group: "gemini", label: "Modelo Gemini", description: "Modelo Flash usado para análise visual multimodal.", kind: "select", options: ["gemini-3.8-flash"], allowCustom: true },
+  { key: "GEMINI_LAYOUT_RETRIES", envName: "GEMINI_LAYOUT_RETRIES", group: "gemini", label: "Novas tentativas para delimitar a prancha", description: "Reavalia a página quando a primeira leitura não encontra uma área de planta confiável. Cada tentativa acrescenta uma chamada ao Gemini.", kind: "integer", min: 0, max: 3, step: 1 },
   { key: "AUTH_CHALLENGE_SECRET", envName: "AUTH_CHALLENGE_SECRET", group: "auth", label: "Segredo de autenticação", description: "Criptografado no banco; protege códigos de cadastro, recuperação de senha, alteração de e-mail e limites de tentativas.", kind: "secret" },
   { key: "AUTH_EMAIL_API_URL", envName: "AUTH_EMAIL_API_URL", group: "auth", label: "Endpoint de envio de e-mail", description: "API compatível com o formato de envio Resend. Novos códigos usam este endpoint.", kind: "text" },
   { key: "AUTH_EMAIL_API_KEY", envName: "AUTH_EMAIL_API_KEY", group: "auth", label: "Chave da API de e-mail", description: "Criptografada no banco; nunca volta visível pela API.", kind: "secret" },
@@ -90,6 +94,7 @@ function configValue(config: AppConfig, key: string): string | number | boolean 
     case "MAX_UPLOAD_BYTES": return config.maxUploadBytes;
     case "PREVIEW_DPI": return config.previewDpi;
     case "VISION_DPI": return config.visionDpi;
+    case "VISION_PROVIDER": return config.visionProvider;
     case "JEV_ENABLED": return config.jev?.enabled;
     case "TYPESAFE_API_KEY": return config.jev?.apiKey;
     case "JEV_MODEL": return config.jev?.model;
@@ -104,6 +109,9 @@ function configValue(config: AppConfig, key: string): string | number | boolean 
     case "MUSE_MODEL": return config.muse.model;
     case "MUSE_BASE_URL": return config.muse.baseUrl;
     case "MUSE_LAYOUT_RETRIES": return config.muse.layoutRetries;
+    case "GEMINI_API_KEY": return config.gemini.apiKey;
+    case "GEMINI_MODEL": return config.gemini.model;
+    case "GEMINI_LAYOUT_RETRIES": return config.gemini.layoutRetries;
     case "AUTH_CHALLENGE_SECRET": return config.emailAuth?.challengeSecret;
     case "AUTH_EMAIL_API_URL": return config.emailAuth?.apiUrl;
     case "AUTH_EMAIL_API_KEY": return config.emailAuth?.apiKey;
@@ -124,6 +132,7 @@ function withValue(config: AppConfig, key: string, value: string | number | bool
     ...config,
     jev: config.jev ? { ...config.jev } : undefined,
     muse: { ...config.muse },
+    gemini: { ...config.gemini },
     emailAuth: config.emailAuth ? { ...config.emailAuth } : { apiUrl: "https://api.resend.com/emails" }
   };
   const emailAuth = next.emailAuth!;
@@ -133,6 +142,7 @@ function withValue(config: AppConfig, key: string, value: string | number | bool
     case "MAX_UPLOAD_BYTES": next.maxUploadBytes = value as number; return next;
     case "PREVIEW_DPI": next.previewDpi = value as number; return next;
     case "VISION_DPI": next.visionDpi = value as number; return next;
+    case "VISION_PROVIDER": next.visionProvider = value as "muse" | "gemini"; return next;
   }
   if (!next.jev && key.startsWith("JEV_")) return next;
   switch (key) {
@@ -150,6 +160,9 @@ function withValue(config: AppConfig, key: string, value: string | number | bool
     case "MUSE_MODEL": next.muse.model = value as string; break;
     case "MUSE_BASE_URL": next.muse.baseUrl = value as string; break;
     case "MUSE_LAYOUT_RETRIES": next.muse.layoutRetries = value as number; break;
+    case "GEMINI_API_KEY": next.gemini.apiKey = value as string | undefined; break;
+    case "GEMINI_MODEL": next.gemini.model = value as string; break;
+    case "GEMINI_LAYOUT_RETRIES": next.gemini.layoutRetries = value as number; break;
     case "AUTH_CHALLENGE_SECRET": emailAuth.challengeSecret = value as string | undefined; break;
     case "AUTH_EMAIL_API_URL": emailAuth.apiUrl = value as string; break;
     case "AUTH_EMAIL_API_KEY": emailAuth.apiKey = value as string | undefined; break;
