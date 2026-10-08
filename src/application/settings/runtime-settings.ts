@@ -28,6 +28,7 @@ export const runtimeSettingDefinitions: RuntimeSettingDefinition[] = [
   { key: "MUSE_API_KEY", envName: "MUSE_API_KEY", group: "muse", label: "Chave da API Muse", description: "Criptografada no banco; nunca volta visível pela API.", kind: "secret" },
   { key: "MUSE_MODEL", envName: "MUSE_MODEL", group: "muse", label: "Modelo Muse", description: "Identificador do modelo de leitura visual.", kind: "select", options: ["muse-spark-1.3"], allowCustom: true },
   { key: "MUSE_BASE_URL", envName: "MUSE_BASE_URL", group: "muse", label: "URL base Muse", description: "URL HTTP ou HTTPS da API visual.", kind: "text" },
+  { key: "MUSE_LAYOUT_RETRIES", envName: "MUSE_LAYOUT_RETRIES", group: "muse", label: "Novas tentativas para delimitar a prancha", description: "Reavalia a página quando a primeira leitura não encontra uma área de planta confiável. Cada tentativa acrescenta uma chamada ao Muse.", kind: "integer", min: 0, max: 3, step: 1 },
   { key: "AUTH_CHALLENGE_SECRET", envName: "AUTH_CHALLENGE_SECRET", group: "auth", label: "Segredo de autenticação", description: "Criptografado no banco; protege códigos de cadastro, recuperação de senha, alteração de e-mail e limites de tentativas.", kind: "secret" },
   { key: "AUTH_EMAIL_API_URL", envName: "AUTH_EMAIL_API_URL", group: "auth", label: "Endpoint de envio de e-mail", description: "API compatível com o formato de envio Resend. Novos códigos usam este endpoint.", kind: "text" },
   { key: "AUTH_EMAIL_API_KEY", envName: "AUTH_EMAIL_API_KEY", group: "auth", label: "Chave da API de e-mail", description: "Criptografada no banco; nunca volta visível pela API.", kind: "secret" },
@@ -102,6 +103,7 @@ function configValue(config: AppConfig, key: string): string | number | boolean 
     case "MUSE_API_KEY": return config.muse.apiKey;
     case "MUSE_MODEL": return config.muse.model;
     case "MUSE_BASE_URL": return config.muse.baseUrl;
+    case "MUSE_LAYOUT_RETRIES": return config.muse.layoutRetries;
     case "AUTH_CHALLENGE_SECRET": return config.emailAuth?.challengeSecret;
     case "AUTH_EMAIL_API_URL": return config.emailAuth?.apiUrl;
     case "AUTH_EMAIL_API_KEY": return config.emailAuth?.apiKey;
@@ -147,6 +149,7 @@ function withValue(config: AppConfig, key: string, value: string | number | bool
     case "MUSE_API_KEY": next.muse.apiKey = value as string | undefined; break;
     case "MUSE_MODEL": next.muse.model = value as string; break;
     case "MUSE_BASE_URL": next.muse.baseUrl = value as string; break;
+    case "MUSE_LAYOUT_RETRIES": next.muse.layoutRetries = value as number; break;
     case "AUTH_CHALLENGE_SECRET": emailAuth.challengeSecret = value as string | undefined; break;
     case "AUTH_EMAIL_API_URL": emailAuth.apiUrl = value as string; break;
     case "AUTH_EMAIL_API_KEY": emailAuth.apiKey = value as string | undefined; break;

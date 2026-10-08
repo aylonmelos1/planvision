@@ -72,6 +72,14 @@ export type Evidence = {
     autoAccepted: boolean;
   }>;
   jevSelectedAttempt?: 1 | 2;
+  museAttempts?: Array<{
+    attempt: 1 | 2;
+    itemId?: string;
+    alternatives: CandidateAlternative[];
+    confidence: Confidence;
+    reason: string;
+  }>;
+  museSelectedAttempt?: 1 | 2;
   /** Choice returned by Jev, including `manual_review`; not a class label. */
   jevChoice?: string;
   rawScore?: number;
@@ -356,7 +364,7 @@ export type AnalysisProvenance = {
     maxPages: number;
     timeoutMs: number;
     pageSegmentation: "muse_content_regions" | "local_only";
-    uncertainScopePolicy: "preserve_candidates_for_review";
+    uncertainScopePolicy: "exclude_known_nonplan_regions_keep_unscoped_candidates_for_review";
   };
   models: {
     decisionProvider: "jev" | "muse" | "baseline";
@@ -374,6 +382,7 @@ export type AnalysisProvenance = {
       enabled: boolean;
       configured: boolean;
       model?: string;
+      layoutRetries?: number;
       usedForPageSegmentation: boolean;
       availableForCandidateDescription: boolean;
     };

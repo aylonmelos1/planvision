@@ -19,6 +19,11 @@ const integer = (value: string | undefined, fallback: number): number => {
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
 };
 
+const nonNegativeInteger = (value: string | undefined, fallback: number): number => {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : fallback;
+};
+
 const decimal = (value: string | undefined, fallback: number): number => {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : fallback;
@@ -86,6 +91,7 @@ export type AppConfig = {
     baseUrl: string;
     apiKey?: string;
     model: string;
+    layoutRetries: number;
     cacheDir?: string;
   };
   jev?: {
@@ -148,6 +154,7 @@ export const config: AppConfig = {
     baseUrl: process.env.MUSE_BASE_URL || "https://api.meta.ai/v1",
     apiKey: museApiKey,
     model: process.env.MUSE_MODEL || "muse-spark-1.3",
+    layoutRetries: nonNegativeInteger(process.env.MUSE_LAYOUT_RETRIES, 1),
     cacheDir: absolute(process.env.MUSE_CACHE_DIR, "./data/cache/muse")
   },
   jev: {

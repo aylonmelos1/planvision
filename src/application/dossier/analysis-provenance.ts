@@ -44,7 +44,7 @@ export function buildAnalysisProvenance(
       maxPages: config.maxPages,
       timeoutMs: config.analysisTimeoutMs,
       pageSegmentation: selection.museForPageSegmentation ? "muse_content_regions" : "local_only",
-      uncertainScopePolicy: "preserve_candidates_for_review"
+      uncertainScopePolicy: "exclude_known_nonplan_regions_keep_unscoped_candidates_for_review"
     },
     models: {
       decisionProvider: selection.usingJev ? "jev" : selection.usingMuse ? "muse" : "baseline",
@@ -63,7 +63,7 @@ export function buildAnalysisProvenance(
       muse: {
         enabled: museEnabled,
         configured: Boolean(config.muse.apiKey && config.muse.baseUrl && config.muse.model),
-        ...(museEnabled ? { model: config.muse.model } : {}),
+        ...(museEnabled ? { model: config.muse.model, layoutRetries: config.muse.layoutRetries } : {}),
         usedForPageSegmentation: selection.museForPageSegmentation,
         availableForCandidateDescription: selection.museAvailableForCandidateDescription
       }

@@ -18,6 +18,7 @@
     showAll: false,
     moveFindingId: null,
     addItemId: null,
+    addNewSymbolDraft: null,
     previewUrl: null,
     pollTimer: null,
     backgroundTimer: null,
@@ -278,8 +279,8 @@
 
   async function applyHistory(action) {
     if (!state.analysisId || state.history.busy) return;
-    if (state.resizeFindingId || state.addItemId || state.moveFindingId) {
-      state.addItemId = null; state.moveFindingId = null; resetResizeState(); clearViewerMode();
+    if (state.resizeFindingId || state.addItemId || state.addNewSymbolDraft || state.moveFindingId) {
+      state.addItemId = null; state.addNewSymbolDraft = null; state.moveFindingId = null; resetResizeState(); clearViewerMode();
     }
     state.history.busy = true; renderHistory();
     try {
@@ -857,6 +858,7 @@
     state.selectedCandidateId = null;
     state.moveFindingId = null;
     state.addItemId = null;
+    state.addNewSymbolDraft = null;
     resetResizeState();
     clearViewerMode();
     rememberAnalysis(id);
@@ -1186,7 +1188,7 @@
   }
 
   function selectSheet(sheetId) {
-    state.currentSheetId = sheetId; state.selectedFindingId = null; state.selectedCandidateId = null; state.moveFindingId = null; state.addItemId = null; state.resizeFindingId = null; state.resizeDraft = null; state.resizeSession = null; clearViewerMode();
+    state.currentSheetId = sheetId; state.selectedFindingId = null; state.selectedCandidateId = null; state.moveFindingId = null; state.addItemId = null; state.addNewSymbolDraft = null; state.resizeFindingId = null; state.resizeDraft = null; state.resizeSession = null; clearViewerMode();
     renderSheets(); renderViewer(); renderFindings();
   }
 
@@ -1331,7 +1333,7 @@
     byId("viewer-mode-text").textContent = text;
     byId("viewer-mode-actions").hidden = !resize;
     byId("viewer-mode").hidden = false;
-    byId("viewer-stage").classList.toggle("placement-mode", !resize && Boolean(state.addItemId || state.moveFindingId));
+    byId("viewer-stage").classList.toggle("placement-mode", !resize && Boolean(state.addItemId || state.addNewSymbolDraft || state.moveFindingId));
   }
 
   function clearViewerMode() {
@@ -1339,6 +1341,7 @@
     byId("viewer-mode-actions").hidden = true;
     byId("viewer-mode-text").textContent = "";
     state.addOccurrenceDraft = null;
+    state.addNewSymbolDraft = null;
     byId("viewer-stage").classList.remove("placement-mode", "resizing", "selecting-occurrence");
   }
 
@@ -1396,7 +1399,7 @@
     viewerStage.classList.remove("selecting-occurrence");
     state.addOccurrenceDraft = null;
     renderMarkers();
-    if (canceled || !state.addItemId) return;
+    if (canceled || (!state.addItemId && !state.addNewSymbolDraft)) return;
 
     const drawnBox = bboxFromPoints(draft.start, draft.end);
     const minimumWidth = .0005;
@@ -1409,14 +1412,38 @@
 
   async function createManualOccurrence(bbox) {
     const itemId = state.addItemId;
-    if (!itemId || !state.currentSheetId) return;
+    const newSymbol = state.addNewSymbolDraft;
+    if ((!itemId && !newSymbol) || !state.currentSheetId) return;
     try {
+      if (newSymbol) {
+        const referenceImage = await cropImageBlob(byId("sheet-image"), bbox);
+        const form = new FormData();
+        form.set("name", newSymbol.name);
+        form.set("category", newSymbol.category);
+        form.set("description", newSymbol.description);
+        form.set("unit", newSymbol.unit);
+        form.set("measurementType", newSymbol.measurementType);
+        form.set("aliases", JSON.stringify(newSymbol.aliases));
+        form.set("changeNote", "Criado ao adicionar uma ocorrência manualmente");
+        form.set("sheetId", state.currentSheetId);
+        form.set("bbox", JSON.stringify(bbox));
+        form.append("referenceImages", referenceImage, "referencia-do-item.png");
+        const result = await request(`/api/v1/analyses/${state.analysisId}/manual-symbol-occurrences`, { method: "POST", body: form });
+        state.addItemId = null;
+        state.addNewSymbolDraft = null;
+        state.moveFindingId = null;
+        clearViewerMode();
+        await reloadData();
+        showToast((result.item?.name || newSymbol.name) + " foi salvo na biblioteca e adicionado à prancha.");
+        return;
+      }
       await request(`/api/v1/analyses/${state.analysisId}/findings`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ sheetId: state.currentSheetId, itemId, bbox })
       });
       state.addItemId = null;
+      state.addNewSymbolDraft = null;
       state.moveFindingId = null;
       clearViewerMode();
       await reloadData();
@@ -1731,6 +1758,7 @@
     state.selectedFindingId = findingId;
     state.moveFindingId = null;
     state.addItemId = null;
+    state.addNewSymbolDraft = null;
     state.resizeFindingId = findingId;
     state.resizeDraft = copyBbox(finding.bbox);
     state.resizeSession = null;
@@ -2027,11 +2055,15 @@
   function cropBlob() {
     const editor = state.symbolCreate;
     if (!editor?.image?.naturalWidth) return Promise.reject(new Error("A prancha ainda não está pronta para recorte."));
-    const box = editor.bbox;
-    const sx = Math.max(0, Math.floor(box.x * editor.image.naturalWidth));
-    const sy = Math.max(0, Math.floor(box.y * editor.image.naturalHeight));
-    const sw = Math.max(1, Math.min(editor.image.naturalWidth - sx, Math.ceil(box.width * editor.image.naturalWidth)));
-    const sh = Math.max(1, Math.min(editor.image.naturalHeight - sy, Math.ceil(box.height * editor.image.naturalHeight)));
+    return cropImageBlob(editor.image, editor.bbox);
+  }
+
+  function cropImageBlob(image, box) {
+    if (!image?.naturalWidth || !image?.naturalHeight) return Promise.reject(new Error("A prancha ainda não está pronta para recorte."));
+    const sx = Math.max(0, Math.floor(box.x * image.naturalWidth));
+    const sy = Math.max(0, Math.floor(box.y * image.naturalHeight));
+    const sw = Math.max(1, Math.min(image.naturalWidth - sx, Math.ceil(box.width * image.naturalWidth)));
+    const sh = Math.max(1, Math.min(image.naturalHeight - sy, Math.ceil(box.height * image.naturalHeight)));
     let outputScale = Math.min(1, 1400 / Math.max(sw, sh));
     const createBlob = (scale) => new Promise((resolve, reject) => {
       const canvas = document.createElement("canvas");
@@ -2039,7 +2071,7 @@
       canvas.height = Math.max(1, Math.round(sh * scale));
       const context = canvas.getContext("2d");
       if (!context) { reject(new Error("Não foi possível preparar o recorte.")); return; }
-      context.drawImage(editor.image, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+      context.drawImage(image, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
       canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("Não foi possível gerar a imagem do símbolo.")), "image/png");
     });
     return (async () => {
@@ -2581,7 +2613,7 @@
     stepZoom(direction, { clientX: event.clientX, clientY: event.clientY });
   }, { passive: false });
   viewerStage.addEventListener("pointerdown", (event) => {
-    if (state.addItemId) {
+    if (state.addItemId || state.addNewSymbolDraft) {
       if (event.button !== 0 || !eventIsInsideImage(event)) return;
       const point = imagePointFromEvent(event);
       if (!point) return;
@@ -2598,7 +2630,7 @@
       event.preventDefault();
       return;
     }
-    if (event.button !== 0 || byId("sheet-image").hidden || state.addItemId || state.moveFindingId || state.resizeFindingId || state.resizeSession) return;
+    if (event.button !== 0 || byId("sheet-image").hidden || state.addItemId || state.addNewSymbolDraft || state.moveFindingId || state.resizeFindingId || state.resizeSession) return;
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest("button, a, select")) return;
     const size = canvasSize();
@@ -2661,9 +2693,62 @@
   viewerStage.addEventListener("pointercancel", finishPan);
   byId("approve-button").addEventListener("click", async () => { const button = byId("approve-button"); button.disabled = true; try { const payload = await request(`/api/v1/analyses/${state.analysisId}/approve`, { method: "POST" }); state.analysis = payload.analysis; await reloadData(); showToast("Análise aprovada. Os relatórios estão prontos para download."); } catch (error) { showToast(error.message); } finally { button.disabled = false; } });
 
-  byId("add-occurrence-button").addEventListener("click", () => { if (!state.currentSheetId) { showToast("Escolha uma prancha antes de adicionar um item."); return; } const select = byId("add-item"); const items = reviewCatalogItems(); select.innerHTML = catalogOptions(items); if (!items.length) { showToast("O catálogo IT4 ainda não foi carregado."); return; } byId("add-dialog").showModal(); });
-  byId("close-dialog").addEventListener("click", () => byId("add-dialog").close()); byId("cancel-add").addEventListener("click", () => byId("add-dialog").close());
-  byId("add-form").addEventListener("submit", (event) => { event.preventDefault(); state.addItemId = byId("add-item").value; byId("add-dialog").close(); setViewerMode("Arraste para delimitar o símbolo na planta"); showToast("Clique e arraste ao redor do símbolo. Um clique simples marca uma área pequena."); });
+  function setAddDialogStep(step) {
+    const creating = step === "create";
+    byId("add-existing-item-step").hidden = creating;
+    byId("add-existing-item-step").disabled = creating;
+    byId("add-new-symbol-step").hidden = !creating;
+    byId("add-new-symbol-step").disabled = !creating;
+    byId("add-new-symbol-back").hidden = !creating;
+    byId("add-submit-button").textContent = creating ? "Salvar item e delimitar área" : "Selecionar área →";
+  }
+
+  function openAddOccurrenceDialog() {
+    if (!state.currentSheetId) { showToast("Escolha uma prancha antes de adicionar um item."); return; }
+    state.addItemId = null;
+    state.addNewSymbolDraft = null;
+    clearViewerMode();
+    byId("add-form").reset();
+    setAddDialogStep("existing");
+    const items = reviewCatalogItems();
+    byId("add-item").innerHTML = catalogOptions(items);
+    const canCreateSymbol = !state.principal || principalHas("library.write");
+    byId("add-new-symbol-button").hidden = !canCreateSymbol;
+    const categories = [...new Set(state.catalog.map((item) => item.category).filter(Boolean))].sort((left, right) => left.localeCompare(right, "pt-BR"));
+    byId("add-new-symbol-categories").innerHTML = categories.map((category) => `<option value="${escapeAttr(category)}"></option>`).join("");
+    if (!items.length && !canCreateSymbol) { showToast("O catálogo está vazio e sua conta não pode cadastrar itens na biblioteca."); return; }
+    byId("add-dialog").showModal();
+  }
+
+  byId("add-occurrence-button").addEventListener("click", openAddOccurrenceDialog);
+  byId("add-new-symbol-button").addEventListener("click", () => {
+    if (state.principal && !principalHas("library.write")) { showToast("Sua conta não pode cadastrar itens na biblioteca."); return; }
+    setAddDialogStep("create");
+    byId("add-new-symbol-name").focus();
+  });
+  byId("add-new-symbol-back").addEventListener("click", () => setAddDialogStep("existing"));
+  byId("close-dialog").addEventListener("click", () => byId("add-dialog").close());
+  byId("cancel-add").addEventListener("click", () => byId("add-dialog").close());
+  byId("add-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (!byId("add-new-symbol-step").disabled) {
+      state.addNewSymbolDraft = {
+        name: byId("add-new-symbol-name").value.trim(),
+        category: byId("add-new-symbol-category").value.trim(),
+        description: byId("add-new-symbol-description").value.trim(),
+        aliases: byId("add-new-symbol-aliases").value.split(/[\n,;]/).map((value) => value.trim()).filter(Boolean),
+        unit: byId("add-new-symbol-unit").value.trim(),
+        measurementType: byId("add-new-symbol-measurement").value
+      };
+      state.addItemId = null;
+    } else {
+      state.addItemId = byId("add-item").value;
+      state.addNewSymbolDraft = null;
+    }
+    byId("add-dialog").close();
+    setViewerMode("Arraste para delimitar o símbolo na planta");
+    showToast("Clique e arraste ao redor do símbolo. A área selecionada será adicionada à prancha.");
+  });
   byId("discard-form").addEventListener("submit", (event) => {
     event.preventDefault();
     const note = byId("discard-note").value.trim();

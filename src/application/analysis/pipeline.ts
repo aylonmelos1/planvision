@@ -6,7 +6,7 @@ import { AnalysisProvenance, AnalysisRepository, BBox, CandidateAlternative, Cat
 import { AppConfig } from "../../config/index";
 import { Storage } from "../../infrastructure/storage";
 import { buildCsv, buildMarkdown } from "../reports";
-import { MuseSparkProvider, museConfigurationError, ReferenceImage, VisionCandidate } from "../../adapters/ai/muse";
+import { hasReliablePlanRegion, isReliablePageLayout, MuseSparkProvider, museConfigurationError, ReferenceImage, VisionCandidate } from "../../adapters/ai/muse";
 import { jevConfigurationError, JevSystemOneProvider, type JevBatchProgress } from "../../adapters/ai/jev";
 import { eligibleItemsForCandidate, matchProjectCode } from "../../adapters/ai/jev-context";
 import { PlanvisionError } from "../../domain/errors";
@@ -38,7 +38,11 @@ export function planDetectionTargets(
   const pageNumbers: number[] = [];
   const forcePlanPages: number[] = [];
   for (const page of pages) {
-    const hasPlanRegion = (page.scopeRegions || []).some((region) => region.kind === "building_plan" && region.confidence >= 0.75);
+    const hasPlanRegion = hasReliablePlanRegion({
+      pageType: page.layoutPageType || "unknown",
+      confidence: page.layoutConfidence || 0,
+      regions: page.scopeRegions || []
+    });
     const museRecognizedPlan = hasPlanRegion || ((page.layoutPageType === "plan" || page.layoutPageType === "mixed") && (page.layoutConfidence || 0) >= 0.75);
     const confidentlyInformational = page.layoutPageType === "informational" && (page.layoutConfidence || 0) >= 0.9 && !hasPlanRegion;
     if (confidentlyInformational) continue;
@@ -275,6 +279,25 @@ export function mergeFindings(
   return result;
 }
 
+function keepUnscopedFindingsForReview(
+  findings: Inspection["findings"],
+  pages: PipelinePage[]
+): Inspection["findings"] {
+  const unresolvedPages = new Set(pages.filter((page) => page.scopeApplied === false).map((page) => page.pageNumber));
+  return findings.map((finding) => {
+    if (!unresolvedPages.has(finding.pageNumber) || !finding.evidence.candidateId) return finding;
+    return {
+      ...finding,
+      confidence: finding.confidence === "alta" ? "media" as const : finding.confidence,
+      evidence: {
+        ...finding.evidence,
+        autoApproved: false,
+        reason: "Área útil sem delimitação confirmada; sugestão mantida para conferência. " + (finding.evidence.reason || "")
+      }
+    };
+  });
+}
+
 type PipelineCandidate = NonNullable<PipelineOutput["candidates"]>[number];
 
 function tileBbox(tile: VisionTile): BBox {
@@ -297,23 +320,30 @@ function regionContainsPoint(region: NonNullable<PipelinePage["scopeRegions"]>[n
 }
 
 function pointIsInConfirmedPlan(page: PipelinePage, x: number, y: number): boolean {
-  if (!page.scopeApplied) return true;
   const { plans, exclusions } = pageScopeRegions(page);
-  return plans.some((region) => regionContainsPoint(region, x, y))
-    && !exclusions.some((region) => regionContainsPoint(region, x, y));
+  if (exclusions.some((region) => regionContainsPoint(region, x, y))) return false;
+  if (!page.scopeApplied) return true;
+  return plans.some((region) => regionContainsPoint(region, x, y));
 }
 
 export function applyPageLayoutScope(page: PipelinePage): { applied: boolean; before: number; after: number } {
   const beforeTiles = page.visionTiles || [];
   const { plans, exclusions } = pageScopeRegions(page);
+  const outsideKnownExclusions = beforeTiles.filter((tile) => {
+    const bbox = tileBbox(tile);
+    const x = bbox.x + bbox.width / 2;
+    const y = bbox.y + bbox.height / 2;
+    return !exclusions.some((region) => regionContainsPoint(region, x, y));
+  });
   if (plans.length === 0) {
     if (page.layoutPageType === "informational" && (page.layoutConfidence || 0) >= 0.9) {
       page.visionTiles = [];
       page.scopeApplied = true;
       return { applied: true, before: beforeTiles.length, after: 0 };
     }
+    page.visionTiles = outsideKnownExclusions;
     page.scopeApplied = false;
-    return { applied: false, before: beforeTiles.length, after: beforeTiles.length };
+    return { applied: false, before: beforeTiles.length, after: outsideKnownExclusions.length };
   }
   const included = beforeTiles.filter((tile) => {
     const bbox = tileBbox(tile);
@@ -322,11 +352,12 @@ export function applyPageLayoutScope(page: PipelinePage): { applied: boolean; be
     return plans.some((region) => regionContainsPoint(region, x, y))
       && !exclusions.some((region) => regionContainsPoint(region, x, y));
   });
-  // An empty intersection is more likely a bad layout response than proof that
-  // every local detection is informational. Preserve candidates for review.
+  // An empty intersection leaves the page unscoped. Keep only candidates
+  // outside regions already identified as non-plan content.
   if (beforeTiles.length > 0 && included.length === 0) {
+    page.visionTiles = outsideKnownExclusions;
     page.scopeApplied = false;
-    return { applied: false, before: beforeTiles.length, after: beforeTiles.length };
+    return { applied: false, before: beforeTiles.length, after: outsideKnownExclusions.length };
   }
   page.visionTiles = included;
   page.scopeApplied = true;
@@ -471,9 +502,41 @@ function candidateIsAmbiguous(candidate: VisionCandidate): boolean {
 export function applyVisionToCandidates(pages: PipelinePage[], model: VisionCandidate[], baselineFindings: Inspection["findings"] = []): PipelineCandidate[] {
   const base = initialCandidates(pages, baselineFindings);
   const normalizedModel = model;
+  const unresolvedPages = new Set(pages.filter((page) => page.scopeApplied === false).map((page) => page.pageNumber));
   const byKey = new Map(normalizedModel.map((candidate) => [`${candidate.pageNumber}:${candidate.candidateId}`, candidate]));
   const output = base.map((candidate) => {
     const decision = byKey.get(`${candidate.pageNumber}:${candidate.candidateId}`);
+    if (unresolvedPages.has(candidate.pageNumber)) {
+      const suggestions = [
+        ...candidate.alternatives,
+        ...(candidate.selectedItemId ? [{
+          itemId: candidate.selectedItemId,
+          confidence: "media" as const,
+          reason: "Classificação anterior mantida apenas como sugestão porque a área útil não foi confirmada."
+        }] : []),
+        ...(decision?.itemId ? [{
+          itemId: decision.itemId,
+          confidence: decision.confidence,
+          reason: decision.evidence.reason
+        }] : []),
+        ...(decision?.alternatives || [])
+      ];
+      const alternatives = [...new Map(suggestions.map((alternative) => [alternativeKey(alternative), alternative])).values()];
+      const hasConflict = decision ? candidateIsAmbiguous(decision) : alternatives.length > 1;
+      const evidence = decision?.evidence || candidate.evidence;
+      return {
+        ...candidate,
+        status: hasConflict ? "ambiguous" as const : "unclassified" as const,
+        selectedItemId: undefined,
+        alternatives,
+        evidence: {
+          ...candidate.evidence,
+          ...evidence,
+          autoApproved: false,
+          reason: "Área útil sem delimitação confirmada; candidato mantido para conferência. " + (evidence.reason || "")
+        }
+      };
+    }
     if (!decision) return candidate;
     // Keep an explicit vector code as a fallback. Jev may confirm it; a
     // meaningful disagreement must go to review instead of silently keeping
@@ -820,6 +883,7 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
     await persistAnalysisTrace(trace, id, storage, logger);
     const warnings = [...inspection.warnings];
     let provider = inspection.provider || "baseline-vector-cv";
+    const layoutFailureReasons = new Map<number, string>();
     if (layoutMuse) {
       const layoutPages = inspection.pages.filter((page) => page.layoutPreviewPath || page.previewPath);
       const pageSegmentationStartedAt = Date.now();
@@ -827,11 +891,55 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
       trace.info("muse_page_layout_stage_started", { pages: layoutPages.length, beforeCandidateClassification: true });
       await persistAnalysisTrace(trace, id, storage, logger);
       await updateProgress({ status: "detecting", stage: "Muse lendo as páginas inteiras e separando planta, legenda, detalhes e informações", percent: 34 });
+      const maxLayoutRetries = Math.max(0, Math.min(3, Math.floor(config.muse.layoutRetries ?? 1)));
+      const maxLayoutAttempts = maxLayoutRetries + 1;
       for (const [layoutIndex, page] of layoutPages.entries()) {
         trace.info("muse_page_layout_started", { page: page.pageNumber, image: "full_page_reduced_preview" });
         await persistAnalysisTrace(trace, id, storage, logger);
         try {
-          const layout = await layoutMuse.analyzePageLayout(page, trace);
+          let layout: Awaited<ReturnType<typeof layoutMuse.analyzePageLayout>> | undefined;
+          let attemptsPerformed = 0;
+          for (let attempt = 1; attempt <= maxLayoutAttempts; attempt += 1) {
+            attemptsPerformed = attempt;
+            try {
+              const nextLayout = await layoutMuse.analyzePageLayout(page, trace, { attempt, previousLayout: layout });
+              layout = nextLayout;
+              trace.info("muse_page_layout_attempt_completed", {
+                page: page.pageNumber,
+                attempt,
+                maxLayoutRetries,
+                pageType: nextLayout.pageType,
+                confidence: nextLayout.confidence,
+                regions: nextLayout.regions.length,
+                reliable: isReliablePageLayout(nextLayout)
+              });
+              if (isReliablePageLayout(nextLayout)) break;
+              if (attempt < maxLayoutAttempts) {
+                trace.info("muse_page_layout_retry_scheduled", {
+                  page: page.pageNumber,
+                  attempt,
+                  maxLayoutRetries,
+                  trigger: "no_reliable_plan_region",
+                  pageType: nextLayout.pageType,
+                  confidence: nextLayout.confidence
+                });
+              }
+            } catch (error) {
+              const message = error instanceof Error ? error.message : "erro desconhecido";
+              trace.warn("muse_page_layout_attempt_failed", { page: page.pageNumber, attempt, maxLayoutRetries, message });
+              if (attempt >= maxLayoutAttempts) {
+                if (!layout) throw error;
+                break;
+              }
+              trace.info("muse_page_layout_retry_scheduled", {
+                page: page.pageNumber,
+                attempt,
+                maxLayoutRetries,
+                trigger: "request_failed"
+              });
+            }
+          }
+          if (!layout) throw new Error("Muse não retornou uma delimitação utilizável para esta prancha");
           executionMetrics.layoutPagesSucceeded += 1;
           page.layoutPageType = layout.pageType;
           page.layoutConfidence = layout.confidence;
@@ -849,22 +957,21 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
           }
           const scope = applyPageLayoutScope(page);
           if (!scope.applied) {
-            executionMetrics.layoutCandidatesPreservedOnUncertainty += scope.before;
-            warnings.push(`Muse não delimitou com confiança a área de planta da prancha ${page.pageNumber}; ${scope.before} candidato(s) local(is) foram preservados para conferência.`);
             trace.info("muse_page_layout_uncertain", {
               page: page.pageNumber,
               pageType: layout.pageType,
               confidence: layout.confidence,
               regionDetails: layout.regions,
               regionCount: layout.regions.length,
-              candidatesPreserved: scope.before
+              attemptsPerformed,
+              candidateDetectionPending: true
             });
           } else {
-            executionMetrics.layoutScopesApplied += 1;
             trace.info("muse_page_layout_completed", {
               page: page.pageNumber,
               pageType: layout.pageType,
               confidence: layout.confidence,
+              attemptsPerformed,
               regions: layout.regions.length,
               regionKinds: layout.regions.reduce<Record<string, number>>((counts, region) => {
                 counts[region.kind] = (counts[region.kind] || 0) + 1;
@@ -877,11 +984,10 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
           }
         } catch (error) {
           executionMetrics.stageFailures!.pageSegmentation! += 1;
-          executionMetrics.layoutCandidatesPreservedOnUncertainty += page.visionTiles?.length || 0;
           const message = error instanceof Error ? error.message : "erro desconhecido";
-          warnings.push(`Muse não conseguiu delimitar a prancha ${page.pageNumber}; os candidatos locais foram preservados para conferência: ${message}`);
+          layoutFailureReasons.set(page.pageNumber, message);
           page.scopeApplied = false;
-          trace.warn("muse_page_layout_failed", { page: page.pageNumber, candidatesPreserved: page.visionTiles?.length || 0, message });
+          trace.warn("muse_page_layout_failed", { page: page.pageNumber, candidateDetectionPending: true, message });
         }
         const percent = 34 + Math.floor(((layoutIndex + 1) / Math.max(1, layoutPages.length)) * 8);
         const pageState = page.layoutPageType && page.layoutConfidence !== undefined
@@ -938,6 +1044,30 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
         inspection.activeItemIds = [...new Set([...inspection.activeItemIds, ...detected.activeItemIds])];
         provider = detected.provider || provider;
       }
+      const layoutPages = inspection.pages.filter((page) => page.layoutPreviewPath || page.previewPath);
+      executionMetrics.layoutScopesApplied = layoutPages.filter((page) => page.scopeApplied === true).length;
+      for (const page of layoutPages) {
+        if (page.scopeApplied !== false) continue;
+        const candidateCount = page.visionTiles?.length || 0;
+        executionMetrics.layoutCandidatesPreservedOnUncertainty += candidateCount;
+        const reason = layoutFailureReasons.get(page.pageNumber);
+        if (!targets.pageNumbers.includes(page.pageNumber)) {
+          warnings.push(reason
+            ? `Muse não conseguiu delimitar a prancha ${page.pageNumber}; o detector local não analisou esta página. Defina a área útil antes de iniciar a análise de itens. Motivo: ${reason}`
+            : `Muse não confirmou uma área útil na prancha ${page.pageNumber}; o detector local não analisou esta página. Defina a área útil antes de iniciar a análise de itens.`);
+        } else if (candidateCount > 0) {
+          warnings.push(`Muse não delimitou com confiança a área útil da prancha ${page.pageNumber}; ${candidateCount} candidato(s) fora das regiões identificadas como legenda, notas ou carimbo foram mantidos para conferência e não entram na contagem automática.`);
+        } else {
+          warnings.push(`Muse não delimitou com confiança a área útil da prancha ${page.pageNumber}; nenhum candidato fora das regiões excluídas foi encontrado e esta prancha não gerou contagem automática.`);
+        }
+        trace.info("muse_page_layout_uncertain_after_detection", {
+          page: page.pageNumber,
+          candidateDetectionRan: targets.pageNumbers.includes(page.pageNumber),
+          candidatesPreservedForReview: candidateCount,
+          knownNonPlanRegionsExcluded: true,
+          failureReason: reason
+        });
+      }
     }
     executionMetrics.pagesInspected = inspection.pages.length;
     executionMetrics.candidatesDetected = inspection.pages.reduce((sum, page) => sum + (page.visionTiles?.length || 0), 0);
@@ -947,7 +1077,11 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
       const [x, y] = center(finding.bbox);
       return pointIsInConfirmedPlan(page, x, y);
     });
-    const localFallbackFindings = [...inspection.findings, ...projectCodeFindings(inspection.pages, catalog)];
+    inspection.findings = keepUnscopedFindingsForReview(inspection.findings, inspection.pages);
+    const localFallbackFindings = keepUnscopedFindingsForReview(
+      [...inspection.findings, ...projectCodeFindings(inspection.pages, catalog)],
+      inspection.pages
+    );
     // In the AI path, local labels and code-to-catalog mappings are evidence
     // for the candidate state, not findings that can be counted before Jev
     // (or the configured fallback) makes the class decision. Keep only local
@@ -1224,7 +1358,49 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
         }
       }
       modelCandidates = deduplicateVisionCandidates(modelFindings);
+      if (usingMuse && muse) {
+        for (const page of planPages) {
+          const conflicts = modelCandidates.filter((candidate) =>
+            candidate.pageNumber === page.pageNumber && !candidate.itemId && candidate.alternatives.length > 1
+          );
+          if (conflicts.length === 0) continue;
+          trace.info("muse_conflict_adjudication_requested", { page: page.pageNumber, candidates: conflicts.length });
+          await updateProgress({
+            status: "detecting",
+            stage: "Muse enriquecendo as evidências de " + conflicts.length + " candidato(s) conflitante(s) na prancha " + page.pageNumber,
+            percent: 78
+          });
+          try {
+            const adjudicated = await muse.adjudicateConflicts(
+              page,
+              conflicts,
+              decisionItems,
+              references,
+              trace,
+              () => persistAnalysisTrace(trace, id, storage, logger)
+            );
+            const byCandidateId = new Map(adjudicated.map((candidate) => [candidate.candidateId, candidate]));
+            modelCandidates = modelCandidates.map((candidate) =>
+              candidate.pageNumber === page.pageNumber ? byCandidateId.get(candidate.candidateId) || candidate : candidate
+            );
+            trace.info("muse_conflict_adjudication_result", {
+              page: page.pageNumber,
+              requested: conflicts.length,
+              resolved: adjudicated.filter((candidate) => Boolean(candidate.itemId)).length,
+              remainingConflicts: adjudicated.filter((candidate) => !candidate.itemId && candidate.alternatives.length > 1).length
+            });
+            await persistAnalysisTrace(trace, id, storage, logger);
+          } catch (error) {
+            const message = error instanceof Error ? error.message : "erro desconhecido";
+            warnings.push("Muse não conseguiu reavaliar " + conflicts.length + " candidato(s) conflitante(s) na prancha " + page.pageNumber + "; eles continuam para conferência. Motivo: " + message);
+            trace.warn("muse_conflict_adjudication_failed", { page: page.pageNumber, candidates: conflicts.length, message });
+            await persistAnalysisTrace(trace, id, storage, logger);
+          }
+        }
+        modelCandidates = deduplicateVisionCandidates(modelCandidates);
+      }
       findings = mergeFindings(findings, modelCandidates);
+      findings = keepUnscopedFindingsForReview(findings, inspection.pages);
       provider = usingJev
         ? jevWasInvoked ? `baseline-vector-cv+${config.jev?.model || "jev"}` : inspection.provider || "baseline-vector-cv"
         : `baseline-vector-cv+${config.muse.model}`;
