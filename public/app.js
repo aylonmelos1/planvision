@@ -58,7 +58,9 @@
     dossierReflectionAnalysisId: null,
     dossierReflection: null,
     retryingAnalysis: false,
-    percentFrame: null
+    percentFrame: null,
+    progressClock: null,
+    progressClockTimer: null
   };
 
   const $ = (selector) => document.querySelector(selector);
@@ -1030,19 +1032,14 @@
 
     const latest = events[events.length - 1];
     const latestAt = latest?.timestamp ? new Date(latest.timestamp).getTime() : (state.traceMeta?.lastEventAt ? new Date(state.traceMeta.lastEventAt).getTime() : 0);
-    const signalAge = latestAt ? Math.max(0, Date.now() - latestAt) : null;
-    const signal = processingStatuses.includes(analysis.status)
-      ? signalAge === null ? "Aguardando primeiro sinal" : signalAge < 35000 ? `Worker ativo · há ${formatShortDuration(signalAge)}` : `Último sinal · há ${formatShortDuration(signalAge)}`
-      : completed ? "Etapas concluídas" : "Processamento encerrado";
-    const workerActive = processingStatuses.includes(analysis.status) && signalAge !== null && signalAge < 35000;
     const startedEvent = events.find((event) => event.event === "analysis_started");
     const startedAt = startedEvent?.timestamp ? new Date(startedEvent.timestamp).getTime() : new Date(analysis.createdAt).getTime();
-    const elapsed = startedAt ? formatShortDuration(Date.now() - startedAt) : "—";
     const stageStartedAt = stageEvent?.timestamp ? new Date(stageEvent.timestamp).getTime() : startedAt;
-    const stageElapsed = stageStartedAt ? formatShortDuration(Date.now() - stageStartedAt) : "—";
-    const activity = processingStatuses.includes(analysis.status)
-      ? `${stage} · etapa atual há ${stageElapsed}`
-      : activityMessage(analysis);
+    const clock = {
+      status: analysis.status, stage, latestAt, startedAt, stageStartedAt,
+      finishedActivity: processingStatuses.includes(analysis.status) ? "" : activityMessage(analysis)
+    };
+    const { workerActive } = progressClockView(clock);
     const sceneCaptions = {
       queued: "Na fila do worker",
       pdf: analysis.status === "inspecting" ? "Leitura local da prancha" : "Detecção de símbolos",
@@ -1060,7 +1057,39 @@
         ? `${sceneCaptions[phase]} · aguardando sinal`
         : sceneCaptions[phase];
 
-    return { phase, narrative, signal, elapsed, activity, sceneCaption, running: processingStatuses.includes(analysis.status), workerActive };
+    return { phase, narrative, clock, sceneCaption, running: processingStatuses.includes(analysis.status), workerActive };
+  }
+
+  // Textos que dependem do relógio: o polling pode levar segundos, então eles são recalculados localmente.
+  function progressClockView(clock, now = Date.now()) {
+    const running = processingStatuses.includes(clock.status);
+    const completed = ["ready_for_review", "approved"].includes(clock.status);
+    const signalAge = clock.latestAt ? Math.max(0, now - clock.latestAt) : null;
+    const signal = running
+      ? signalAge === null ? "Aguardando primeiro sinal" : signalAge < 35000 ? `Worker ativo · há ${formatShortDuration(signalAge)}` : `Último sinal · há ${formatShortDuration(signalAge)}`
+      : completed ? "Etapas concluídas" : "Processamento encerrado";
+    const elapsed = clock.startedAt ? formatShortDuration(now - clock.startedAt) : "—";
+    const stageElapsed = clock.stageStartedAt ? formatShortDuration(now - clock.stageStartedAt) : "—";
+    return {
+      signal,
+      elapsed,
+      activity: running ? `${clock.stage} · etapa atual há ${stageElapsed}` : clock.finishedActivity,
+      workerActive: running && signalAge !== null && signalAge < 35000
+    };
+  }
+
+  function renderProgressClock() {
+    if (!state.progressClock) return;
+    const view = progressClockView(state.progressClock);
+    for (const [id, text] of [["progress-elapsed", `Tempo de análise: ${view.elapsed}`], ["progress-activity", view.activity], ["progress-signal", view.signal]]) {
+      const element = byId(id);
+      if (element.textContent !== text) element.textContent = text;
+    }
+  }
+
+  function syncProgressClockTimer(running) {
+    if (running && !state.progressClockTimer) state.progressClockTimer = window.setInterval(() => { if (workScreen.hidden) syncProgressClockTimer(false); else renderProgressClock(); }, 250);
+    if (!running && state.progressClockTimer) { clearInterval(state.progressClockTimer); state.progressClockTimer = null; }
   }
 
   function renderAnalysis() {
@@ -1094,10 +1123,10 @@
     progressCard.classList.toggle("is-running", progressView.workerActive);
     swapText(byId("progress-scene-caption"), progressView.sceneCaption, { animate: settled });
     swapText(byId("progress-help"), progressView.narrative, { animate: settled });
-    byId("progress-activity").textContent = progressView.activity;
     swapText(byId("progress-live-state"), progressView.workerActive ? "WORKER ATIVO" : progressView.running ? "AGUARDANDO NOVO SINAL" : complete ? "ETAPAS CONCLUÍDAS" : failed ? "PROCESSAMENTO ENCERRADO" : "AGUARDANDO O WORKER", { animate: settled });
-    byId("progress-elapsed").textContent = `Tempo de análise: ${progressView.elapsed}`;
-    byId("progress-signal").textContent = progressView.signal;
+    state.progressClock = progressView.clock;
+    renderProgressClock();
+    syncProgressClockTimer(progressView.running);
     byId("progress-track").classList.toggle("is-active", progressView.workerActive);
     byId("trace-panel").classList.toggle("is-live", progressView.workerActive);
     progressCard.dataset.analysisId = String(state.analysisId);
@@ -2172,11 +2201,24 @@
     if (processingStatuses.includes(state.analysis.status)) schedulePoll(); else clearTimeout(state.pollTimer);
   }
 
+  // Enquanto processa, só a análise e o trace mudam; pranchas, achados e histórico chegam quando ela termina.
+  async function refreshProgress() {
+    const analysisId = state.analysisId;
+    const [analysisPayload, tracePayload] = await Promise.all([request(`/api/v1/analyses/${analysisId}`), request(`/api/v1/analyses/${analysisId}/events`)]);
+    if (analysisId !== state.analysisId || workScreen.hidden) return;
+    state.analysis = analysisPayload.analysis;
+    state.traceEvents = tracePayload.events || [];
+    state.traceMeta = { ...emptyTraceMeta(), ...tracePayload };
+    if (!processingStatuses.includes(state.analysis.status)) { await reloadData(); return; }
+    renderAnalysis(); renderTrace();
+    schedulePoll();
+  }
+
   function schedulePoll() {
     clearTimeout(state.pollTimer);
     state.pollTimer = setTimeout(async () => {
       try {
-        await reloadData();
+        await refreshProgress();
       } catch (error) {
         showToast(error.message || "Não foi possível atualizar a análise.");
         if (state.analysis && processingStatuses.includes(state.analysis.status)) schedulePoll();
