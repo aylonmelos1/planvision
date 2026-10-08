@@ -57,7 +57,8 @@
     discardReasonResolver: null,
     dossierReflectionAnalysisId: null,
     dossierReflection: null,
-    retryingAnalysis: false
+    retryingAnalysis: false,
+    percentFrame: null
   };
 
   const $ = (selector) => document.querySelector(selector);
@@ -72,6 +73,46 @@
   const analysisHistoryKey = "planvision-analysis-history";
   const layoutStorageKey = "planvision-workspace-layout";
   const processingStatuses = ["queued", "inspecting", "detecting", "validating"];
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const motionEaseOut = "cubic-bezier(0.23, 1, 0.32, 1)";
+  const textSwapAnimations = new WeakMap();
+
+  // Troca o texto com um fade curto, somente quando o conteúdo muda de fato.
+  function swapText(element, text, { animate = true } = {}) {
+    if (!element) return;
+    const value = String(text ?? "");
+    if (element.textContent === value) return;
+    element.textContent = value;
+    if (!animate || typeof element.animate !== "function" || !element.getClientRects().length) return;
+    textSwapAnimations.get(element)?.cancel();
+    textSwapAnimations.set(element, element.animate(
+      reducedMotion.matches
+        ? [{ opacity: 0 }, { opacity: 1 }]
+        : [{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "translateY(0)" }],
+      { duration: reducedMotion.matches ? 160 : 260, easing: motionEaseOut }
+    ));
+  }
+
+  // O número lê a escala da barra a cada quadro, então os dois andam com a mesma curva.
+  function syncProgressPercent(target) {
+    const label = byId("progress-percent");
+    const bar = byId("progress-bar");
+    cancelAnimationFrame(state.percentFrame);
+    const deadline = performance.now() + 1500;
+    const tick = (now) => {
+      const scale = new DOMMatrixReadOnly(getComputedStyle(bar).transform).a;
+      const shown = Math.round(Math.max(0, Math.min(1, scale)) * 100);
+      if (shown === target || now >= deadline) { label.textContent = `${target}%`; return; }
+      label.textContent = `${shown}%`;
+      state.percentFrame = requestAnimationFrame(tick);
+    };
+    tick(performance.now());
+  }
+
+  function playOnce(element, className, duration) {
+    element.classList.add(className);
+    window.setTimeout(() => element.classList.remove(className), duration);
+  }
 
   class ApiError extends Error { constructor(message, code, status) { super(message); this.code = code; this.status = status; } }
 
@@ -846,6 +887,28 @@
     return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}min`;
   }
 
+  // Atualiza as etapas no lugar: recriar o HTML a cada polling reiniciaria as animações.
+  function renderAnalysisSteps(list, steps) {
+    if (list.children.length !== steps.length) {
+      list.innerHTML = steps.map((_, index) => `<li class="analysis-step" style="--step-index: ${index}"><span class="analysis-step-marker" aria-hidden="true"></span><span class="analysis-step-copy"><strong></strong><small></small></span></li>`).join("");
+      delete list.dataset.analysisId;
+    }
+    const settled = list.dataset.analysisId === String(state.analysisId);
+    steps.forEach((step, index) => {
+      const item = list.children[index];
+      const wasComplete = item.classList.contains("is-complete");
+      for (const name of ["is-current", "is-complete", "is-skipped"]) item.classList.toggle(name, step.className === name);
+      if (step.className === "is-current") item.setAttribute("aria-current", "step"); else item.removeAttribute("aria-current");
+      if (settled && !wasComplete && step.className === "is-complete") playOnce(item, "just-completed", 900);
+      item.querySelector(".analysis-step-marker").textContent = step.marker;
+      item.querySelector(".analysis-step-copy strong").textContent = step.title;
+      const detail = item.querySelector(".analysis-step-copy small");
+      detail.title = step.detail;
+      swapText(detail, step.detail, { animate: settled });
+    });
+    list.dataset.analysisId = String(state.analysisId);
+  }
+
   function analysisProgressView(analysis) {
     const events = state.traceEvents || [];
     const stageEvent = [...events].reverse().find((event) => event.event === "analysis_progress");
@@ -922,7 +985,7 @@
 
     const list = byId("analysis-steps");
     if (list) {
-      list.innerHTML = steps.map((step, index) => {
+      renderAnalysisSteps(list, steps.map((step, index) => {
         const isSkipped = (index === 2 && skippedLayout) || (index === 3 && skippedMuse) || (index === 4 && skippedJev);
         const isCurrent = index === activeStep && !completed;
         const isComplete = completed || (index < activeStep && !isSkipped);
@@ -942,8 +1005,8 @@
             : isComplete
               ? step.done
               : "Aguardando etapa anterior";
-        return `<li class="analysis-step ${className}"${isCurrent ? ' aria-current="step"' : ""}><span class="analysis-step-marker" aria-hidden="true">${isComplete ? "✓" : step.number}</span><span class="analysis-step-copy"><strong>${escapeHtml(step.title)}</strong><small title="${escapeAttr(detail)}">${escapeHtml(detail)}</small></span></li>`;
-      }).join("");
+        return { className, title: step.title, marker: isComplete ? "✓" : step.number, detail };
+      }));
     }
 
     let narrative = "O PDF está na fila e será processado em segundo plano.";
@@ -1007,24 +1070,37 @@
     const failed = analysis.status === "failed";
     const complete = analysis.status === "ready_for_review" || analysis.status === "approved";
     const percent = complete ? 100 : Math.max(0, Math.min(99, Number(analysis.progressPercent) || 0));
-    byId("analysis-name").textContent = analysis.name;
-    byId("analysis-kicker").textContent = failed ? "ANÁLISE ENCERRADA" : analysis.status === "approved" ? "ANÁLISE CONCLUÍDA" : analysis.status === "ready_for_review" ? "ANÁLISE PRONTA" : "ANÁLISE EM ANDAMENTO";
-    byId("analysis-file").textContent = `${analysis.originalFilename} · criada em ${new Date(analysis.createdAt).toLocaleString("pt-BR")}`;
-    const badge = byId("analysis-status"); badge.textContent = info[0]; badge.className = `status-badge ${info[2]}`;
-    byId("progress-stage").textContent = analysis.progressStage;
-    byId("progress-percent").textContent = failed ? "Interrompida" : `${percent}%`;
-    byId("progress-bar").style.transform = `scaleX(${percent / 100})`;
-    const progressView = analysisProgressView(analysis);
     const progressCard = byId("progress-card");
+    // Na primeira renderização de cada análise o texto entra direto; depois, mudanças ganham transição.
+    const settled = progressCard.dataset.analysisId === String(state.analysisId);
+    byId("analysis-name").textContent = analysis.name;
+    swapText(byId("analysis-kicker"), failed ? "ANÁLISE ENCERRADA" : analysis.status === "approved" ? "ANÁLISE CONCLUÍDA" : analysis.status === "ready_for_review" ? "ANÁLISE PRONTA" : "ANÁLISE EM ANDAMENTO", { animate: settled });
+    byId("analysis-file").textContent = `${analysis.originalFilename} · criada em ${new Date(analysis.createdAt).toLocaleString("pt-BR")}`;
+    const badge = byId("analysis-status"); badge.className = `status-badge ${info[2]}`; swapText(badge, info[0], { animate: settled });
+    swapText(byId("progress-stage"), analysis.progressStage, { animate: settled });
+    byId("progress-bar").style.transform = `scaleX(${percent / 100})`;
+    if (failed) { cancelAnimationFrame(state.percentFrame); byId("progress-percent").textContent = "Interrompida"; } else syncProgressPercent(percent);
+    const progressView = analysisProgressView(analysis);
+    const previousPhase = progressCard.dataset.progressPhase;
     progressCard.dataset.progressPhase = progressView.phase;
+    if (settled && previousPhase !== progressView.phase) {
+      progressCard.querySelector(".progress-illustration")?.animate(
+        reducedMotion.matches
+          ? [{ opacity: 0 }, { opacity: 1 }]
+          : [{ opacity: 0, transform: "scale(0.92)" }, { opacity: 1, transform: "scale(1)" }],
+        { duration: reducedMotion.matches ? 160 : 380, easing: motionEaseOut }
+      );
+    }
     progressCard.classList.toggle("is-running", progressView.workerActive);
-    byId("progress-scene-caption").textContent = progressView.sceneCaption;
-    byId("progress-help").textContent = progressView.narrative;
+    swapText(byId("progress-scene-caption"), progressView.sceneCaption, { animate: settled });
+    swapText(byId("progress-help"), progressView.narrative, { animate: settled });
     byId("progress-activity").textContent = progressView.activity;
-    byId("progress-live-state").textContent = progressView.workerActive ? "WORKER ATIVO" : progressView.running ? "AGUARDANDO NOVO SINAL" : complete ? "ETAPAS CONCLUÍDAS" : failed ? "PROCESSAMENTO ENCERRADO" : "AGUARDANDO O WORKER";
+    swapText(byId("progress-live-state"), progressView.workerActive ? "WORKER ATIVO" : progressView.running ? "AGUARDANDO NOVO SINAL" : complete ? "ETAPAS CONCLUÍDAS" : failed ? "PROCESSAMENTO ENCERRADO" : "AGUARDANDO O WORKER", { animate: settled });
     byId("progress-elapsed").textContent = `Tempo de análise: ${progressView.elapsed}`;
     byId("progress-signal").textContent = progressView.signal;
     byId("progress-track").classList.toggle("is-active", progressView.workerActive);
+    byId("trace-panel").classList.toggle("is-live", progressView.workerActive);
+    progressCard.dataset.analysisId = String(state.analysisId);
     const traceNeedsAttention = state.traceEvents.some((event) => ["jev_skipped_no_visual_vectors", "jev_skipped_no_eligible_candidates", "jev_batch_failed", "jev_retry_batch_failed", "jev_page_failed", "queue_job_stalled"].includes(event.event));
     if (state.traceAutoOpenedForAnalysisId !== state.analysisId) {
       if (processing || traceNeedsAttention) byId("trace-panel").open = true;
@@ -2191,15 +2267,40 @@
     const events = state.traceEvents || [];
     const totalEvents = Number(state.traceMeta?.totalEvents || events.length);
     const time = traceTime(state.traceMeta?.lastEventAt);
-    byId("trace-count").textContent = `${totalEvents} ${totalEvents === 1 ? "evento" : "eventos"}${time ? ` · última ${time}` : ""}`;
+    const settled = list.dataset.analysisId === String(state.analysisId);
+    list.dataset.analysisId = String(state.analysisId);
+    swapText(byId("trace-count"), `${totalEvents} ${totalEvents === 1 ? "evento" : "eventos"}${time ? ` · última ${time}` : ""}`, { animate: settled });
     if (!events.length) { list.innerHTML = `<p class="trace-empty">O processo aparecerá aqui conforme a análise avançar.</p>`; return; }
-    list.innerHTML = events.slice(-80).map((event) => {
-      const date = event.timestamp ? new Date(event.timestamp) : null;
-      const time = date && !Number.isNaN(date.getTime()) ? date.toLocaleTimeString("pt-BR") : "—";
-      const label = traceLabels[event.event] || event.event;
-      return `<div class="trace-event ${escapeAttr(event.level || "info")}"><time>${escapeHtml(time)}</time><div><strong>${escapeHtml(label)}</strong>${traceDetails(event) ? `<small>${escapeHtml(traceDetails(event))}</small>` : ""}</div></div>`;
-    }).join("");
-    list.scrollTop = list.scrollHeight;
+    // O trace é append-only: a posição absoluta no arquivo identifica cada evento entre pollings.
+    const visible = events.slice(-80);
+    const firstIndex = Math.max(0, totalEvents - events.length) + events.length - visible.length;
+    const keyed = visible.map((event, index) => ({ event, key: `${firstIndex + index}:${event.event}:${event.timestamp || ""}` }));
+    const keys = new Set(keyed.map(({ key }) => key));
+    const wasNearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 32;
+    const rendered = settled ? [...list.querySelectorAll(".trace-event")] : [];
+    rendered.filter((node) => !keys.has(node.dataset.key)).forEach((node) => node.remove());
+    const kept = rendered.filter((node) => node.isConnected);
+    if (!settled || kept.some((node, index) => node.dataset.key !== keyed[index].key)) {
+      list.innerHTML = keyed.map(({ event, key }) => traceEventHtml(event, key)).join("");
+      list.scrollTop = list.scrollHeight;
+      return;
+    }
+    const fresh = keyed.slice(kept.length);
+    if (!fresh.length) return;
+    list.querySelector(".trace-empty")?.remove();
+    list.insertAdjacentHTML("beforeend", fresh.map(({ event, key }, index) => traceEventHtml(event, key, Math.min(index, 6))).join(""));
+    list.querySelectorAll(".trace-event.is-entering").forEach((node) => window.setTimeout(() => node.classList.remove("is-entering"), 1800));
+    if (wasNearBottom) list.scrollTo({ top: list.scrollHeight, behavior: reducedMotion.matches ? "auto" : "smooth" });
+  }
+
+  function traceEventHtml(event, key, enterIndex = null) {
+    const date = event.timestamp ? new Date(event.timestamp) : null;
+    const time = date && !Number.isNaN(date.getTime()) ? date.toLocaleTimeString("pt-BR") : "—";
+    const label = traceLabels[event.event] || event.event;
+    const details = traceDetails(event);
+    const enterClass = enterIndex === null ? "" : " is-entering";
+    const enterStyle = enterIndex === null ? "" : ` style="--enter-index: ${enterIndex}"`;
+    return `<div class="trace-event ${escapeAttr(event.level || "info")}${enterClass}"${enterStyle} data-key="${escapeAttr(key)}"><time>${escapeHtml(time)}</time><div><strong>${escapeHtml(label)}</strong>${details ? `<small>${escapeHtml(details)}</small>` : ""}</div></div>`;
   }
 
   async function loadTrace() {
