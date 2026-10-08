@@ -273,3 +273,37 @@
 @keyframes motion-trace-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes motion-trace-flash { from { opacity: 1; } to { opacity: 0; } }
 @keyframes motion-caret { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
+
+/* Reduced motion on the analysis screen: fewer and gentler, not frozen. Keep fades, glow, color and
+   progress fill; drop travel, scale and rotation. ID + !important to win over the global reset above. */
+@media (prefers-reduced-motion: reduce) {
+  #progress-card { transition: --progress-accent 520ms ease, --progress-accent-soft 520ms ease, border-color 300ms ease, background-color 300ms ease !important; }
+  #progress-card .progress-track span { transition: transform 400ms ease-out !important; }
+  #progress-card .analysis-step-marker { transition: background-color 240ms ease, color 240ms ease, border-color 240ms ease, box-shadow 240ms ease !important; }
+  #work-screen .status-badge { transition: background-color 240ms ease, color 240ms ease !important; }
+
+  #progress-card.is-running .progress-live-dot { animation: motion-live-glow 2.4s ease-in-out infinite !important; }
+  #progress-card.is-running .scene-layer { animation: motion-soft-breathe 2.6s ease-in-out infinite !important; }
+  #progress-card.is-running .analysis-step.is-current .analysis-step-marker::after { animation: motion-soft-breathe 1.9s ease-in-out infinite !important; }
+  #progress-card.is-running .analysis-step.is-current:not(:last-child)::after {
+    transform: scaleX(1);
+    background: linear-gradient(90deg, var(--progress-accent), color-mix(in srgb, var(--progress-accent) 15%, transparent));
+    animation: motion-soft-breathe 1.8s ease-in-out infinite !important;
+  }
+  #progress-card .analysis-step.just-completed .analysis-step-marker,
+  #progress-card .analysis-step.just-completed:not(:last-child)::after { animation: motion-fade-in 420ms ease-out both !important; }
+
+  #trace-panel .trace-event.is-entering { animation: motion-fade-in 300ms ease-out calc(var(--enter-index, 0) * 45ms) both !important; }
+  #trace-panel .trace-event.is-entering::before {
+    position: absolute; z-index: -1; inset: 0 -8px; border-radius: 6px;
+    background: color-mix(in srgb, var(--teal) 11%, transparent); content: ""; pointer-events: none;
+    animation: motion-trace-flash 1.2s ease-out calc(var(--enter-index, 0) * 45ms) both !important;
+  }
+  #trace-panel.is-live .trace-event:last-child strong::after {
+    display: inline-block; width: 6px; height: 10px; margin-left: 5px; vertical-align: -1px;
+    background: var(--teal); content: ""; animation: motion-caret 1.1s step-end infinite !important;
+  }
+}
+
+@keyframes motion-soft-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+@keyframes motion-fade-in { from { opacity: 0; } to { opacity: 1; } }
