@@ -81,7 +81,7 @@ export function parseVisualProfile(value: unknown): VisualDescriptionProfile | u
 
   const result: VisualDescriptionProfile = {
     schemaVersion: PROFILE_SCHEMA,
-    source: input.source === "muse_generated" || input.source === "human_reviewed" || input.source === "curated_text"
+    source: input.source === "muse_generated" || input.source === "gemini_generated" || input.source === "human_reviewed" || input.source === "curated_text"
       ? input.source : undefined,
     globalForm: {
       silhouette: typeof globalInput.silhouette === "string" ? globalInput.silhouette.trim().slice(0, 300) : "",

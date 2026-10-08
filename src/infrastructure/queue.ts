@@ -23,7 +23,7 @@ function safeQueueMessage(value: unknown): string {
   const message = value instanceof Error ? value.message : String(value || "erro desconhecido");
   return message
     .replace(/Bearer\s+[^\s"']+/gi, "Bearer <redacted>")
-    .replace(/(MUSE_API_KEY|DATABASE_URL|REDIS_URL)\s*[=:]\s*[^\s"']+/gi, "$1=<redacted>")
+    .replace(/(MUSE_API_KEY|GEMINI_API_KEY|DATABASE_URL|REDIS_URL)\s*[=:]\s*[^\s"']+/gi, "$1=<redacted>")
     .slice(0, 400);
 }
 

@@ -10,7 +10,7 @@ import { finalizeReports } from "../../application/analysis/pipeline";
 import { cleanupDeletedAnalysisStorage } from "../../application/analysis/analysis-storage-cleanup";
 import { buildReviewFeedbackDraft } from "../../application/learning/review-feedback";
 import { Storage } from "../../infrastructure/storage";
-import { AnalysisRecord, AnalysisRepository, BBox, CandidateStatus, Catalog, DiscardReasonCode, Finding, ReviewFeedbackAction, ReviewFeedbackTarget, ReviewSnapshot, ReviewTransaction, SymbolImageUpload, SymbolLibraryInput, SymbolReferenceImage } from "../../domain/types";
+import { AnalysisRecord, AnalysisRepository, BBox, CandidateStatus, Catalog, DiscardReasonCode, Finding, ReviewFeedbackAction, ReviewFeedbackTarget, ReviewSnapshot, ReviewTransaction, SymbolImageUpload, SymbolLibraryInput, SymbolLibraryRecord, SymbolReferenceImage } from "../../domain/types";
 import type { MuseConfig } from "../../adapters/ai/muse";
 import { draftSymbolFromImages } from "../../adapters/ai/symbol-image-drafter";
 import type { AppConfig } from "../../config/index";
@@ -281,7 +281,7 @@ function safeOperationalMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error || "erro desconhecido");
   return message
     .replace(/Bearer\s+[^\s"']+/gi, "Bearer <redacted>")
-    .replace(/(MUSE_API_KEY|DATABASE_URL|REDIS_URL)\s*[=:]\s*[^\s"']+/gi, "$1=<redacted>")
+    .replace(/(MUSE_API_KEY|GEMINI_API_KEY|DATABASE_URL|REDIS_URL)\s*[=:]\s*[^\s"']+/gi, "$1=<redacted>")
     .slice(0, 400);
 }
 
@@ -1480,6 +1480,48 @@ export function createApp(dependencies: ServerDependencies): express.Express {
       await finalizeReports(req.params.id, dependencies.repo, dependencies.storage, dependencies.catalog);
       const catalog = await dependencies.repo.getCatalogForAnalysis(req.params.id);
       res.status(201).json({ finding: { ...finding, item: publicCatalogItem(catalogItemById(catalog, finding.itemId)) }, history: await dependencies.repo.getReviewHistory(req.params.id) });
+    } catch (error) { sendError(res, error); }
+  });
+
+  app.post("/api/v1/analyses/:id/manual-symbol-occurrences", requirePermission("library.write"), symbolUpload.array("referenceImages", 1), async (req, res) => {
+    try {
+      const analysisId = routeParam(req.params.id);
+      const input = parseSymbolLibraryBody(req.body as Record<string, unknown>);
+      const sheetId = typeof req.body.sheetId === "string" ? req.body.sheetId : "";
+      let requestedBbox: unknown = req.body.bbox;
+      if (typeof requestedBbox === "string") {
+        try { requestedBbox = JSON.parse(requestedBbox); }
+        catch { throw new PlanvisionError("BBOX_INVALID", "A área escolhida para a ocorrência não é válida"); }
+      }
+      const bbox = bboxSchema.parse(requestedBbox) as BBox;
+      const sheet = (await dependencies.repo.listSheets(analysisId)).find((entry) => entry.id === sheetId);
+      if (!sheet) throw new PlanvisionError("SHEET_NOT_FOUND", "Prancha não encontrada", 404);
+      const uploadedImages = symbolImageUploads(req.files);
+      if (uploadedImages.length !== 1) throw new PlanvisionError("SYMBOL_REFERENCE_REQUIRED", "O recorte da ocorrência é necessário como referência para cadastrar o item.");
+      const images = uploadedImages.map((image) => ({
+        ...image,
+        caption: "Recorte de referência confirmado na página " + sheet.pageNumber + "."
+      }));
+      const result = await withReviewHistory<{ item: SymbolLibraryRecord; finding: Finding }>(
+        dependencies.repo,
+        analysisId,
+        "Cadastrar item e adicionar ocorrência manualmente: " + input.name,
+        { action: "add", targetType: "finding", targetId: (value) => value.finding.id },
+        async (transaction) => {
+          const item = await transaction.createSymbolLibraryItem(input, images);
+          await transaction.addSymbolToAnalysisCatalog(item.id);
+          const finding = await transaction.addFinding({ sheetId, itemId: item.id, bbox });
+          return { item, finding };
+        },
+        { actorUserId: principalFrom(res)?.id }
+      );
+      const catalog = await dependencies.repo.getCatalogForAnalysis(analysisId);
+      await finalizeReports(analysisId, dependencies.repo, dependencies.storage, catalog);
+      res.status(201).json({
+        item: publicCatalogItem(catalogItemById(catalog, result.item.id)),
+        finding: { ...result.finding, item: publicCatalogItem(catalogItemById(catalog, result.item.id)) },
+        history: await dependencies.repo.getReviewHistory(analysisId)
+      });
     } catch (error) { sendError(res, error); }
   });
 

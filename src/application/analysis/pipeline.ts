@@ -6,7 +6,8 @@ import { AnalysisProvenance, AnalysisRepository, BBox, CandidateAlternative, Cat
 import { AppConfig } from "../../config/index";
 import { Storage } from "../../infrastructure/storage";
 import { buildCsv, buildMarkdown } from "../reports";
-import { MuseSparkProvider, museConfigurationError, ReferenceImage, VisionCandidate } from "../../adapters/ai/muse";
+import { hasReliablePlanRegion, isReliablePageLayout, MuseSparkProvider, museConfigurationError, ReferenceImage, VisionCandidate } from "../../adapters/ai/muse";
+import { GeminiFlashProvider, geminiConfigurationError } from "../../adapters/ai/gemini";
 import { jevConfigurationError, JevSystemOneProvider, type JevBatchProgress } from "../../adapters/ai/jev";
 import { eligibleItemsForCandidate, matchProjectCode } from "../../adapters/ai/jev-context";
 import { PlanvisionError } from "../../domain/errors";
@@ -38,7 +39,11 @@ export function planDetectionTargets(
   const pageNumbers: number[] = [];
   const forcePlanPages: number[] = [];
   for (const page of pages) {
-    const hasPlanRegion = (page.scopeRegions || []).some((region) => region.kind === "building_plan" && region.confidence >= 0.75);
+    const hasPlanRegion = hasReliablePlanRegion({
+      pageType: page.layoutPageType || "unknown",
+      confidence: page.layoutConfidence || 0,
+      regions: page.scopeRegions || []
+    });
     const museRecognizedPlan = hasPlanRegion || ((page.layoutPageType === "plan" || page.layoutPageType === "mixed") && (page.layoutConfidence || 0) >= 0.75);
     const confidentlyInformational = page.layoutPageType === "informational" && (page.layoutConfidence || 0) >= 0.9 && !hasPlanRegion;
     if (confidentlyInformational) continue;
@@ -264,6 +269,7 @@ export function mergeFindings(
       const strongerEvidence = result.find((finding) =>
         finding.pageNumber === classifiedCandidate.pageNumber
         && finding.source !== "muse"
+        && finding.source !== "gemini"
         && finding.source !== "jev"
         && (!normalizedAnchor(finding.evidence.anchorText) || !normalizedAnchor(classifiedCandidate.evidence.anchorText)
           || normalizedAnchor(finding.evidence.anchorText) === normalizedAnchor(classifiedCandidate.evidence.anchorText))
@@ -273,6 +279,25 @@ export function mergeFindings(
       result.push(classifiedCandidate);
   }
   return result;
+}
+
+function keepUnscopedFindingsForReview(
+  findings: Inspection["findings"],
+  pages: PipelinePage[]
+): Inspection["findings"] {
+  const unresolvedPages = new Set(pages.filter((page) => page.scopeApplied === false).map((page) => page.pageNumber));
+  return findings.map((finding) => {
+    if (!unresolvedPages.has(finding.pageNumber) || !finding.evidence.candidateId) return finding;
+    return {
+      ...finding,
+      confidence: finding.confidence === "alta" ? "media" as const : finding.confidence,
+      evidence: {
+        ...finding.evidence,
+        autoApproved: false,
+        reason: "Área útil sem delimitação confirmada; sugestão mantida para conferência. " + (finding.evidence.reason || "")
+      }
+    };
+  });
 }
 
 type PipelineCandidate = NonNullable<PipelineOutput["candidates"]>[number];
@@ -297,23 +322,30 @@ function regionContainsPoint(region: NonNullable<PipelinePage["scopeRegions"]>[n
 }
 
 function pointIsInConfirmedPlan(page: PipelinePage, x: number, y: number): boolean {
-  if (!page.scopeApplied) return true;
   const { plans, exclusions } = pageScopeRegions(page);
-  return plans.some((region) => regionContainsPoint(region, x, y))
-    && !exclusions.some((region) => regionContainsPoint(region, x, y));
+  if (exclusions.some((region) => regionContainsPoint(region, x, y))) return false;
+  if (!page.scopeApplied) return true;
+  return plans.some((region) => regionContainsPoint(region, x, y));
 }
 
 export function applyPageLayoutScope(page: PipelinePage): { applied: boolean; before: number; after: number } {
   const beforeTiles = page.visionTiles || [];
   const { plans, exclusions } = pageScopeRegions(page);
+  const outsideKnownExclusions = beforeTiles.filter((tile) => {
+    const bbox = tileBbox(tile);
+    const x = bbox.x + bbox.width / 2;
+    const y = bbox.y + bbox.height / 2;
+    return !exclusions.some((region) => regionContainsPoint(region, x, y));
+  });
   if (plans.length === 0) {
     if (page.layoutPageType === "informational" && (page.layoutConfidence || 0) >= 0.9) {
       page.visionTiles = [];
       page.scopeApplied = true;
       return { applied: true, before: beforeTiles.length, after: 0 };
     }
+    page.visionTiles = outsideKnownExclusions;
     page.scopeApplied = false;
-    return { applied: false, before: beforeTiles.length, after: beforeTiles.length };
+    return { applied: false, before: beforeTiles.length, after: outsideKnownExclusions.length };
   }
   const included = beforeTiles.filter((tile) => {
     const bbox = tileBbox(tile);
@@ -322,11 +354,12 @@ export function applyPageLayoutScope(page: PipelinePage): { applied: boolean; be
     return plans.some((region) => regionContainsPoint(region, x, y))
       && !exclusions.some((region) => regionContainsPoint(region, x, y));
   });
-  // An empty intersection is more likely a bad layout response than proof that
-  // every local detection is informational. Preserve candidates for review.
+  // An empty intersection leaves the page unscoped. Keep only candidates
+  // outside regions already identified as non-plan content.
   if (beforeTiles.length > 0 && included.length === 0) {
+    page.visionTiles = outsideKnownExclusions;
     page.scopeApplied = false;
-    return { applied: false, before: beforeTiles.length, after: beforeTiles.length };
+    return { applied: false, before: beforeTiles.length, after: outsideKnownExclusions.length };
   }
   page.visionTiles = included;
   page.scopeApplied = true;
@@ -471,9 +504,41 @@ function candidateIsAmbiguous(candidate: VisionCandidate): boolean {
 export function applyVisionToCandidates(pages: PipelinePage[], model: VisionCandidate[], baselineFindings: Inspection["findings"] = []): PipelineCandidate[] {
   const base = initialCandidates(pages, baselineFindings);
   const normalizedModel = model;
+  const unresolvedPages = new Set(pages.filter((page) => page.scopeApplied === false).map((page) => page.pageNumber));
   const byKey = new Map(normalizedModel.map((candidate) => [`${candidate.pageNumber}:${candidate.candidateId}`, candidate]));
   const output = base.map((candidate) => {
     const decision = byKey.get(`${candidate.pageNumber}:${candidate.candidateId}`);
+    if (unresolvedPages.has(candidate.pageNumber)) {
+      const suggestions = [
+        ...candidate.alternatives,
+        ...(candidate.selectedItemId ? [{
+          itemId: candidate.selectedItemId,
+          confidence: "media" as const,
+          reason: "Classificação anterior mantida apenas como sugestão porque a área útil não foi confirmada."
+        }] : []),
+        ...(decision?.itemId ? [{
+          itemId: decision.itemId,
+          confidence: decision.confidence,
+          reason: decision.evidence.reason
+        }] : []),
+        ...(decision?.alternatives || [])
+      ];
+      const alternatives = [...new Map(suggestions.map((alternative) => [alternativeKey(alternative), alternative])).values()];
+      const hasConflict = decision ? candidateIsAmbiguous(decision) : alternatives.length > 1;
+      const evidence = decision?.evidence || candidate.evidence;
+      return {
+        ...candidate,
+        status: hasConflict ? "ambiguous" as const : "unclassified" as const,
+        selectedItemId: undefined,
+        alternatives,
+        evidence: {
+          ...candidate.evidence,
+          ...evidence,
+          autoApproved: false,
+          reason: "Área útil sem delimitação confirmada; candidato mantido para conferência. " + (evidence.reason || "")
+        }
+      };
+    }
     if (!decision) return candidate;
     // Keep an explicit vector code as a fallback. Jev may confirm it; a
     // meaningful disagreement must go to review instead of silently keeping
@@ -631,7 +696,10 @@ async function runInspection(analysisId: string, inputPath: string, storage: Sto
 }
 
 async function prepareIt4References(activeItemIds: string[], catalog: Catalog, storage: Storage, config: AppConfig, logger: LoggerLike, flushTrace?: () => Promise<void>): Promise<ReferenceImage[]> {
-  if (!config.muse.enabled || !config.it4PdfPath || activeItemIds.length === 0 || !(await storage.exists(config.it4PdfPath))) return [];
+  const visionModelEnabled = config.visionProvider === "gemini"
+    ? Boolean(config.gemini.apiKey)
+    : config.muse.enabled && Boolean(config.muse.apiKey);
+  if (!visionModelEnabled || !config.it4PdfPath || activeItemIds.length === 0 || !(await storage.exists(config.it4PdfPath))) return [];
   logger.info("it4_references_started", { activeItems: activeItemIds.length });
   await flushTrace?.();
   const itemsByPage = new Map<number, CatalogItem[]>();
@@ -750,14 +818,26 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
     const jevIssue = jevRequested && config.jev ? jevConfigurationError(config.jev) : undefined;
     const usingJev = jevRequested && !jevIssue && Boolean(config.jev);
     const museIssue = config.muse.enabled ? museConfigurationError(config.muse) : undefined;
-    const usingMuse = !usingJev && config.muse.enabled && !museIssue;
-    const usingAi = usingJev || usingMuse;
-    const layoutMuse = usingAi && config.muse.enabled && !museIssue ? new MuseSparkProvider(config.muse) : undefined;
+    const geminiIssue = config.visionProvider === "gemini" ? geminiConfigurationError(config.gemini) : undefined;
+    const museAvailable = config.visionProvider === "muse" && config.muse.enabled && !museIssue;
+    const geminiAvailable = config.visionProvider === "gemini" && !geminiIssue;
+    const usingMuse = !usingJev && museAvailable;
+    const usingGemini = !usingJev && geminiAvailable;
+    const usingAi = usingJev || usingMuse || usingGemini;
+    const visualProvider = geminiAvailable ? new GeminiFlashProvider(config.gemini)
+      : museAvailable ? new MuseSparkProvider(config.muse) : undefined;
+    const visualProviderKey = config.visionProvider;
+    const visualProviderLabel = visualProviderKey === "gemini" ? "Gemini" : "Muse";
+    const visualEvent = (event: string): string => visualProviderKey === "gemini" ? event.replace(/^muse_/, "gemini_") : event;
+    const layoutVision = usingAi ? visualProvider : undefined;
     const provenance = buildAnalysisProvenance(config, catalog, {
       usingJev,
       usingMuse,
-      museForPageSegmentation: Boolean(layoutMuse),
-      museAvailableForCandidateDescription: Boolean(usingJev && layoutMuse)
+      usingGemini,
+      museForPageSegmentation: Boolean(layoutVision && visualProviderKey === "muse"),
+      geminiForPageSegmentation: Boolean(layoutVision && visualProviderKey === "gemini"),
+      museAvailableForCandidateDescription: Boolean(usingJev && layoutVision && visualProviderKey === "muse"),
+      geminiAvailableForCandidateDescription: Boolean(usingJev && layoutVision && visualProviderKey === "gemini")
     });
     await repo.recordAnalysisExecutionStarted(id, provenance, executionAttempt);
     const executionMetrics: NonNullable<AnalysisProvenance["execution"]> = {
@@ -772,6 +852,11 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
       candidatesSentToMuseClassification: 0,
       museDecisionsReturned: 0,
       candidatesSentToMuseFallback: 0,
+      candidatesSentToGeminiDescription: 0,
+      candidatesDescribedByGemini: 0,
+      candidatesSentToGeminiClassification: 0,
+      geminiDecisionsReturned: 0,
+      candidatesSentToGeminiFallback: 0,
       candidatesSentToJev: 0,
       jevDecisionsReturned: 0,
       findingsReturned: 0,
@@ -783,25 +868,32 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
         museVisualDescription: 0,
         jevClassification: 0,
         museClassification: 0,
-        legacyVisualFallback: 0
+        legacyVisualFallback: 0,
+        geminiVisualDescription: 0,
+        geminiClassification: 0,
+        geminiFallback: 0
       },
       stageFailures: {
         pageSegmentation: 0,
         jevClassification: 0,
         museClassification: 0,
-        legacyVisualFallback: 0
+        legacyVisualFallback: 0,
+        geminiClassification: 0,
+        geminiFallback: 0
       }
     };
     trace.info("analysis_execution_provenance_recorded", {
       decisionProvider: provenance.models.decisionProvider,
       catalogVersion: provenance.catalog.version,
       museForPageSegmentation: provenance.models.muse.usedForPageSegmentation,
+      geminiForPageSegmentation: provenance.models.gemini.usedForPageSegmentation,
       jevModel: provenance.models.jev.model,
-      museModel: provenance.models.muse.model
+      museModel: provenance.models.muse.model,
+      geminiModel: provenance.models.gemini.model
     });
     await updateProgress({
       status: "inspecting",
-      stage: layoutMuse ? "Preparando páginas para identificar planta, legenda e informações" : "Lendo estrutura do PDF",
+      stage: layoutVision ? "Preparando páginas para identificar planta, legenda e informações" : "Lendo estrutura do PDF",
       percent: 15
     });
     const inspectionStartedAt = Date.now();
@@ -813,25 +905,71 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
       catalog,
       trace,
       () => persistAnalysisTrace(trace, id, storage, logger),
-      { layoutOnly: Boolean(layoutMuse) }
+      { layoutOnly: Boolean(layoutVision) }
     );
     executionMetrics.stageDurationsMs!.pdfInspection! += Date.now() - inspectionStartedAt;
     const localSheetTypes = new Map(inspection.pages.map((page) => [page.pageNumber, page.sheetType]));
     await persistAnalysisTrace(trace, id, storage, logger);
     const warnings = [...inspection.warnings];
     let provider = inspection.provider || "baseline-vector-cv";
-    if (layoutMuse) {
+    const layoutFailureReasons = new Map<number, string>();
+    if (layoutVision) {
       const layoutPages = inspection.pages.filter((page) => page.layoutPreviewPath || page.previewPath);
       const pageSegmentationStartedAt = Date.now();
       executionMetrics.layoutPagesSubmitted = layoutPages.length;
-      trace.info("muse_page_layout_stage_started", { pages: layoutPages.length, beforeCandidateClassification: true });
+      trace.info(visualEvent("muse_page_layout_stage_started"), { pages: layoutPages.length, beforeCandidateClassification: true });
       await persistAnalysisTrace(trace, id, storage, logger);
-      await updateProgress({ status: "detecting", stage: "Muse lendo as páginas inteiras e separando planta, legenda, detalhes e informações", percent: 34 });
+      await updateProgress({ status: "detecting", stage: `${visualProviderLabel} lendo as páginas inteiras e separando planta, legenda, detalhes e informações`, percent: 34 });
+      const configuredRetries = visualProviderKey === "gemini" ? config.gemini.layoutRetries : config.muse.layoutRetries;
+      const maxLayoutRetries = Math.max(0, Math.min(3, Math.floor(configuredRetries ?? 1)));
+      const maxLayoutAttempts = maxLayoutRetries + 1;
       for (const [layoutIndex, page] of layoutPages.entries()) {
-        trace.info("muse_page_layout_started", { page: page.pageNumber, image: "full_page_reduced_preview" });
+        trace.info(visualEvent("muse_page_layout_started"), { page: page.pageNumber, image: "full_page_reduced_preview" });
         await persistAnalysisTrace(trace, id, storage, logger);
         try {
-          const layout = await layoutMuse.analyzePageLayout(page, trace);
+          let layout: Awaited<ReturnType<typeof layoutVision.analyzePageLayout>> | undefined;
+          let attemptsPerformed = 0;
+          for (let attempt = 1; attempt <= maxLayoutAttempts; attempt += 1) {
+            attemptsPerformed = attempt;
+            try {
+              const nextLayout = await layoutVision.analyzePageLayout(page, trace, { attempt, previousLayout: layout });
+              layout = nextLayout;
+              trace.info(visualEvent("muse_page_layout_attempt_completed"), {
+                page: page.pageNumber,
+                attempt,
+                maxLayoutRetries,
+                pageType: nextLayout.pageType,
+                confidence: nextLayout.confidence,
+                regions: nextLayout.regions.length,
+                reliable: isReliablePageLayout(nextLayout)
+              });
+              if (isReliablePageLayout(nextLayout)) break;
+              if (attempt < maxLayoutAttempts) {
+                trace.info(visualEvent("muse_page_layout_retry_scheduled"), {
+                  page: page.pageNumber,
+                  attempt,
+                  maxLayoutRetries,
+                  trigger: "no_reliable_plan_region",
+                  pageType: nextLayout.pageType,
+                  confidence: nextLayout.confidence
+                });
+              }
+            } catch (error) {
+              const message = error instanceof Error ? error.message : "erro desconhecido";
+              trace.warn(visualEvent("muse_page_layout_attempt_failed"), { page: page.pageNumber, attempt, maxLayoutRetries, message });
+              if (attempt >= maxLayoutAttempts) {
+                if (!layout) throw error;
+                break;
+              }
+              trace.info(visualEvent("muse_page_layout_retry_scheduled"), {
+                page: page.pageNumber,
+                attempt,
+                maxLayoutRetries,
+                trigger: "request_failed"
+              });
+            }
+          }
+          if (!layout) throw new Error(`${visualProviderLabel} não retornou uma delimitação utilizável para esta prancha`);
           executionMetrics.layoutPagesSucceeded += 1;
           page.layoutPageType = layout.pageType;
           page.layoutConfidence = layout.confidence;
@@ -849,22 +987,21 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
           }
           const scope = applyPageLayoutScope(page);
           if (!scope.applied) {
-            executionMetrics.layoutCandidatesPreservedOnUncertainty += scope.before;
-            warnings.push(`Muse não delimitou com confiança a área de planta da prancha ${page.pageNumber}; ${scope.before} candidato(s) local(is) foram preservados para conferência.`);
-            trace.info("muse_page_layout_uncertain", {
+            trace.info(visualEvent("muse_page_layout_uncertain"), {
               page: page.pageNumber,
               pageType: layout.pageType,
               confidence: layout.confidence,
               regionDetails: layout.regions,
               regionCount: layout.regions.length,
-              candidatesPreserved: scope.before
+              attemptsPerformed,
+              candidateDetectionPending: true
             });
           } else {
-            executionMetrics.layoutScopesApplied += 1;
-            trace.info("muse_page_layout_completed", {
+            trace.info(visualEvent("muse_page_layout_completed"), {
               page: page.pageNumber,
               pageType: layout.pageType,
               confidence: layout.confidence,
+              attemptsPerformed,
               regions: layout.regions.length,
               regionKinds: layout.regions.reduce<Record<string, number>>((counts, region) => {
                 counts[region.kind] = (counts[region.kind] || 0) + 1;
@@ -877,26 +1014,25 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
           }
         } catch (error) {
           executionMetrics.stageFailures!.pageSegmentation! += 1;
-          executionMetrics.layoutCandidatesPreservedOnUncertainty += page.visionTiles?.length || 0;
           const message = error instanceof Error ? error.message : "erro desconhecido";
-          warnings.push(`Muse não conseguiu delimitar a prancha ${page.pageNumber}; os candidatos locais foram preservados para conferência: ${message}`);
+          layoutFailureReasons.set(page.pageNumber, message);
           page.scopeApplied = false;
-          trace.warn("muse_page_layout_failed", { page: page.pageNumber, candidatesPreserved: page.visionTiles?.length || 0, message });
+          trace.warn(visualEvent("muse_page_layout_failed"), { page: page.pageNumber, candidateDetectionPending: true, message });
         }
         const percent = 34 + Math.floor(((layoutIndex + 1) / Math.max(1, layoutPages.length)) * 8);
         const pageState = page.layoutPageType && page.layoutConfidence !== undefined
           ? `${page.layoutPageType} · confiança ${Math.round(page.layoutConfidence * 100)}%`
           : "áreas mantidas para conferência";
-        await updateProgress({ status: "detecting", stage: `Muse delimitou a prancha ${page.pageNumber} · ${pageState}`, percent });
+        await updateProgress({ status: "detecting", stage: `${visualProviderLabel} delimitou a prancha ${page.pageNumber} · ${pageState}`, percent });
       }
       executionMetrics.stageDurationsMs!.pageSegmentation! += Date.now() - pageSegmentationStartedAt;
     }
-    if (layoutMuse) {
+    if (layoutVision) {
       const targets = planDetectionTargets(inspection.pages, localSheetTypes);
       trace.info("page_layout_detection_targets_ready", {
         pagesInspected: inspection.pages.length,
         pagesSentToDetector: targets.pageNumbers,
-        pagesForcedByMuse: targets.forcePlanPages,
+        pagesForcedByVisionModel: targets.forcePlanPages,
         pagesSkippedAsInformational: inspection.pages.length - targets.pageNumbers.length
       });
       await persistAnalysisTrace(trace, id, storage, logger);
@@ -930,13 +1066,37 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
             detectionCount: scope.before,
             candidatesInsidePlanAreas: scope.after,
             scopeApplied: scope.applied,
-            forcedByMuse: targets.forcePlanPages.includes(page.pageNumber)
+            forcedByVisionModel: targets.forcePlanPages.includes(page.pageNumber)
           });
         }
         inspection.findings.push(...detected.findings);
         warnings.push(...detected.warnings);
         inspection.activeItemIds = [...new Set([...inspection.activeItemIds, ...detected.activeItemIds])];
         provider = detected.provider || provider;
+      }
+      const layoutPages = inspection.pages.filter((page) => page.layoutPreviewPath || page.previewPath);
+      executionMetrics.layoutScopesApplied = layoutPages.filter((page) => page.scopeApplied === true).length;
+      for (const page of layoutPages) {
+        if (page.scopeApplied !== false) continue;
+        const candidateCount = page.visionTiles?.length || 0;
+        executionMetrics.layoutCandidatesPreservedOnUncertainty += candidateCount;
+        const reason = layoutFailureReasons.get(page.pageNumber);
+        if (!targets.pageNumbers.includes(page.pageNumber)) {
+          warnings.push(reason
+            ? `${visualProviderLabel} não conseguiu delimitar a prancha ${page.pageNumber}; o detector local não analisou esta página. Defina a área útil antes de iniciar a análise de itens. Motivo: ${reason}`
+            : `${visualProviderLabel} não confirmou uma área útil na prancha ${page.pageNumber}; o detector local não analisou esta página. Defina a área útil antes de iniciar a análise de itens.`);
+        } else if (candidateCount > 0) {
+          warnings.push(`${visualProviderLabel} não delimitou com confiança a área útil da prancha ${page.pageNumber}; ${candidateCount} candidato(s) fora das regiões identificadas como legenda, notas ou carimbo foram mantidos para conferência e não entram na contagem automática.`);
+        } else {
+          warnings.push(`${visualProviderLabel} não delimitou com confiança a área útil da prancha ${page.pageNumber}; nenhum candidato fora das regiões excluídas foi encontrado e esta prancha não gerou contagem automática.`);
+        }
+        trace.info(visualEvent("muse_page_layout_uncertain_after_detection"), {
+          page: page.pageNumber,
+          candidateDetectionRan: targets.pageNumbers.includes(page.pageNumber),
+          candidatesPreservedForReview: candidateCount,
+          knownNonPlanRegionsExcluded: true,
+          failureReason: reason
+        });
       }
     }
     executionMetrics.pagesInspected = inspection.pages.length;
@@ -947,7 +1107,11 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
       const [x, y] = center(finding.bbox);
       return pointIsInConfirmedPlan(page, x, y);
     });
-    const localFallbackFindings = [...inspection.findings, ...projectCodeFindings(inspection.pages, catalog)];
+    inspection.findings = keepUnscopedFindingsForReview(inspection.findings, inspection.pages);
+    const localFallbackFindings = keepUnscopedFindingsForReview(
+      [...inspection.findings, ...projectCodeFindings(inspection.pages, catalog)],
+      inspection.pages
+    );
     // In the AI path, local labels and code-to-catalog mappings are evidence
     // for the candidate state, not findings that can be counted before Jev
     // (or the configured fallback) makes the class decision. Keep only local
@@ -957,26 +1121,37 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
       : localFallbackFindings;
     let findings = [...baselineFindings];
     if (jevIssue) {
-      warnings.push(`Jev não foi iniciado: ${jevIssue}.${usingMuse ? " O Muse será usado como alternativa." : " O resultado usará o baseline local para conferência."}`);
+      warnings.push(`Jev não foi iniciado: ${jevIssue}.${usingGemini ? " O Gemini será usado como alternativa." : usingMuse ? " O Muse será usado como alternativa." : " O resultado usará o baseline local para conferência."}`);
       trace.warn("jev_configuration_invalid", { reason: jevIssue });
     }
-    if (museIssue && !usingJev) {
+    if (config.visionProvider === "muse" && museIssue && !usingJev) {
       warnings.push(`Muse Spark 1.3 não foi iniciado: ${museIssue}. O baseline local continuará disponível para conferência.`);
       trace.warn("muse_configuration_invalid", { reason: museIssue });
     }
-    if (usingJev && config.muse.enabled && museIssue) {
+    if (config.visionProvider === "gemini" && geminiIssue && !usingJev) {
+      warnings.push(`Gemini Flash não foi iniciado: ${geminiIssue}. O baseline local continuará disponível para conferência.`);
+      trace.warn("gemini_configuration_invalid", { reason: geminiIssue });
+    }
+    if (usingJev && config.visionProvider === "muse" && config.muse.enabled && museIssue) {
       warnings.push(`Muse não está disponível para descrever os candidatos: ${museIssue}. Jev receberá as evidências geométricas locais e a biblioteca estruturada.`);
       trace.warn("muse_visual_description_unavailable", { reason: museIssue });
     }
-    if (usingJev && config.muse.enabled && !museIssue) trace.info("jev_selected_with_muse_visual_description", { jevModel: config.jev?.model, museModel: config.muse.model });
-    if (!usingJev && !usingMuse) {
+    if (usingJev && config.visionProvider === "gemini" && geminiIssue) {
+      warnings.push(`Gemini não está disponível para descrever os candidatos: ${geminiIssue}. Jev receberá as evidências geométricas locais e a biblioteca estruturada.`);
+      trace.warn("gemini_visual_description_unavailable", { reason: geminiIssue });
+    }
+    if (usingJev && layoutVision) trace.info(`${visualProviderKey}_selected_with_jev_visual_description`, {
+      jevModel: config.jev?.model,
+      visualModel: visualProviderKey === "gemini" ? config.gemini.model : config.muse.model
+    });
+    if (!usingJev && !usingMuse && !usingGemini) {
       warnings.push("Nenhum provedor de decisão está ativo; o resultado usa o baseline local e deve ser tratado como uma pré-contagem para conferência.");
     }
     if (inspection.activeItemIds.length === 0) trace.info("project_legend_not_required_for_scope", { pages: inspection.pages.length, decisionScope: "full_symbol_library" });
     if (!inspection.pages.some((page) => page.sheetType === "plan")) warnings.push("Nenhuma prancha foi identificada como planta para contagem.");
     if (!usingAi && inspection.pages.some((page) => page.sheetType === "plan") && findings.length === 0) warnings.push("Nenhuma ocorrência foi confirmada automaticamente; confira a planta e adicione os itens necessários.");
 
-    await updateProgress({ status: "detecting", stage: usingJev ? "Preparando evidências para o Jev" : usingMuse ? "Comparando evidências visuais" : "Localizando símbolos visuais", percent: 45 });
+    await updateProgress({ status: "detecting", stage: usingJev ? "Preparando evidências para o Jev" : usingGemini ? "Comparando evidências visuais com Gemini Flash" : usingMuse ? "Comparando evidências visuais" : "Localizando símbolos visuais", percent: 45 });
     let modelCandidates: VisionCandidate[] = [];
     let jevWasInvoked = false;
     const decisionItems = usingAi ? catalog.items : [];
@@ -985,9 +1160,9 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
       trace.info("ai_skipped_empty_catalog", { pages: inspection.pages.filter((page) => page.sheetType === "plan").length });
     } else if (usingAi) {
       const jev = usingJev && config.jev ? new JevSystemOneProvider(config.jev) : undefined;
-      const muse = (usingMuse || (usingJev && config.muse.enabled && !museIssue)) ? layoutMuse : undefined;
+      const vision = layoutVision;
       const modelFindings: VisionCandidate[] = [];
-      const references = muse
+      const references = vision
         ? [
             ...await prepareIt4References(decisionItems.map((item) => item.id), catalog, storage, config, trace, () => persistAnalysisTrace(trace, id, storage, logger)),
             ...await prepareSymbolPhotoReferences(inspection.pages, catalog, repo, trace, () => persistAnalysisTrace(trace, id, storage, logger))
@@ -1042,9 +1217,9 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
             !resolvedCandidateIds.has(tile.id) && eligibleItemsForCandidate(tile, decisionItems).length > 0
           )
           : [];
-        const museDescriptionEnabled = Boolean(jev && muse && config.muse.enabled && pageEligibleTiles.length > 0);
-        const museProgressSpan = museDescriptionEnabled ? pageSpan * 0.18 : 0;
-        const jevPageStartPercent = pageStartPercent + museProgressSpan;
+        const visualDescriptionEnabled = Boolean(jev && vision && pageEligibleTiles.length > 0);
+        const visualProgressSpan = visualDescriptionEnabled ? pageSpan * 0.18 : 0;
+        const jevPageStartPercent = pageStartPercent + visualProgressSpan;
         const onJevProgress = async (progress: JevBatchProgress): Promise<void> => {
           const candidateProgress = progress.totalCandidates > 0
             ? progress.processedCandidates / progress.totalCandidates
@@ -1052,7 +1227,7 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
           const passProgress = progress.attempt === 2
             ? 0.5 + 0.5 * candidateProgress
             : 0.5 * candidateProgress;
-          const percent = Math.floor(jevPageStartPercent + passProgress * (pageSpan - museProgressSpan));
+          const percent = Math.floor(jevPageStartPercent + passProgress * (pageSpan - visualProgressSpan));
           let stage: string;
           if (progress.phase === "skipped_no_eligible_candidates") {
             stage = `Jev não encontrou opções compatíveis na biblioteca na prancha ${page.pageNumber}`;
@@ -1075,35 +1250,41 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
           }
           await updateProgress({ status: "detecting", stage, percent });
         };
-        if (museDescriptionEnabled && jev && muse) {
-          executionMetrics.candidatesSentToMuseDescription += pageEligibleTiles.length;
+        if (visualDescriptionEnabled && jev && vision) {
+          if (visualProviderKey === "gemini") executionMetrics.candidatesSentToGeminiDescription! += pageEligibleTiles.length;
+          else executionMetrics.candidatesSentToMuseDescription += pageEligibleTiles.length;
           await updateProgress({
             status: "detecting",
-            stage: `Muse descrevendo forma global, aparência e detalhes de ${pageEligibleTiles.length} candidato(s) na prancha ${page.pageNumber}`,
+            stage: `${visualProviderLabel} descrevendo forma global, aparência e detalhes de ${pageEligibleTiles.length} candidato(s) na prancha ${page.pageNumber}`,
             percent: pageStartPercent
           });
           const descriptionStartedAt = Date.now();
-          const visualProfiles = await muse.describeCandidates(page, pageEligibleTiles, trace, async (progress) => {
+          const visualProfiles = await vision.describeCandidates(page, pageEligibleTiles, trace, async (progress) => {
             const stage = progress.phase === "batch_started"
-              ? `Muse lendo o lote ${progress.batchIndex} de ${progress.batchCount} · ${progress.processedCandidates}/${progress.totalCandidates} candidato(s)`
+              ? `${visualProviderLabel} lendo o lote ${progress.batchIndex} de ${progress.batchCount} · ${progress.processedCandidates}/${progress.totalCandidates} candidato(s)`
               : progress.phase === "batch_failed"
-                ? `Muse não concluiu o lote ${progress.batchIndex} · seguindo com geometria local`
+                ? `${visualProviderLabel} não concluiu o lote ${progress.batchIndex} · seguindo com geometria local`
                 : progress.phase === "batch_heartbeat"
-                  ? `Muse aguardando o lote ${progress.batchIndex} de ${progress.batchCount} · ${Math.floor((progress.elapsedMs || 0) / 1000)} s`
-                  : `Muse descreveu ${progress.processedCandidates}/${progress.totalCandidates} candidato(s) · lote ${progress.batchIndex} de ${progress.batchCount}`;
+                  ? `${visualProviderLabel} aguardando o lote ${progress.batchIndex} de ${progress.batchCount} · ${Math.floor((progress.elapsedMs || 0) / 1000)} s`
+                  : `${visualProviderLabel} descreveu ${progress.processedCandidates}/${progress.totalCandidates} candidato(s) · lote ${progress.batchIndex} de ${progress.batchCount}`;
             const descriptionProgress = progress.totalCandidates > 0
               ? progress.processedCandidates / progress.totalCandidates
               : 0;
-            const percent = Math.floor(pageStartPercent + descriptionProgress * museProgressSpan);
+            const percent = Math.floor(pageStartPercent + descriptionProgress * visualProgressSpan);
             await updateProgress({ status: "detecting", stage, percent });
           });
-          executionMetrics.stageDurationsMs!.museVisualDescription! += Date.now() - descriptionStartedAt;
-          executionMetrics.candidatesDescribedByMuse += visualProfiles.size;
+          if (visualProviderKey === "gemini") {
+            executionMetrics.stageDurationsMs!.geminiVisualDescription! += Date.now() - descriptionStartedAt;
+            executionMetrics.candidatesDescribedByGemini! += visualProfiles.size;
+          } else {
+            executionMetrics.stageDurationsMs!.museVisualDescription! += Date.now() - descriptionStartedAt;
+            executionMetrics.candidatesDescribedByMuse += visualProfiles.size;
+          }
           for (const tile of pageEligibleTiles) {
             const profile = visualProfiles.get(tile.id);
             if (profile) tile.visualProfile = profile;
           }
-          trace.info("muse_visual_descriptions_completed", {
+          trace.info(visualEvent("muse_visual_descriptions_completed"), {
             page: page.pageNumber,
             requested: pageEligibleTiles.length,
             described: visualProfiles.size,
@@ -1126,10 +1307,11 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
           continue;
         }
         if (jev) executionMetrics.candidatesSentToJev += pageEligibleTiles.length;
+        else if (usingGemini) executionMetrics.candidatesSentToGeminiClassification! += page.visionTiles?.length || 0;
         else executionMetrics.candidatesSentToMuseClassification += page.visionTiles?.length || 0;
         if (jev) jevWasInvoked = true;
         const pageStartedAt = Date.now();
-        const providerName = usingJev ? "jev" : "muse";
+        const providerName = usingJev ? "jev" : visualProviderKey;
         trace.info(`${providerName}_page_started`, { page: page.pageNumber, tiles: page.visionTiles?.length || 0 });
         await persistAnalysisTrace(trace, id, storage, logger);
         let pageFindings: VisionCandidate[] = [];
@@ -1137,8 +1319,9 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
         try {
           pageFindings = jev
             ? await jev.detect(page, decisionItems, trace, () => persistAnalysisTrace(trace, id, storage, logger), resolvedCandidateIds, onJevProgress, reviewedOccurrenceExamples, reviewedRejectionExamples)
-            : await muse!.detect(page, decisionItems, references, trace, () => persistAnalysisTrace(trace, id, storage, logger), resolvedCandidateIds);
+            : await vision!.detect(page, decisionItems, references, trace, () => persistAnalysisTrace(trace, id, storage, logger), resolvedCandidateIds);
           if (jev) executionMetrics.jevDecisionsReturned += pageFindings.length;
+          else if (usingGemini) executionMetrics.geminiDecisionsReturned! += pageFindings.length;
           else executionMetrics.museDecisionsReturned += pageFindings.length;
           modelFindings.push(...pageFindings);
           trace.info(`${providerName}_page_completed`, {
@@ -1151,15 +1334,17 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
         } catch (error) {
           pageFailed = true;
           if (jev) executionMetrics.stageFailures!.jevClassification! += 1;
+          else if (usingGemini) executionMetrics.stageFailures!.geminiClassification! += 1;
           else executionMetrics.stageFailures!.museClassification! += 1;
           const message = error instanceof Error ? error.message : "erro desconhecido";
-          warnings.push(`${usingJev ? "Jev" : "Muse Spark 1.3"} não respondeu na prancha ${page.pageNumber}: ${message}`);
+          warnings.push(`${usingJev ? "Jev" : visualProviderLabel === "Gemini" ? "Gemini Flash" : "Muse Spark 1.3"} não respondeu na prancha ${page.pageNumber}: ${message}`);
           trace.warn(`${providerName}_page_failed`, { page: page.pageNumber, message });
           await persistAnalysisTrace(trace, id, storage, logger);
         }
-        executionMetrics.stageDurationsMs![jev ? "jevClassification" : "museClassification"]! += Date.now() - pageStartedAt;
+        const classificationDurationKey = jev ? "jevClassification" : usingGemini ? "geminiClassification" : "museClassification";
+        executionMetrics.stageDurationsMs![classificationDurationKey]! += Date.now() - pageStartedAt;
 
-        if (jev && muse) {
+        if (jev && vision) {
           const jevByCandidate = new Map(pageFindings.map((candidate) => [candidate.candidateId, candidate] as const));
           // The legacy image classifier is a safety net for candidates that
           // received no usable Jev decision, or whose new textual visual
@@ -1170,8 +1355,9 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
             return !decision || (!decision.itemId && !tile.visualProfile);
           });
           if (fallbackTiles.length > 0) {
-            executionMetrics.candidatesSentToMuseFallback += fallbackTiles.length;
-            trace.info("muse_legacy_fallback_started", {
+            if (visualProviderKey === "gemini") executionMetrics.candidatesSentToGeminiFallback! += fallbackTiles.length;
+            else executionMetrics.candidatesSentToMuseFallback += fallbackTiles.length;
+            trace.info(visualEvent("muse_legacy_fallback_started"), {
               page: page.pageNumber,
               requested: fallbackTiles.length,
               jevFailed: pageFailed,
@@ -1180,13 +1366,13 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
             await persistAnalysisTrace(trace, id, storage, logger);
             await updateProgress({
               status: "detecting",
-              stage: `Muse aplicando o formato visual anterior como fallback a ${fallbackTiles.length} candidato(s) sem decisão utilizável do Jev`,
+              stage: `${visualProviderLabel} aplicando o classificador visual como fallback a ${fallbackTiles.length} candidato(s) sem decisão utilizável do Jev`,
               percent: Math.min(79, 45 + Math.floor(((pageIndex + 0.9) / Math.max(1, planPages.length)) * 30))
             });
             const fallbackStartedAt = Date.now();
             try {
               const fallbackPage = { ...page, visionTiles: fallbackTiles };
-              const legacySuggestions = await muse.detect(
+              const legacySuggestions = await vision.detect(
                 fallbackPage,
                 decisionItems,
                 references,
@@ -1196,7 +1382,7 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
               );
               const reviewOnlySuggestions = legacyVisualFallbackSuggestions(legacySuggestions);
               modelFindings.push(...reviewOnlySuggestions);
-              trace.info("muse_legacy_fallback_completed", {
+              trace.info(visualEvent("muse_legacy_fallback_completed"), {
                 page: page.pageNumber,
                 requested: fallbackTiles.length,
                 returned: legacySuggestions.length,
@@ -1205,13 +1391,15 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
               });
               await persistAnalysisTrace(trace, id, storage, logger);
             } catch (fallbackError) {
-              executionMetrics.stageFailures!.legacyVisualFallback! += 1;
+              if (visualProviderKey === "gemini") executionMetrics.stageFailures!.geminiFallback! += 1;
+              else executionMetrics.stageFailures!.legacyVisualFallback! += 1;
               const fallbackMessage = fallbackError instanceof Error ? fallbackError.message : "erro desconhecido";
-              warnings.push(`O fallback visual anterior do Muse falhou na prancha ${page.pageNumber}: ${fallbackMessage}`);
-              trace.warn("muse_legacy_fallback_failed", { page: page.pageNumber, requested: fallbackTiles.length, message: fallbackMessage });
+              warnings.push(`O fallback visual do ${visualProviderLabel} falhou na prancha ${page.pageNumber}: ${fallbackMessage}`);
+              trace.warn(visualEvent("muse_legacy_fallback_failed"), { page: page.pageNumber, requested: fallbackTiles.length, message: fallbackMessage });
               await persistAnalysisTrace(trace, id, storage, logger);
             } finally {
-              executionMetrics.stageDurationsMs!.legacyVisualFallback! += Date.now() - fallbackStartedAt;
+              const fallbackDurationKey = visualProviderKey === "gemini" ? "geminiFallback" : "legacyVisualFallback";
+              executionMetrics.stageDurationsMs![fallbackDurationKey]! += Date.now() - fallbackStartedAt;
             }
           }
         }
@@ -1224,16 +1412,58 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
         }
       }
       modelCandidates = deduplicateVisionCandidates(modelFindings);
+      if ((usingMuse || usingGemini) && vision) {
+        for (const page of planPages) {
+          const conflicts = modelCandidates.filter((candidate) =>
+            candidate.pageNumber === page.pageNumber && !candidate.itemId && candidate.alternatives.length > 1
+          );
+          if (conflicts.length === 0) continue;
+          trace.info(visualEvent("muse_conflict_adjudication_requested"), { page: page.pageNumber, candidates: conflicts.length });
+          await updateProgress({
+            status: "detecting",
+            stage: `${visualProviderLabel} enriquecendo as evidências de ` + conflicts.length + " candidato(s) conflitante(s) na prancha " + page.pageNumber,
+            percent: 78
+          });
+          try {
+            const adjudicated = await vision.adjudicateConflicts(
+              page,
+              conflicts,
+              decisionItems,
+              references,
+              trace,
+              () => persistAnalysisTrace(trace, id, storage, logger)
+            );
+            const byCandidateId = new Map(adjudicated.map((candidate) => [candidate.candidateId, candidate]));
+            modelCandidates = modelCandidates.map((candidate) =>
+              candidate.pageNumber === page.pageNumber ? byCandidateId.get(candidate.candidateId) || candidate : candidate
+            );
+            trace.info(visualEvent("muse_conflict_adjudication_result"), {
+              page: page.pageNumber,
+              requested: conflicts.length,
+              resolved: adjudicated.filter((candidate) => Boolean(candidate.itemId)).length,
+              remainingConflicts: adjudicated.filter((candidate) => !candidate.itemId && candidate.alternatives.length > 1).length
+            });
+            await persistAnalysisTrace(trace, id, storage, logger);
+          } catch (error) {
+            const message = error instanceof Error ? error.message : "erro desconhecido";
+            warnings.push(`${visualProviderLabel} não conseguiu reavaliar ` + conflicts.length + " candidato(s) conflitante(s) na prancha " + page.pageNumber + "; eles continuam para conferência. Motivo: " + message);
+            trace.warn(visualEvent("muse_conflict_adjudication_failed"), { page: page.pageNumber, candidates: conflicts.length, message });
+            await persistAnalysisTrace(trace, id, storage, logger);
+          }
+        }
+        modelCandidates = deduplicateVisionCandidates(modelCandidates);
+      }
       findings = mergeFindings(findings, modelCandidates);
+      findings = keepUnscopedFindingsForReview(findings, inspection.pages);
       provider = usingJev
         ? jevWasInvoked ? `baseline-vector-cv+${config.jev?.model || "jev"}` : inspection.provider || "baseline-vector-cv"
-        : `baseline-vector-cv+${config.muse.model}`;
+        : `baseline-vector-cv+${usingGemini ? config.gemini.model : config.muse.model}`;
       if (modelCandidates.filter((candidate) => candidate.itemId).length === 0) {
         warnings.push(usingJev
           ? jevWasInvoked
             ? "Jev não liberou ocorrências acima dos limiares automáticos após a estratégia de até duas avaliações; os candidatos continuam para revisão manual."
             : "Jev não recebeu candidatos compatíveis para classificação nesta análise. Confira a etapa local de detecção e descrição; os candidatos preservados continuam para revisão manual."
-          : "A camada Muse não retornou ocorrências classificadas; o resultado depende do baseline e da revisão manual.");
+          : `A camada ${visualProviderLabel} não retornou ocorrências classificadas; o resultado depende do baseline e da revisão manual.`);
       }
     }
     await updateProgress({ status: "validating", stage: "Preparando evidências e confiança", percent: 80 });

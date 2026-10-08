@@ -169,6 +169,9 @@
           window.location.replace(next);
           return;
         }
+        if (payload.method !== "totp") {
+          throw new Error("O servidor solicitou uma confirmação por e-mail, mas esse método está desativado. O serviço de autenticação precisa ser atualizado.");
+        }
         startVerification({ challengeId: payload.challengeId, deliveryHint: payload.deliveryHint, method: payload.method, flow: "login", destination: next });
       } catch (error) {
         $("password").value = "";

@@ -2,7 +2,7 @@ name: CI/CD
 
 on:
   push:
-    branches: [master]
+    branches: [master, development]
   pull_request:
     branches: [master]
   workflow_dispatch:
@@ -60,8 +60,10 @@ jobs:
       - name: Validar configuração e deploy PM2
         run: |
           node --check ecosystem.config.cjs
-          node -e 'const config = require("./ecosystem.config.cjs"); const app = config.apps?.find((entry) => entry.name === "PlanVision"); if (!app || app.script !== "dist/src/runtime/server.js" || app.exec_mode !== "fork" || app.instances !== 1) process.exit(1);'
+          node -e 'const config = require("./ecosystem.config.cjs"); const app = config.apps?.find((entry) => entry.name === "PlanVision"); if (!app || app.script !== "dist/src/runtime/server.js" || app.exec_mode !== "fork" || app.instances !== 1 || !app.env_production?.PYTHON_BINARY?.endsWith("/.venv/bin/python")) process.exit(1);'
           bash -n deploy/remote-pm2-deploy.sh
+          bash -n scripts/install-all.sh
+          npm run install:all -- --help
 
   deploy:
     name: Publicar na VPS com PM2

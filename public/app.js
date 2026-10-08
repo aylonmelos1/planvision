@@ -18,6 +18,7 @@
     showAll: false,
     moveFindingId: null,
     addItemId: null,
+    addNewSymbolDraft: null,
     previewUrl: null,
     pollTimer: null,
     backgroundTimer: null,
@@ -278,8 +279,8 @@
 
   async function applyHistory(action) {
     if (!state.analysisId || state.history.busy) return;
-    if (state.resizeFindingId || state.addItemId || state.moveFindingId) {
-      state.addItemId = null; state.moveFindingId = null; resetResizeState(); clearViewerMode();
+    if (state.resizeFindingId || state.addItemId || state.addNewSymbolDraft || state.moveFindingId) {
+      state.addItemId = null; state.addNewSymbolDraft = null; state.moveFindingId = null; resetResizeState(); clearViewerMode();
     }
     state.history.busy = true; renderHistory();
     try {
@@ -857,6 +858,7 @@
     state.selectedCandidateId = null;
     state.moveFindingId = null;
     state.addItemId = null;
+    state.addNewSymbolDraft = null;
     resetResizeState();
     clearViewerMode();
     rememberAnalysis(id);
@@ -916,10 +918,11 @@
     const stageEvent = [...events].reverse().find((event) => event.event === "analysis_progress");
     const stage = String(analysis.progressStage || stageEvent?.stage || "");
     const stageKey = stage.toLocaleLowerCase("pt-BR");
+    const visualModelName = stageKey.includes("gemini") ? "Gemini" : "Muse";
     const hasEvent = (...names) => events.some((event) => names.includes(event.event));
-    const hasPageLayout = hasEvent("muse_page_layout_stage_started", "muse_page_layout_started", "muse_page_layout_completed", "muse_page_layout_uncertain", "muse_page_layout_failed");
-    const hasMuseDescription = hasEvent("muse_visual_description_batch_started", "muse_visual_description_batch_completed", "muse_visual_description_batch_failed", "muse_visual_descriptions_completed");
-    const hasLegacyMuse = hasEvent("muse_page_started", "muse_batch_started", "muse_batch_heartbeat", "muse_batch_completed", "muse_page_completed", "muse_legacy_fallback_started", "muse_legacy_fallback_completed", "muse_legacy_fallback_failed");
+    const hasPageLayout = hasEvent("muse_page_layout_stage_started", "muse_page_layout_started", "muse_page_layout_completed", "muse_page_layout_uncertain", "muse_page_layout_failed", "gemini_page_layout_stage_started", "gemini_page_layout_started", "gemini_page_layout_completed", "gemini_page_layout_uncertain", "gemini_page_layout_failed");
+    const hasVisualDescription = hasEvent("muse_visual_description_batch_started", "muse_visual_description_batch_completed", "muse_visual_description_batch_failed", "muse_visual_descriptions_completed", "gemini_visual_description_batch_started", "gemini_visual_description_batch_completed", "gemini_visual_description_batch_failed", "gemini_visual_descriptions_completed");
+    const hasLegacyVision = hasEvent("muse_page_started", "muse_batch_started", "muse_batch_heartbeat", "muse_batch_completed", "muse_page_completed", "muse_legacy_fallback_started", "muse_legacy_fallback_completed", "muse_legacy_fallback_failed", "gemini_page_started", "gemini_batch_started", "gemini_batch_heartbeat", "gemini_batch_completed", "gemini_page_completed", "gemini_legacy_fallback_started", "gemini_legacy_fallback_completed", "gemini_legacy_fallback_failed");
     const hasJev = hasEvent("jev_page_started", "jev_batch_started", "jev_batch_heartbeat", "jev_batch_completed", "jev_retry_batch_started", "jev_retry_batch_completed");
     const completed = ["ready_for_review", "approved"].includes(analysis.status);
     let phase = "queued";
@@ -930,8 +933,8 @@
       activeStep = 6;
     } else if (analysis.status === "failed") {
       phase = "failed";
-      if (stageKey.includes("muse") && /(delimit|separ|mape|regi[oõ]es|p[aá]gina inteira)/.test(stageKey)) activeStep = 2;
-      else if (stageKey.includes("muse")) activeStep = 3;
+      if ((stageKey.includes("muse") || stageKey.includes("gemini")) && /(delimit|separ|mape|regi[oõ]es|p[aá]gina inteira)/.test(stageKey)) activeStep = 2;
+      else if (stageKey.includes("muse") || stageKey.includes("gemini")) activeStep = 3;
       else if (stageKey.includes("jev") && (hasJev || /avaliou|reavaliando|lote/.test(stageKey))) activeStep = 4;
       else if (stageKey.includes("jev")) activeStep = 2;
       else if (stageKey.includes("pdf") || stageKey.includes("prancha")) activeStep = 1;
@@ -940,10 +943,10 @@
       phase = "review";
       activeStep = 5;
     } else if (analysis.status === "detecting") {
-      if (stageKey.includes("muse") && /(delimit|separ|mape|regi[oõ]es|p[aá]gina inteira)/.test(stageKey)) {
+      if ((stageKey.includes("muse") || stageKey.includes("gemini")) && /(delimit|separ|mape|regi[oõ]es|p[aá]gina inteira)/.test(stageKey)) {
         phase = "layout";
         activeStep = 2;
-      } else if (stageKey.includes("muse") || stageKey.includes("comparando evidências visuais")) {
+      } else if (stageKey.includes("muse") || stageKey.includes("gemini") || stageKey.includes("comparando evidências visuais")) {
         phase = "muse";
         activeStep = 3;
       } else if (stageKey.includes("jev") && (hasJev || /avaliou|reavaliando|lote/.test(stageKey))) {
@@ -962,25 +965,25 @@
     }
 
     const inspection = [...events].reverse().find((event) => event.event === "pdf_inspection_completed");
-    const museDescriptions = [...events].reverse().find((event) => event.event === "muse_visual_descriptions_completed");
-    const layoutCompletions = events.filter((event) => event.event === "muse_page_layout_completed").length;
-    const layoutAttempts = events.filter((event) => ["muse_page_layout_completed", "muse_page_layout_uncertain", "muse_page_layout_failed"].includes(event.event)).length;
+    const visualDescriptions = [...events].reverse().find((event) => ["muse_visual_descriptions_completed", "gemini_visual_descriptions_completed"].includes(event.event));
+    const layoutCompletions = events.filter((event) => ["muse_page_layout_completed", "gemini_page_layout_completed"].includes(event.event)).length;
+    const layoutAttempts = events.filter((event) => ["muse_page_layout_completed", "muse_page_layout_uncertain", "muse_page_layout_failed", "gemini_page_layout_completed", "gemini_page_layout_uncertain", "gemini_page_layout_failed"].includes(event.event)).length;
     const pages = Number(inspection?.pages || 0);
     const candidates = Number(inspection?.candidates || 0);
     const skippedLayout = activeStep > 2 && !hasPageLayout;
-    const skippedMuse = activeStep >= 4 && !hasMuseDescription && !hasLegacyMuse;
+    const skippedVisualModel = activeStep >= 4 && !hasVisualDescription && !hasLegacyVision;
     const skippedJev = completed && !hasJev;
     const layoutDone = layoutCompletions > 0
       ? `${layoutCompletions} página(s) com áreas delimitadas`
       : layoutAttempts > 0 ? `${layoutAttempts} página(s) analisada(s); áreas incertas mantidas para revisão` : "Planta separada das áreas informativas";
-    const museDone = museDescriptions
-      ? `${Number(museDescriptions.described || 0)}/${Number(museDescriptions.requested || 0)} descrições geradas`
+    const visualDescriptionDone = visualDescriptions
+      ? `${Number(visualDescriptions.described || 0)}/${Number(visualDescriptions.requested || 0)} descrições geradas`
       : "Descrição visual concluída";
     const steps = [
       { title: "PDF recebido", number: "1", done: "Arquivo preservado", current: "Arquivo na fila do processamento." },
       { title: "Leitura local", number: "2", done: `${pages || "Pranchas"}${pages ? ` prancha(s) · ${candidates} candidato(s)` : " e candidatos preparados"}`, current: "Leitor local extraindo estrutura, texto e geometria da planta." },
-      { title: "Delimitar áreas", number: "3", done: layoutDone, current: "Muse identifica planta, legenda, detalhes e informações sem presumir a posição na folha." },
-      { title: "Descrição Muse", number: "4", done: museDone, current: "Muse descreve forma global, cor, textura e detalhes observáveis." },
+      { title: "Delimitar áreas", number: "3", done: layoutDone, current: `${visualModelName} identifica planta, legenda, detalhes e informações sem presumir a posição na folha.` },
+      { title: "Descrição visual", number: "4", done: visualDescriptionDone, current: `${visualModelName} descreve forma global, cor, textura e detalhes observáveis.` },
       { title: "Decisão Jev", number: "5", done: "Decisões por candidato", current: "Jev compara cada ficha com os significados da biblioteca." },
       { title: "Conferência", number: "✓", done: "Resultado disponível", current: "Validando marcações e preparando a tela de conferência." }
     ];
@@ -988,7 +991,7 @@
     const list = byId("analysis-steps");
     if (list) {
       renderAnalysisSteps(list, steps.map((step, index) => {
-        const isSkipped = (index === 2 && skippedLayout) || (index === 3 && skippedMuse) || (index === 4 && skippedJev);
+        const isSkipped = (index === 2 && skippedLayout) || (index === 3 && skippedVisualModel) || (index === 4 && skippedJev);
         const isCurrent = index === activeStep && !completed;
         const isComplete = completed || (index < activeStep && !isSkipped);
         const className = isCurrent ? "is-current" : isSkipped ? "is-skipped" : isComplete ? "is-complete" : "";
@@ -997,9 +1000,9 @@
           : isCurrent && index === activeStep
             ? index === 1 && analysis.status === "inspecting"
               ? "Lendo páginas e geometrias"
-              : index === 2 && (stageKey.includes("jev") || stageKey.includes("muse"))
+              : index === 2 && (stageKey.includes("jev") || stageKey.includes("muse") || stageKey.includes("gemini"))
                 ? stage
-                : index === 3 && stageKey.includes("muse")
+                : index === 3 && (stageKey.includes("muse") || stageKey.includes("gemini"))
                   ? stage
                   : index === 4 && stageKey.includes("jev")
                     ? stage
@@ -1013,11 +1016,11 @@
 
     let narrative = "O PDF está na fila e será processado em segundo plano.";
     if (analysis.status === "inspecting") {
-      narrative = "O leitor local está examinando as páginas e extraindo texto e geometria vetorial. Muse e Jev entram depois que essa leitura terminar.";
+      narrative = "O leitor local está examinando as páginas e extraindo texto e geometria vetorial. A análise visual e a classificação do Jev entram depois que essa leitura terminar.";
     } else if (analysis.status === "detecting" && activeStep === 2) {
-      narrative = `Muse está analisando a página inteira para separar plantas, legendas, detalhes e áreas informativas. ${stage}`;
+      narrative = `${visualModelName} está analisando a página inteira para separar plantas, legendas, detalhes e áreas informativas. ${stage}`;
     } else if (analysis.status === "detecting" && activeStep === 3) {
-      narrative = `Muse está analisando os candidatos e montando descrições visuais estruturadas. ${stage}`;
+      narrative = `${visualModelName} está analisando os candidatos e montando descrições visuais estruturadas. ${stage}`;
     } else if (analysis.status === "detecting" && activeStep === 4) {
       narrative = `Jev está comparando as evidências descritas com os significados cadastrados na biblioteca. ${stage}`;
     } else if (analysis.status === "detecting") {
@@ -1044,8 +1047,8 @@
       queued: "Na fila do worker",
       pdf: analysis.status === "inspecting" ? "Leitura local da prancha" : "Detecção de símbolos",
       context: "Preparando evidências",
-      layout: "Muse delimitando áreas",
-      muse: "Muse descrevendo símbolos",
+      layout: `${visualModelName} delimitando áreas`,
+      muse: `${visualModelName} descrevendo símbolos`,
       jev: "Jev comparando opções",
       review: "Preparando conferência",
       ready: "Pronto para conferir",
@@ -1186,7 +1189,7 @@
   }
 
   function selectSheet(sheetId) {
-    state.currentSheetId = sheetId; state.selectedFindingId = null; state.selectedCandidateId = null; state.moveFindingId = null; state.addItemId = null; state.resizeFindingId = null; state.resizeDraft = null; state.resizeSession = null; clearViewerMode();
+    state.currentSheetId = sheetId; state.selectedFindingId = null; state.selectedCandidateId = null; state.moveFindingId = null; state.addItemId = null; state.addNewSymbolDraft = null; state.resizeFindingId = null; state.resizeDraft = null; state.resizeSession = null; clearViewerMode();
     renderSheets(); renderViewer(); renderFindings();
   }
 
@@ -1331,7 +1334,7 @@
     byId("viewer-mode-text").textContent = text;
     byId("viewer-mode-actions").hidden = !resize;
     byId("viewer-mode").hidden = false;
-    byId("viewer-stage").classList.toggle("placement-mode", !resize && Boolean(state.addItemId || state.moveFindingId));
+    byId("viewer-stage").classList.toggle("placement-mode", !resize && Boolean(state.addItemId || state.addNewSymbolDraft || state.moveFindingId));
   }
 
   function clearViewerMode() {
@@ -1339,6 +1342,7 @@
     byId("viewer-mode-actions").hidden = true;
     byId("viewer-mode-text").textContent = "";
     state.addOccurrenceDraft = null;
+    state.addNewSymbolDraft = null;
     byId("viewer-stage").classList.remove("placement-mode", "resizing", "selecting-occurrence");
   }
 
@@ -1396,7 +1400,7 @@
     viewerStage.classList.remove("selecting-occurrence");
     state.addOccurrenceDraft = null;
     renderMarkers();
-    if (canceled || !state.addItemId) return;
+    if (canceled || (!state.addItemId && !state.addNewSymbolDraft)) return;
 
     const drawnBox = bboxFromPoints(draft.start, draft.end);
     const minimumWidth = .0005;
@@ -1409,14 +1413,38 @@
 
   async function createManualOccurrence(bbox) {
     const itemId = state.addItemId;
-    if (!itemId || !state.currentSheetId) return;
+    const newSymbol = state.addNewSymbolDraft;
+    if ((!itemId && !newSymbol) || !state.currentSheetId) return;
     try {
+      if (newSymbol) {
+        const referenceImage = await cropImageBlob(byId("sheet-image"), bbox);
+        const form = new FormData();
+        form.set("name", newSymbol.name);
+        form.set("category", newSymbol.category);
+        form.set("description", newSymbol.description);
+        form.set("unit", newSymbol.unit);
+        form.set("measurementType", newSymbol.measurementType);
+        form.set("aliases", JSON.stringify(newSymbol.aliases));
+        form.set("changeNote", "Criado ao adicionar uma ocorrência manualmente");
+        form.set("sheetId", state.currentSheetId);
+        form.set("bbox", JSON.stringify(bbox));
+        form.append("referenceImages", referenceImage, "referencia-do-item.png");
+        const result = await request(`/api/v1/analyses/${state.analysisId}/manual-symbol-occurrences`, { method: "POST", body: form });
+        state.addItemId = null;
+        state.addNewSymbolDraft = null;
+        state.moveFindingId = null;
+        clearViewerMode();
+        await reloadData();
+        showToast((result.item?.name || newSymbol.name) + " foi salvo na biblioteca e adicionado à prancha.");
+        return;
+      }
       await request(`/api/v1/analyses/${state.analysisId}/findings`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ sheetId: state.currentSheetId, itemId, bbox })
       });
       state.addItemId = null;
+      state.addNewSymbolDraft = null;
       state.moveFindingId = null;
       clearViewerMode();
       await reloadData();
@@ -1554,7 +1582,7 @@
     byId("finding-count").textContent = String(activeFindings.length);
     byId("pending-count").textContent = String(pendingCount);
 
-    const sourceNames = { vector: "leitura vetorial", cv: "visão local", ocr: "OCR", jev: "Jev", muse: "Muse", manual: "inclusão manual" };
+    const sourceNames = { vector: "leitura vetorial", cv: "visão local", ocr: "OCR", jev: "Jev", muse: "Muse", gemini: "Gemini", manual: "inclusão manual" };
     const sourceCounts = new Map();
     activeFindings.forEach((finding) => sourceCounts.set(finding.source || "visual", (sourceCounts.get(finding.source || "visual") || 0) + 1));
     const sourceSummary = [...sourceCounts.entries()].map(([source, count]) => `${count} ${sourceNames[source] || source}`).join(", ");
@@ -1673,7 +1701,7 @@
       ? "Aprovada automaticamente · alta confiança"
       : finding.reviewStatus === "suggested" && finding.confidence === "alta" ? "Alta confiança · pronta para aprovação" : finding.reviewStatus === "suggested" ? "Precisa conferir" : finding.reviewStatus === "rejected" ? "Descartado" : finding.reviewStatus === "corrected" ? "Corrigido" : "Aceito";
     const choices = catalogOptions(reviewCatalogItems(), finding.itemId);
-    const sourceLabel = ({ vector: "Leitura vetorial", cv: "Visão local", ocr: "OCR", jev: "Jev", muse: "Muse", manual: "Adicionado manualmente" })[finding.source] || finding.source || "visual";
+    const sourceLabel = ({ vector: "Leitura vetorial", cv: "Visão local", ocr: "OCR", jev: "Jev", muse: "Muse", gemini: "Gemini", manual: "Adicionado manualmente" })[finding.source] || finding.source || "visual";
     const storedScore = [finding.evidence?.confidenceScore, finding.evidence?.rawScore]
       .find((value) => typeof value === "number" && Number.isFinite(value));
     const estimatedScore = storedScore === undefined && finding.confidence === "media"
@@ -1731,6 +1759,7 @@
     state.selectedFindingId = findingId;
     state.moveFindingId = null;
     state.addItemId = null;
+    state.addNewSymbolDraft = null;
     state.resizeFindingId = findingId;
     state.resizeDraft = copyBbox(finding.bbox);
     state.resizeSession = null;
@@ -2027,11 +2056,15 @@
   function cropBlob() {
     const editor = state.symbolCreate;
     if (!editor?.image?.naturalWidth) return Promise.reject(new Error("A prancha ainda não está pronta para recorte."));
-    const box = editor.bbox;
-    const sx = Math.max(0, Math.floor(box.x * editor.image.naturalWidth));
-    const sy = Math.max(0, Math.floor(box.y * editor.image.naturalHeight));
-    const sw = Math.max(1, Math.min(editor.image.naturalWidth - sx, Math.ceil(box.width * editor.image.naturalWidth)));
-    const sh = Math.max(1, Math.min(editor.image.naturalHeight - sy, Math.ceil(box.height * editor.image.naturalHeight)));
+    return cropImageBlob(editor.image, editor.bbox);
+  }
+
+  function cropImageBlob(image, box) {
+    if (!image?.naturalWidth || !image?.naturalHeight) return Promise.reject(new Error("A prancha ainda não está pronta para recorte."));
+    const sx = Math.max(0, Math.floor(box.x * image.naturalWidth));
+    const sy = Math.max(0, Math.floor(box.y * image.naturalHeight));
+    const sw = Math.max(1, Math.min(image.naturalWidth - sx, Math.ceil(box.width * image.naturalWidth)));
+    const sh = Math.max(1, Math.min(image.naturalHeight - sy, Math.ceil(box.height * image.naturalHeight)));
     let outputScale = Math.min(1, 1400 / Math.max(sw, sh));
     const createBlob = (scale) => new Promise((resolve, reject) => {
       const canvas = document.createElement("canvas");
@@ -2039,7 +2072,7 @@
       canvas.height = Math.max(1, Math.round(sh * scale));
       const context = canvas.getContext("2d");
       if (!context) { reject(new Error("Não foi possível preparar o recorte.")); return; }
-      context.drawImage(editor.image, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+      context.drawImage(image, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
       canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("Não foi possível gerar a imagem do símbolo.")), "image/png");
     });
     return (async () => {
@@ -2252,6 +2285,28 @@
     muse_batch_failed: "Lote visual falhou",
     muse_page_completed: "Prancha comparada",
     muse_page_failed: "Prancha visual falhou",
+    gemini_page_started: "Gemini comparando os candidatos",
+    gemini_page_layout_stage_started: "Gemini iniciou a separação de áreas",
+    gemini_page_layout_started: "Gemini lendo a prancha inteira",
+    gemini_page_layout_completed: "Gemini delimitou as áreas da prancha",
+    gemini_page_layout_uncertain: "Gemini manteve a área da planta para revisão",
+    gemini_page_layout_failed: "Gemini não delimitou a planta",
+    gemini_visual_description_batch_started: "Gemini descrevendo candidatos",
+    gemini_visual_description_batch_completed: "Lote de descrições do Gemini concluído",
+    gemini_visual_description_batch_failed: "Lote de descrições do Gemini falhou",
+    gemini_visual_descriptions_completed: "Descrições visuais do Gemini concluídas",
+    gemini_legacy_fallback_started: "Fallback visual do Gemini iniciado",
+    gemini_legacy_fallback_completed: "Sugestões visuais do Gemini para conferência",
+    gemini_legacy_fallback_failed: "Fallback visual do Gemini falhou",
+    gemini_batch_started: "Lote Gemini enviado",
+    gemini_batch_heartbeat: "Worker aguardando lote Gemini",
+    gemini_batch_completed: "Lote Gemini concluído",
+    gemini_batch_failed: "Lote Gemini falhou",
+    gemini_page_completed: "Gemini concluiu a prancha",
+    gemini_page_failed: "Análise visual Gemini falhou",
+    gemini_configuration_invalid: "Configuração do Gemini incompleta",
+    gemini_visual_description_unavailable: "Gemini indisponível para descrever os candidatos",
+    gemini_selected_with_jev_visual_description: "Gemini descrevendo candidatos para Jev",
     jev_page_started: "Jev avaliando os candidatos",
     jev_batch_started: "Enviando lote de decisões ao Jev",
     jev_decision_context_prepared: "Formato do símbolo, textos próximos e IT4 enviados ao Jev",
@@ -2581,7 +2636,7 @@
     stepZoom(direction, { clientX: event.clientX, clientY: event.clientY });
   }, { passive: false });
   viewerStage.addEventListener("pointerdown", (event) => {
-    if (state.addItemId) {
+    if (state.addItemId || state.addNewSymbolDraft) {
       if (event.button !== 0 || !eventIsInsideImage(event)) return;
       const point = imagePointFromEvent(event);
       if (!point) return;
@@ -2598,7 +2653,7 @@
       event.preventDefault();
       return;
     }
-    if (event.button !== 0 || byId("sheet-image").hidden || state.addItemId || state.moveFindingId || state.resizeFindingId || state.resizeSession) return;
+    if (event.button !== 0 || byId("sheet-image").hidden || state.addItemId || state.addNewSymbolDraft || state.moveFindingId || state.resizeFindingId || state.resizeSession) return;
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest("button, a, select")) return;
     const size = canvasSize();
@@ -2661,9 +2716,62 @@
   viewerStage.addEventListener("pointercancel", finishPan);
   byId("approve-button").addEventListener("click", async () => { const button = byId("approve-button"); button.disabled = true; try { const payload = await request(`/api/v1/analyses/${state.analysisId}/approve`, { method: "POST" }); state.analysis = payload.analysis; await reloadData(); showToast("Análise aprovada. Os relatórios estão prontos para download."); } catch (error) { showToast(error.message); } finally { button.disabled = false; } });
 
-  byId("add-occurrence-button").addEventListener("click", () => { if (!state.currentSheetId) { showToast("Escolha uma prancha antes de adicionar um item."); return; } const select = byId("add-item"); const items = reviewCatalogItems(); select.innerHTML = catalogOptions(items); if (!items.length) { showToast("O catálogo IT4 ainda não foi carregado."); return; } byId("add-dialog").showModal(); });
-  byId("close-dialog").addEventListener("click", () => byId("add-dialog").close()); byId("cancel-add").addEventListener("click", () => byId("add-dialog").close());
-  byId("add-form").addEventListener("submit", (event) => { event.preventDefault(); state.addItemId = byId("add-item").value; byId("add-dialog").close(); setViewerMode("Arraste para delimitar o símbolo na planta"); showToast("Clique e arraste ao redor do símbolo. Um clique simples marca uma área pequena."); });
+  function setAddDialogStep(step) {
+    const creating = step === "create";
+    byId("add-existing-item-step").hidden = creating;
+    byId("add-existing-item-step").disabled = creating;
+    byId("add-new-symbol-step").hidden = !creating;
+    byId("add-new-symbol-step").disabled = !creating;
+    byId("add-new-symbol-back").hidden = !creating;
+    byId("add-submit-button").textContent = creating ? "Salvar item e delimitar área" : "Selecionar área →";
+  }
+
+  function openAddOccurrenceDialog() {
+    if (!state.currentSheetId) { showToast("Escolha uma prancha antes de adicionar um item."); return; }
+    state.addItemId = null;
+    state.addNewSymbolDraft = null;
+    clearViewerMode();
+    byId("add-form").reset();
+    setAddDialogStep("existing");
+    const items = reviewCatalogItems();
+    byId("add-item").innerHTML = catalogOptions(items);
+    const canCreateSymbol = !state.principal || principalHas("library.write");
+    byId("add-new-symbol-button").hidden = !canCreateSymbol;
+    const categories = [...new Set(state.catalog.map((item) => item.category).filter(Boolean))].sort((left, right) => left.localeCompare(right, "pt-BR"));
+    byId("add-new-symbol-categories").innerHTML = categories.map((category) => `<option value="${escapeAttr(category)}"></option>`).join("");
+    if (!items.length && !canCreateSymbol) { showToast("O catálogo está vazio e sua conta não pode cadastrar itens na biblioteca."); return; }
+    byId("add-dialog").showModal();
+  }
+
+  byId("add-occurrence-button").addEventListener("click", openAddOccurrenceDialog);
+  byId("add-new-symbol-button").addEventListener("click", () => {
+    if (state.principal && !principalHas("library.write")) { showToast("Sua conta não pode cadastrar itens na biblioteca."); return; }
+    setAddDialogStep("create");
+    byId("add-new-symbol-name").focus();
+  });
+  byId("add-new-symbol-back").addEventListener("click", () => setAddDialogStep("existing"));
+  byId("close-dialog").addEventListener("click", () => byId("add-dialog").close());
+  byId("cancel-add").addEventListener("click", () => byId("add-dialog").close());
+  byId("add-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (!byId("add-new-symbol-step").disabled) {
+      state.addNewSymbolDraft = {
+        name: byId("add-new-symbol-name").value.trim(),
+        category: byId("add-new-symbol-category").value.trim(),
+        description: byId("add-new-symbol-description").value.trim(),
+        aliases: byId("add-new-symbol-aliases").value.split(/[\n,;]/).map((value) => value.trim()).filter(Boolean),
+        unit: byId("add-new-symbol-unit").value.trim(),
+        measurementType: byId("add-new-symbol-measurement").value
+      };
+      state.addItemId = null;
+    } else {
+      state.addItemId = byId("add-item").value;
+      state.addNewSymbolDraft = null;
+    }
+    byId("add-dialog").close();
+    setViewerMode("Arraste para delimitar o símbolo na planta");
+    showToast("Clique e arraste ao redor do símbolo. A área selecionada será adicionada à prancha.");
+  });
   byId("discard-form").addEventListener("submit", (event) => {
     event.preventDefault();
     const note = byId("discard-note").value.trim();

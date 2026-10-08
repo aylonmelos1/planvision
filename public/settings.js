@@ -90,7 +90,9 @@
       for (const optionValue of options) {
         const option = document.createElement("option");
         option.value = optionValue;
-        option.textContent = optionValue;
+        option.textContent = setting.key === "VISION_PROVIDER"
+          ? ({ muse: "Muse Spark", gemini: "Gemini Flash" })[optionValue] || optionValue
+          : optionValue;
         select.append(option);
       }
       const customOption = document.createElement("option");
@@ -171,6 +173,7 @@
       ["analysis", "Análise de plantas", "Limites e resolução da leitura local de PDFs."],
       ["jev", "Jev", "Classificação de candidatos e parâmetros de confiança."],
       ["muse", "Muse", "Leitura visual de imagens e sugestões de cadastro."],
+      ["gemini", "Google Gemini", "Análise multimodal de pranchas e candidatos com Gemini Flash."],
       ["auth", "Acesso e e-mail", "Segredo de autenticação e envio de e-mails para cadastro, atualização de endereço e recuperação de senha."]
     ]) {
       const group = document.createElement("section");

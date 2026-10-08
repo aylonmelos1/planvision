@@ -20,7 +20,7 @@ const MAX_STRING_LENGTH = 500;
 function sanitizeString(value: string): string {
   return (value.length > MAX_STRING_LENGTH ? `${value.slice(0, MAX_STRING_LENGTH)}…` : value)
     .replace(/\bBearer\s+[^\s"']+/gi, "Bearer <redacted>")
-    .replace(/\b(?:API[_-]?KEY|PASSWORD|SECRET|TOKEN|DATABASE_URL|REDIS_URL|MUSE_API_KEY|TYPESAFE_API_KEY)\s*[=:]\s*[^\s"']+/gi, "<redacted>")
+    .replace(/\b(?:API[_-]?KEY|PASSWORD|SECRET|TOKEN|DATABASE_URL|REDIS_URL|MUSE_API_KEY|GEMINI_API_KEY|TYPESAFE_API_KEY)\s*[=:]\s*[^\s"']+/gi, "<redacted>")
     .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, "<redacted>")
     .replace(/\b\d{3}[.\s]?\d{3}[.\s]?\d{3}[-.\s]?\d{2}\b/g, "<redacted>")
     .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "<redacted>");
@@ -246,7 +246,7 @@ function safeProgressStage(value: unknown): string {
     .replace(/(?:[A-Za-z]:\\(?:[^\\\s]+\\)*[^\\\s]*|\/(?:[^/\s]+\/)+[^/\s]*)/g, "<caminho>")
     .replace(/\b[\w.-]+\.(?:pdf|png|jpe?g|webp|dwg)\b/gi, "<arquivo>")
     .replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 220);
-  const knownPrefix = /^(Muse |Jev |Detector local |Prancha |Preparando |Comparando |Lendo |Localizando |Validando |Salvando |Gerando |Relatórios |Análise |Lote |Segunda tentativa )/i;
+  const knownPrefix = /^(Muse |Gemini |Jev |Detector local |Prancha |Preparando |Comparando |Lendo |Localizando |Validando |Salvando |Gerando |Relatórios |Análise |Lote |Segunda tentativa )/i;
   if (!stage || !knownPrefix.test(stage)) return "Análise em andamento.";
   return /[.!?]$/.test(stage) ? stage : `${stage}.`;
 }
@@ -313,7 +313,7 @@ function safePrettyContext(source: LogRecord): LogRecord {
   if (typeof source.sheetType === "string" && ["plan", "mixed", "informational", "legend", "detail", "schedule", "unknown"].includes(source.sheetType)) {
     result.sheetType = source.sheetType;
   }
-  for (const field of ["scopeApplied", "forcedByMuse", "embeddedWorker"] as const) {
+  for (const field of ["scopeApplied", "forcedByMuse", "forcedByVisionModel", "embeddedWorker"] as const) {
     if (typeof source[field] === "boolean") result[field] = source[field];
   }
   for (const field of ["code", "failureCode"] as const) {
@@ -325,17 +325,33 @@ function safePrettyContext(source: LogRecord): LogRecord {
 
 export function formatPrettyLog(event: string, source: LogRecord, level: LogLevel = "info"): PrettyLog {
   let mapped = Object.prototype.hasOwnProperty.call(prettyNarratives, event) ? prettyNarratives[event] : undefined;
-  if (!mapped && /^(jev|muse)_page_(started|completed|failed)$/.test(event)) mapped = prettyNarratives[event];
+  if (!mapped && /^(jev|muse|gemini)_page_(started|completed|failed)$/.test(event)) {
+    const compatibleEvent = event.startsWith("gemini_") ? event.replace(/^gemini_/, "muse_") : event;
+    mapped = prettyNarratives[compatibleEvent];
+    if (mapped && event.startsWith("gemini_")) {
+      const original = mapped;
+      mapped = (context) => original(context).replace(/Muse/g, "Gemini");
+    }
+  }
+  if (!mapped && event.startsWith("gemini_")) {
+    mapped = prettyNarratives[event.replace(/^gemini_/, "muse_")];
+    if (mapped) {
+      const original = mapped;
+      mapped = (context) => original(context).replace(/Muse/g, "Gemini");
+    }
+  }
   let message = mapped?.(source);
   if (!message && (event.endsWith("_failed") || level === "error")) {
-    const failure = event.startsWith("muse_") ? "Muse não concluiu uma etapa da análise"
+    const failure = event.startsWith("gemini_") ? "Gemini não concluiu uma etapa da análise"
+      : event.startsWith("muse_") ? "Muse não concluiu uma etapa da análise"
       : event.startsWith("jev_") ? "Jev não concluiu uma etapa da classificação"
         : event.startsWith("queue_") ? "Fila de processamento encontrou uma falha"
           : "Uma etapa da análise falhou";
     message = withSafeCode(failure, source.failureCode ?? source.code);
   }
   if (!message) {
-    if (event.startsWith("muse_")) message = "Muse registrou uma etapa de leitura visual.";
+    if (event.startsWith("gemini_")) message = "Gemini registrou uma etapa de leitura visual.";
+    else if (event.startsWith("muse_")) message = "Muse registrou uma etapa de leitura visual.";
     else if (event.startsWith("jev_")) message = "Jev registrou uma etapa de classificação.";
     else if (event.startsWith("queue_") || event.startsWith("analysis_worker_")) message = "Worker registrou uma etapa da fila.";
     else if (event.startsWith("pdf_")) message = "Leitura do PDF registrou uma etapa.";

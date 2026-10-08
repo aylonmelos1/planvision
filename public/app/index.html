@@ -3,14 +3,16 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <script src="/theme-init.js?v=20261007-theme2"></script>
     <meta name="theme-color" content="#102a43">
-    <link rel="icon" href="data:,">
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=20261007-brand2">
     <title>PlanVision — Quantificação PPCI</title>
-    <link rel="stylesheet" href="/styles.css?v=20261006-history-actions1">
+    <link rel="stylesheet" href="/styles.css?v=20261008-history-and-selection1">
     <link rel="stylesheet" href="/motion.css?v=20261008-progress-motion2">
     <link rel="stylesheet" href="/account-menu.css?v=20261006-account-nav2">
     <script defer src="/account-menu.js?v=20261007-session-sync2"></script>
     <script defer src="/app.js?v=20261008-progress-motion2"></script>
+    <link rel="stylesheet" href="/theme.css?v=20261007-dark2">
   </head>
   <body>
     <div class="app-shell">
@@ -258,9 +260,22 @@
     <dialog id="add-dialog" class="modal">
       <form id="add-form" method="dialog">
         <button id="close-dialog" class="modal-close" type="button" aria-label="Fechar">×</button>
-        <p class="eyebrow">ADICIONAR MANUALMENTE</p><h2>Qual item você quer marcar?</h2><p>Depois de escolher, arraste ao redor do símbolo para delimitar sua área. Um clique simples marca uma área pequena.</p>
-        <label class="field-label" for="add-item">Item da legenda</label><select id="add-item" required></select><p class="field-hint">Os itens reconhecidos aparecem primeiro. As sinalizações codificadas da planta também ficam disponíveis, mesmo quando a legenda não as informa.</p>
-        <div class="modal-actions"><button id="cancel-add" class="secondary-button" type="button">Cancelar</button><button class="primary-button" type="submit">Selecionar área <span aria-hidden="true">→</span></button></div>
+      <p class="eyebrow">ADICIONAR MANUALMENTE</p><h2>Qual item você quer marcar?</h2><p>Depois de escolher, arraste ao redor do símbolo para delimitar sua área. Um clique simples marca uma área pequena.</p>
+        <fieldset id="add-existing-item-step" class="add-existing-item-step">
+          <label class="field-label" for="add-item">Item da legenda</label>
+          <select id="add-item" required></select>
+          <p class="field-hint">Os itens reconhecidos aparecem primeiro. As sinalizações codificadas da planta também ficam disponíveis, mesmo quando a legenda não as informa.</p>
+          <button id="add-new-symbol-button" class="secondary-button add-new-symbol-button" type="button">+ Cadastrar item na biblioteca</button>
+        </fieldset>
+        <fieldset id="add-new-symbol-step" class="add-new-symbol-step" disabled hidden>
+          <p class="field-hint">Cadastre o item e depois delimite o símbolo na prancha. A área selecionada será salva como referência visual na biblioteca.</p>
+          <label for="add-new-symbol-name">Nome do item<input id="add-new-symbol-name" name="name" type="text" maxlength="160" required></label>
+          <label for="add-new-symbol-category">Categoria<input id="add-new-symbol-category" name="category" type="text" list="add-new-symbol-categories" maxlength="120" required><datalist id="add-new-symbol-categories"></datalist></label>
+          <label for="add-new-symbol-description">Significado e uso<textarea id="add-new-symbol-description" name="description" maxlength="4000" rows="3" required></textarea></label>
+          <label for="add-new-symbol-aliases">Apelidos e códigos <span>(opcional)</span><input id="add-new-symbol-aliases" name="aliases" type="text" maxlength="2000"></label>
+          <div class="add-new-symbol-row"><label for="add-new-symbol-unit">Unidade<input id="add-new-symbol-unit" name="unit" type="text" maxlength="24" value="un" required></label><label for="add-new-symbol-measurement">Tipo de medição<select id="add-new-symbol-measurement" name="measurementType"><option value="point">Ponto</option><option value="line_area">Linha ou área</option></select></label></div>
+        </fieldset>
+        <div class="modal-actions"><button id="cancel-add" class="secondary-button" type="button">Cancelar</button><button id="add-new-symbol-back" class="secondary-button" type="button" hidden>Voltar</button><button id="add-submit-button" class="primary-button" type="submit">Selecionar área <span aria-hidden="true">→</span></button></div>
       </form>
     </dialog>
     <dialog id="discard-dialog" class="modal discard-dialog">
@@ -328,5 +343,6 @@
       </form>
     </dialog>
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
-  </body>
+    <script defer src="/theme.js?v=20261007-theme2"></script>
+</body>
 </html>
