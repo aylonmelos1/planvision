@@ -213,6 +213,181 @@
   to { opacity: 1; transform: translateY(0); }
 }
 
+/* Landing motion layer: reveal, cursor depth, and slow ambient movement. */
+@media (prefers-reduced-motion: no-preference) {
+  .landing-page.lp-motion-enabled .lp-hero-enter {
+    opacity: 0;
+    animation: lp-hero-enter 560ms cubic-bezier(.2,.7,.25,1) var(--lp-enter-delay, 0ms) both;
+  }
+
+  .landing-page.lp-motion-enabled .lp-product {
+    transform: perspective(1400px) rotateX(var(--lp-tilt-x, 0deg)) rotateY(var(--lp-tilt-y, 0deg));
+    transition: transform 420ms cubic-bezier(.2,.7,.25,1);
+    will-change: transform;
+  }
+
+  .landing-page.lp-motion-enabled .lp-product.is-pointer-active { transition: none; }
+
+  .landing-page.lp-motion-enabled .lp-motion-reveal {
+    opacity: 0;
+    transform: translateY(20px);
+    transition: opacity 520ms ease-out var(--lp-reveal-delay, 0ms),
+      transform 520ms cubic-bezier(.2,.7,.25,1) var(--lp-reveal-delay, 0ms);
+    will-change: transform, opacity;
+  }
+
+  .landing-page.lp-motion-enabled .lp-motion-reveal.is-in-view {
+    opacity: 1;
+    transform: translateY(0);
+    will-change: auto;
+  }
+
+  .landing-page.lp-motion-enabled .lp-hero.is-visible .lp-plan-pin {
+    animation: lp-pin-float 5.6s ease-in-out infinite;
+  }
+  .landing-page.lp-motion-enabled .lp-hero.is-visible .lp-pin-two { animation-delay: -2.8s; }
+  .landing-page.lp-motion-enabled .lp-hero.is-visible .lp-plan-label {
+    animation: lp-label-float 7s ease-in-out -1.7s infinite;
+  }
+  .landing-page.lp-motion-enabled .lp-hero.is-visible .lp-review-card {
+    animation: lp-card-float 8s ease-in-out -3.1s infinite;
+  }
+  .landing-page.lp-motion-enabled .lp-hero.is-visible .lp-motion-chip-muse {
+    animation: lp-chip-float 6.3s ease-in-out infinite;
+  }
+  .landing-page.lp-motion-enabled .lp-hero.is-visible .lp-motion-chip-jev {
+    animation: lp-chip-float 7.1s ease-in-out -3.4s infinite;
+  }
+  .landing-page.lp-motion-enabled .lp-hero.is-visible .lp-flowline .is-current i {
+    animation: lp-current-pulse 2.4s ease-in-out infinite;
+  }
+
+  .landing-page.lp-motion-enabled .lp-evidence { transition: transform 180ms ease-out; }
+  .landing-page.lp-motion-enabled .lp-motion-reveal:not(.is-in-view) { pointer-events: none; }
+
+  @media (hover: hover) and (pointer: fine) {
+    .landing-page.lp-motion-enabled .lp-evidence:hover,
+    .landing-page.lp-motion-enabled .lp-stage-card:hover,
+    .landing-page.lp-motion-enabled .lp-context-points article:hover,
+    .landing-page.lp-motion-enabled .lp-faq-grid article:hover {
+      transform: translateY(-3px);
+    }
+  }
+
+  .landing-page.lp-motion-enabled .lp-stage-card,
+  .landing-page.lp-motion-enabled .lp-context-points article,
+  .landing-page.lp-motion-enabled .lp-faq-grid article {
+    transition: transform 180ms ease-out;
+  }
+
+  .landing-page.lp-motion-enabled .lp-evidence-visual,
+  .landing-page.lp-motion-enabled .lp-quant-preview,
+  .landing-page.lp-motion-enabled .lp-library-preview {
+    translate: 0 var(--lp-scroll-offset, 0px);
+  }
+}
+
+.lp-lazy-section { content-visibility: auto; }
+.lp-context-section { contain-intrinsic-size: auto 480px; }
+.lp-flow-section { contain-intrinsic-size: auto 720px; }
+.lp-quant-section, .lp-evidence-section { contain-intrinsic-size: auto 520px; }
+.lp-library-section { contain-intrinsic-size: auto 470px; }
+.lp-record-section { contain-intrinsic-size: auto 240px; }
+.lp-faq-section { contain-intrinsic-size: auto 420px; }
+
+.lp-agent-activity {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 9px;
+  min-height: 43px;
+  padding: 6px 13px;
+  border-bottom: 1px solid #e7edf1;
+  background: #f8fbfc;
+}
+.lp-motion-chip {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 150px;
+  padding: 8px 10px;
+  border: 1px solid #d7e7e8;
+  border-radius: 10px;
+  background: #ffffffed;
+  box-shadow: 0 9px 25px #1739541c;
+  color: #193950;
+  pointer-events: none;
+}
+.lp-motion-chip > i {
+  display: grid;
+  width: 25px;
+  height: 25px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 7px;
+  background: #e4f6f1;
+  color: #087f73;
+  font-size: 14px;
+  font-style: normal;
+}
+.lp-motion-chip-jev > i { background: #eaf0f8; color: #45688d; }
+.lp-motion-chip b, .lp-motion-chip small { display: block; white-space: nowrap; }
+.lp-motion-chip b { font-size: 8px; }
+.lp-motion-chip small { margin-top: 2px; color: #7890a0; font-size: 7px; }
+.lp-plan-pin, .lp-plan-label, .lp-motion-chip { translate: var(--lp-pointer-x, 0px) var(--lp-pointer-y, 0px); }
+
+@keyframes lp-pin-float {
+  0%, 100% { transform: translateY(0) scale(1); }
+  50% { transform: translateY(-6px) scale(1.035); }
+}
+@keyframes lp-label-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-5px); }
+}
+@keyframes lp-card-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-3px); }
+}
+@keyframes lp-chip-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-7px); }
+}
+@keyframes lp-current-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.12); }
+}
+
+:root[data-theme="dark"] .lp-motion-chip {
+  border-color: #38556a;
+  background: #142638ee;
+  color: #e6eff5;
+}
+:root[data-theme="dark"] .lp-agent-activity { border-color: var(--line); background: #102131; }
+:root[data-theme="dark"] .lp-motion-chip small { color: #a8bdca; }
+:root[data-theme="dark"] .lp-motion-chip > i { background: #173c3a; color: #72ddca; }
+:root[data-theme="dark"] .lp-motion-chip-jev > i { background: #1a3042; color: #bdd3ea; }
+
+@media (max-width: 900px) {
+  .lp-motion-chip { min-width: 138px; padding: 7px 8px; }
+}
+@media (max-width: 560px) {
+  .lp-agent-activity { justify-content: space-between; gap: 5px; min-height: 36px; padding: 5px 7px; }
+  .lp-motion-chip { min-width: 0; gap: 5px; padding: 5px 6px; border-radius: 7px; }
+  .lp-motion-chip > i { width: 20px; height: 20px; font-size: 11px; }
+  .lp-motion-chip b { font-size: 6px; }
+  .lp-motion-chip small { font-size: 5px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lp-lazy-section { content-visibility: visible; contain-intrinsic-size: auto; }
+  .lp-motion-chip, .lp-plan-pin, .lp-plan-label,
+  .lp-evidence-visual, .lp-quant-preview, .lp-library-preview { translate: none !important; }
+  .landing-page .lp-motion-reveal { opacity: 1 !important; transform: none !important; }
+  .landing-page .lp-product { transform: none !important; }
+}
+
 /* Analysis progress motion layer: accent morph between phases, self-drawing stepper, streaming log. */
 @property --progress-accent { syntax: "<color>"; inherits: true; initial-value: #087f73; }
 @property --progress-accent-soft { syntax: "<color>"; inherits: true; initial-value: #e6f6f3; }
