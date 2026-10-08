@@ -594,11 +594,13 @@
       const reportActions = `${reportLinks}<span class="history-report-note">${escapeHtml(reports.detail)}</span>`;
       const canManage = canManageHistoryEntry(analysis);
       const isEditingName = state.backgroundEditingId === analysis.id;
+      const uploaderName = analysis.uploaderDisplayName || (state.principal && analysis.ownerUserId === state.principal.id ? state.principal.displayName : "Não identificado");
       return `<article class="background-item">
         <div class="background-item-main">
           <div class="background-item-heading"><strong title="${escapeAttr(analysis.name || "Planta sem nome")}">${escapeHtml(analysis.name || "Planta sem nome")}</strong><span class="history-status-pill ${current.tone}">${escapeHtml(current.label)}</span></div>
           ${isEditingName ? `<form class="background-name-form" data-edit-analysis-name="${escapeAttr(analysis.id)}"><label for="background-name-${escapeAttr(analysis.id)}">Nome da análise<input id="background-name-${escapeAttr(analysis.id)}" name="name" value="${escapeAttr(analysis.name || "")}" maxlength="160" required></label><button class="small-button" type="submit">Salvar nome</button><button class="history-clear-button" type="button" data-cancel-analysis-name>Cancelar</button></form>` : ""}
           <p class="background-item-file" title="${escapeAttr(analysis.originalFilename || "")}">${escapeHtml(analysis.originalFilename || "Arquivo PDF")}</p>
+          <p class="background-item-created">Enviada por ${escapeHtml(uploaderName)}</p>
           <p class="background-item-created">Criada em ${escapeHtml(formatAnalysisDate(analysis.createdAt))}</p>
           <p class="background-item-detail">${escapeHtml(current.detail)}</p>
           <div class="background-report-row"><span class="history-status-pill report-${reports.tone}">${escapeHtml(reports.label)}</span>${reportActions}</div>
@@ -606,6 +608,7 @@
         </div>
         <div class="background-item-actions">
           <button class="small-button" type="button" data-open-analysis="${escapeAttr(analysis.id)}">Abrir análise</button>
+          <a class="history-file-link" href="/api/v1/analyses/${encodeURIComponent(analysis.id)}/original.pdf" download data-api-download data-download-fallback="${escapeAttr((analysis.name || "planta") + ".pdf")}">Baixar planta PDF</a>
           <a class="history-file-link" href="/api/v1/analyses/${encodeURIComponent(analysis.id)}/dossier.md" download data-api-download data-download-fallback="${escapeAttr("memorial-" + analysis.id + ".md")}">Memorial</a>
           ${canManage ? `<button class="small-button" type="button" data-edit-analysis="${escapeAttr(analysis.id)}">Editar</button>${processingStatuses.includes(analysis.status) ? "" : `<button class="history-delete-button" type="button" data-delete-analysis="${escapeAttr(analysis.id)}">Excluir</button>`}` : ""}
         </div>

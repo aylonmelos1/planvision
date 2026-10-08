@@ -1037,7 +1037,17 @@ export function createApp(dependencies: ServerDependencies): express.Express {
         }),
         dependencies.repo.countAnalyses({ ...filters, search: query.search, status: query.status })
       ]);
-      res.json({ ...page, nextCursor: page.nextCursor || null, total, limit, offset });
+      const uploaderIds = [...new Set(page.analyses.flatMap((analysis) => analysis.ownerUserId ? [analysis.ownerUserId] : []))];
+      const uploaderNames = dependencies.accessControl && typeof dependencies.accessControl.getUserDisplayNames === "function"
+        ? await dependencies.accessControl.getUserDisplayNames(uploaderIds)
+        : {};
+      const analyses = page.analyses.map((analysis) => ({
+        ...analysis,
+        uploaderDisplayName: analysis.ownerUserId
+          ? uploaderNames[analysis.ownerUserId] || (analysis.ownerUserId === actor?.id ? actor.displayName : undefined)
+          : undefined
+      }));
+      res.json({ ...page, analyses, nextCursor: page.nextCursor || null, total, limit, offset });
     } catch (error) { sendError(res, error); }
   });
 
@@ -1507,6 +1517,22 @@ export function createApp(dependencies: ServerDependencies): express.Express {
       const artifact = await dependencies.repo.getArtifact(req.params.id, kind);
       if (!artifact) throw new PlanvisionError("ARTIFACT_NOT_FOUND", "O relatório ainda não foi gerado", 404);
       res.download(dependencies.storage.safeDownloadPath(artifact.path), kind === "csv" ? "quantificacao.csv" : "relatorio.md");
+    } catch (error) { sendError(res, error); }
+  });
+
+  app.get("/api/v1/analyses/:id/original.pdf", async (req, res) => {
+    try {
+      const id = routeParam(req.params.id);
+      const analysis = await dependencies.repo.getAnalysis(id);
+      if (!analysis) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
+      const originalPath = dependencies.storage.safeDownloadPath(path.join(dependencies.storage.jobDir(id), "original.pdf"));
+      if (!await dependencies.storage.exists(originalPath)) {
+        throw new PlanvisionError("ANALYSIS_ORIGINAL_NOT_FOUND", "O PDF original não está mais disponível", 404);
+      }
+      const downloadName = path.basename(analysis.originalFilename.replace(/\\/g, "/"))
+        .replace(/[\u0000-\u001f\u007f]/g, "")
+        .trim() || "planta.pdf";
+      res.download(originalPath, downloadName);
     } catch (error) { sendError(res, error); }
   });
 
