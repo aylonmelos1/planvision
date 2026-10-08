@@ -161,6 +161,7 @@ export interface AccessControlRepository {
   approveRegistration(input: { userId: string; actorUserId: string; managerUserId?: string; grants: Array<{ permission: AccessPermission; canDelegate: boolean }> }): Promise<AccessUser>;
   rejectRegistration(userId: string, actorUserId: string): Promise<AccessUser>;
   listUsers(): Promise<Principal[]>;
+  getUserDisplayNames?(userIds: string[]): Promise<Record<string, string>>;
   setUserActive(userId: string, active: boolean, actorUserId: string): Promise<AccessUser>;
   setPermissionGrant(input: SetAccessGrantInput): Promise<void>;
   removePermissionGrant(userId: string, permission: AccessPermission, actorUserId: string): Promise<void>;

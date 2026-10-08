@@ -300,6 +300,16 @@ export class PostgresAccessControlRepository implements AccessControlRepository 
     return (users.rows as DbRow[]).map((row) => principal(row, grantsByUser.get(String(row.id)) || []));
   }
 
+  async getUserDisplayNames(userIds: string[]): Promise<Record<string, string>> {
+    const ids = [...new Set(userIds.filter((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)))];
+    if (!ids.length) return {};
+    const result = await this.pool.query(
+      "SELECT id,display_name FROM access_users WHERE id=ANY($1::uuid[])",
+      [ids]
+    );
+    return Object.fromEntries((result.rows as DbRow[]).map((row) => [String(row.id), String(row.display_name)]));
+  }
+
   async emailAvailable(emailNormalized: string, exceptUserId?: string): Promise<boolean> {
     const result = await this.pool.query(
       "SELECT 1 FROM access_users WHERE email_normalized=$1 AND ($2::uuid IS NULL OR id<>$2) LIMIT 1",

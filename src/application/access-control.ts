@@ -127,6 +127,11 @@ export class AccessControlService {
     return this.repository.managedUserIds(managerId);
   }
 
+  public async getUserDisplayNames(userIds: string[]): Promise<Record<string, string>> {
+    if (!userIds.length || !this.repository.getUserDisplayNames) return {};
+    return this.repository.getUserDisplayNames([...new Set(userIds)]);
+  }
+
   public async createUser(
     actor: Principal,
     input: { username: string; displayName: string; email: string; password: string; managerUserId?: string; permissions?: Array<{ permission: AccessPermission; canDelegate?: boolean }> }
