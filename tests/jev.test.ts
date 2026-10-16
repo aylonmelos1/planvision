@@ -1,7 +1,12 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { JevSystemOneProvider } from "../src/adapters/ai/jev";
+import sharp from "sharp";
+import { JevSystemOneProvider, jevConfigurationError } from "../src/adapters/ai/jev";
 import { buildJevCandidateState, eligibleItemsForCandidate } from "../src/adapters/ai/jev-context";
-import type { CatalogItem, HumanReviewedRejectionExample, PipelinePage, VisionTile } from "../src/domain/types";
+import type { CatalogItem, HumanReviewedRejectionExample, LegendRow, PipelinePage, VisionTile } from "../src/domain/types";
+import { runtimeSettingDefinitions, validateRuntimeSettingValue } from "../src/application/settings/runtime-settings";
 
 const items: CatalogItem[] = [
   { id: "hidrante_simples", name: "Hidrante simples", category: "Hidrantes", unit: "un", measurementType: "point", aliases: [], visualDescription: "Abrigo de hidrante com mangueira." },
@@ -58,6 +63,91 @@ const settings = {
 };
 
 describe("Jev com uma segunda avaliação limitada", () => {
+  it("prepara o envio experimental de imagens e valida a configuração booleana", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "planvision-jev-image-test-"));
+    const originalFetch = globalThis.fetch;
+    let capturedInit: RequestInit | undefined;
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      capturedInit = init;
+      return response({
+        type: "choice",
+        choice: "hidrante_simples",
+        confidence: .9,
+        probabilities: { hidrante_simples: .86, acionador_manual_alarme: .1, manual_review: .04 }
+      }) as unknown as Response;
+    });
+    try {
+      const sourcePath = path.join(directory, "candidate.png");
+      const detailPath = path.join(directory, "candidate-detail.png");
+      await sharp({ create: { width: 2_200, height: 120, channels: 3, background: "#d21f2b" } }).png().toFile(sourcePath);
+      await sharp({ create: { width: 100, height: 100, channels: 3, background: "#ffffff" } }).png().toFile(detailPath);
+      const page = samplePage();
+      page.visionTiles![0].path = sourcePath;
+      page.visionTiles![0].detailPath = detailPath;
+      page.projectLegendItems = [{ itemId: "hidrante_simples", path: detailPath, labelText: "HIDRANTE" }];
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+      const result = await new JevSystemOneProvider({ ...settings, imagesEnabled: true }).detect(page, items);
+
+      expect(result[0]?.itemId).toBe("hidrante_simples");
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const headers = new Headers(capturedInit?.headers);
+      expect(headers.get("TypeSafe-Danger-Zone-Images")).toBe("true");
+      expect(headers.get("Content-Type")).toBeNull();
+      expect(capturedInit?.body).toBeInstanceOf(FormData);
+      const form = capturedInit?.body as FormData;
+      const partNames = Array.from(form.keys());
+      expect(partNames[0]).toBe("request");
+
+      const requestPart = form.get("request") as Blob;
+      const body = JSON.parse(await requestPart.text()) as {
+        state: { schemaVersion: string; imagePayloadIncluded: boolean; candidateImages: Array<{ candidateId: string; context: string; detail?: string }> };
+        questions: Record<string, { instructions: { visualEvidence: string }; criteria: Record<string, unknown> }>;
+        assets: Record<string, { type: string; format: string; part: string }>;
+      };
+      expect(body.state).toMatchObject({ schemaVersion: "planvision.jev-state.v10", imagePayloadIncluded: true });
+      expect(body.state.candidateImages).toHaveLength(1);
+      expect(body.state.candidateImages[0].candidateId).toBe("p001-c001");
+      expect(body.state.candidateImages[0]).toHaveProperty("detail");
+      expect(body.questions.candidate_p001_c001.instructions.visualEvidence).toContain("candidateImages[0].context");
+      expect(body.questions.candidate_p001_c001.instructions.visualEvidence).toContain("candidateImages[0].detail");
+      const legendCriterion = body.questions.candidate_p001_c001.criteria.hidrante_simples as { description: string; examples: string[] };
+      expect(legendCriterion.description).toBe("Hidrante simples");
+      expect(legendCriterion.examples).toHaveLength(1);
+      expect(Object.keys(body.assets)).toHaveLength(3);
+
+      const reference = body.state.candidateImages[0].context;
+      const asset = body.assets[reference];
+      expect(asset).toMatchObject({ type: "image", format: "png" });
+      expect(partNames).toContain(asset.part);
+      const imagePart = form.get(asset.part) as Blob;
+      const dimensions = await sharp(Buffer.from(await imagePart.arrayBuffer())).metadata();
+      expect(dimensions.width).toBeLessThanOrEqual(1_568);
+      expect(dimensions.height).toBeGreaterThanOrEqual(256);
+      expect((dimensions.width || 0) * (dimensions.height || 0)).toBeGreaterThanOrEqual(78_400);
+
+      const detailReference = body.state.candidateImages[0].detail;
+      expect(detailReference).toBeTruthy();
+      const detailAsset = body.assets[detailReference as string];
+      const detailPart = form.get(detailAsset.part) as Blob;
+      const detailDimensions = await sharp(Buffer.from(await detailPart.arrayBuffer())).metadata();
+      expect(detailDimensions.width).toBeGreaterThanOrEqual(256);
+      expect(detailDimensions.height).toBeGreaterThanOrEqual(256);
+      const legendAsset = body.assets[legendCriterion.examples[0]];
+      const legendPart = form.get(legendAsset.part) as Blob;
+      const legendDimensions = await sharp(Buffer.from(await legendPart.arrayBuffer())).metadata();
+      expect(legendDimensions.width).toBeGreaterThanOrEqual(256);
+
+      expect(runtimeSettingDefinitions.find((setting) => setting.key === "JEV_IMAGES_ENABLED")).toMatchObject({ group: "jev", kind: "boolean" });
+      expect(validateRuntimeSettingValue("JEV_IMAGES_ENABLED", true)).toBe(true);
+      expect(() => validateRuntimeSettingValue("JEV_IMAGES_ENABLED", "true")).toThrow();
+      expect(jevConfigurationError({ ...settings, imagesEnabled: true, model: "jev-1.12.0" })).toContain("Jev 1.13 ou posterior");
+    } finally {
+      globalThis.fetch = originalFetch;
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("envia contraexemplos humanos só para motivos explícitos e deixa motivos ambíguos fora", async () => {
     const page = samplePage();
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => response({
@@ -435,6 +525,151 @@ describe("Jev com uma segunda avaliação limitada", () => {
         confidence: "media",
         evidence: { jevChoice: "hidrante_simples", confidenceScore: .72, jevSelectedAttempt: 1 }
       });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
+describe("Jev classificando linhas da legenda da planta", () => {
+  const legendItems: CatalogItem[] = [
+    { id: "extintor_portatil_po_abc", name: "Extintor portátil de pó ABC", category: "Extintores", unit: "un", measurementType: "point", aliases: ["extintor po abc"], origin: "it4", description: "Extintor portátil com carga de pó químico ABC." },
+    { id: "iluminacao_aclaramento", name: "Iluminação de emergência (aclaramento)", category: "Iluminação de emergência", unit: "un", measurementType: "point", aliases: ["iluminacao de emergencia"], origin: "it4" },
+    { id: "sinalizacao_s1", name: "Sinalização S1", category: "Sinalizações do projeto", unit: "un", measurementType: "point", aliases: ["S1", "sinalizacao S1"] }
+  ];
+  const rows: LegendRow[] = [
+    { legendId: "L1", text: "EXTINTOR PÓ QUÍMICO SECO 4 KG – 2A:20B:C", bbox: [0, 0, 10, 2] },
+    { legendId: "L2", text: "LUMINÁRIA DE EMERGÊNCIA", bbox: [0, 3, 10, 5], layer: "ILUM" },
+    { legendId: "L3", text: "ROTA DE FUGA", bbox: [0, 6, 10, 8] },
+    { legendId: "L4", text: "PLACA DE SINALIZAÇÃO S1", code: "S1", bbox: [0, 9, 10, 11] }
+  ];
+  const legendPage = (): PipelinePage => ({ ...samplePage(), sheetType: "plan", visionTiles: [] });
+  const choice = (selected: string, confidence: number, probabilities: Record<string, number>) => ({ type: "choice", choice: selected, confidence, probabilities });
+
+  it("envia uma pergunta choice por linha, só texto, com catálogo + manual_review e estado próprio", async () => {
+    let capturedInit: RequestInit | undefined;
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      capturedInit = init;
+      const body = JSON.parse(String(init?.body)) as { questions: Record<string, unknown> };
+      const answers = Object.fromEntries(Object.keys(body.questions).map((id) => [id, choice("manual_review", .9, { manual_review: .9 })]));
+      return { ok: true, status: 200, json: async () => ({ answers }) } as Response;
+    });
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = fetchMock as typeof fetch;
+    try {
+      const page = legendPage();
+      page.visionTiles = samplePage().visionTiles;
+      const decisions = await new JevSystemOneProvider({ ...settings, imagesEnabled: true }).classifyLegendRows(page, rows, legendItems);
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(capturedInit?.body).not.toBeInstanceOf(FormData);
+      const headers = new Headers(capturedInit?.headers);
+      expect(headers.get("Content-Type")).toBe("application/json");
+      expect(headers.get("TypeSafe-Danger-Zone-Images")).toBeNull();
+      const body = JSON.parse(String(capturedInit?.body)) as {
+        state: { schemaVersion: string; imagePayloadIncluded: boolean; page: { sheetType: string }; rows: Array<{ legendId: string; text: string; projectCodeMatch?: { itemId: string } }>; catalog: Array<{ itemId: string; description?: string }> };
+        questions: Record<string, { type: string; instructions: { legend_id: string; legendText: string }; criteria: Record<string, unknown> }>;
+        assets?: unknown;
+      };
+      expect(body.state).toMatchObject({ schemaVersion: "planvision.jev-legend-state.v1", imagePayloadIncluded: false, page: { sheetType: "plan" } });
+      expect(body.assets).toBeUndefined();
+      expect(body.state.rows.map((row) => row.legendId)).toEqual(["L1", "L2", "L3", "L4"]);
+      expect(body.state.rows[3].projectCodeMatch?.itemId).toBe("sinalizacao_s1");
+      expect(body.state.catalog.find((option) => option.itemId === "extintor_portatil_po_abc")?.description).toContain("pó químico ABC");
+      const questions = Object.values(body.questions);
+      expect(questions).toHaveLength(rows.length);
+      expect(questions.map((question) => question.instructions.legend_id)).toEqual(["L1", "L2", "L3", "L4"]);
+      for (const [index, question] of questions.entries()) {
+        expect(question.type).toBe("choice");
+        const eligible = index === 3 ? legendItems.map((item) => item.id) : legendItems.filter((item) => item.category !== "Sinalizações do projeto").map((item) => item.id);
+        expect(Object.keys(question.criteria).sort()).toEqual([...eligible, "manual_review"].sort());
+      }
+      expect(JSON.stringify(body)).not.toContain("/tmp/candidate.png");
+      expect(decisions.size).toBe(rows.length);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("aceita resposta confiante, mantém sugestão abaixo do limiar e trata manual_review sem item", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { questions: Record<string, { instructions: { legend_id: string } }> };
+      const byLegend: Record<string, unknown> = {
+        L1: choice("extintor_portatil_po_abc", .93, { extintor_portatil_po_abc: .9, iluminacao_aclaramento: .02, sinalizacao_s1: .03, manual_review: .05 }),
+        L2: choice("iluminacao_aclaramento", .9, { iluminacao_aclaramento: .6, extintor_portatil_po_abc: .1, manual_review: .3 }),
+        L3: choice("manual_review", .95, { manual_review: .95, iluminacao_aclaramento: .05 }),
+        L4: { type: "text", value: "?" }
+      };
+      const answers = Object.fromEntries(Object.entries(body.questions).map(([id, question]) => [id, byLegend[question.instructions.legend_id]]));
+      return { ok: true, status: 200, json: async () => ({ answers }) } as Response;
+    });
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = fetchMock as typeof fetch;
+    try {
+      const decisions = await new JevSystemOneProvider(settings).classifyLegendRows(legendPage(), rows, legendItems);
+      expect(decisions.get("L1")).toMatchObject({ itemId: "extintor_portatil_po_abc", autoAccepted: true, confidence: .93, probability: .9, outcome: "classified" });
+      expect(decisions.get("L1")?.alternatives.map((alternative) => alternative.itemId)).toEqual(["sinalizacao_s1", "iluminacao_aclaramento"]);
+      expect(decisions.get("L2")).toMatchObject({ itemId: "iluminacao_aclaramento", autoAccepted: false, probability: .6, outcome: "classified" });
+      expect(decisions.get("L2")?.reason).toContain("limiares");
+      expect(decisions.get("L3")).toMatchObject({ itemId: undefined, autoAccepted: false, confidence: .95, outcome: "manual_review" });
+      expect(decisions.get("L3")?.reason).toContain("manual_review");
+      expect(decisions.get("L4")).toMatchObject({ itemId: undefined, autoAccepted: false, outcome: "failed" });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("não lança em HTTP 400 e registra status e código do erro sem segredos", async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: false,
+      status: 400,
+      headers: new Headers(),
+      json: async () => ({ error: { code: "invalid_request", message: "criteria too large" } })
+    }) as unknown as Response);
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const flushTrace = vi.fn(async () => undefined);
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = fetchMock as typeof fetch;
+    try {
+      const decisions = await new JevSystemOneProvider(settings).classifyLegendRows(legendPage(), rows, legendItems, logger, flushTrace);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(decisions.size).toBe(rows.length);
+      for (const decision of decisions.values()) {
+        expect(decision).toMatchObject({ itemId: undefined, autoAccepted: false, confidence: 0, probability: 0, outcome: "failed" });
+        expect(decision.reason).toContain("HTTP 400");
+      }
+      const failure = logger.warn.mock.calls.find(([event]) => event === "jev_legend_batch_failed");
+      expect(failure?.[1]).toMatchObject({ status: 400, errorCode: "invalid_request", rows: rows.length });
+      expect(String((failure?.[1] as { message: string }).message)).toContain("HTTP 400");
+      expect(JSON.stringify(logger.warn.mock.calls)).not.toContain("test-key");
+      expect(logger.info.mock.calls.some(([event]) => event === "jev_legend_rows_classified")).toBe(true);
+      expect(flushTrace).toHaveBeenCalled();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("marca como failed resposta fora do catálogo, escolha ausente e linha sem texto", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { questions: Record<string, { instructions: { legend_id: string } }> };
+      const byLegend: Record<string, unknown> = {
+        L1: choice("item_inexistente", .9, { item_inexistente: .9 }),
+        L2: { type: "choice", confidence: .9, probabilities: { iluminacao_aclaramento: .9 } },
+        L4: choice("sinalizacao_s1", .5, { sinalizacao_s1: .5, manual_review: .5 })
+      };
+      const answers = Object.fromEntries(Object.entries(body.questions).map(([id, question]) => [id, byLegend[question.instructions.legend_id]]));
+      return { ok: true, status: 200, json: async () => ({ answers }) } as Response;
+    });
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = fetchMock as typeof fetch;
+    try {
+      const decisions = await new JevSystemOneProvider(settings).classifyLegendRows(legendPage(), [
+        rows[0], rows[1], { ...rows[2], text: "   " }, rows[3]
+      ], legendItems);
+      expect(decisions.get("L1")).toMatchObject({ itemId: undefined, outcome: "failed" });
+      expect(decisions.get("L2")).toMatchObject({ itemId: undefined, outcome: "failed" });
+      expect(decisions.get("L3")).toMatchObject({ itemId: undefined, outcome: "failed", confidence: 0, probability: 0 });
+      expect(decisions.get("L4")).toMatchObject({ itemId: "sinalizacao_s1", autoAccepted: false, outcome: "classified" });
     } finally {
       globalThis.fetch = originalFetch;
     }

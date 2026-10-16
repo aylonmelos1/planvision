@@ -49,13 +49,17 @@ export function buildAnalysisProvenance(
       timeoutMs: config.analysisTimeoutMs,
       pageSegmentation: selection.museForPageSegmentation ? "muse_content_regions"
         : selection.geminiForPageSegmentation ? "gemini_content_regions" : "local_only",
-      uncertainScopePolicy: "exclude_known_nonplan_regions_keep_unscoped_candidates_for_review"
+      uncertainScopePolicy: "exclude_known_nonplan_regions_keep_unscoped_candidates_for_review",
+      // Legend-guided vector matching (VECTOR_LEGEND_MATCH_ENABLED); recorded
+      // either way so the dossier shows which detection lanes were active.
+      vectorLegendMatch: { enabled: config.vectorLegendMatchEnabled === true }
     },
     models: {
       decisionProvider: selection.usingJev ? "jev" : selection.usingGemini ? "gemini" : selection.usingMuse ? "muse" : "baseline",
       jev: {
         enabled: jevEnabled,
         configured: Boolean(config.jev?.apiKey && config.jev?.endpoint && config.jev?.model),
+        imagesEnabled: Boolean(config.jev?.imagesEnabled),
         ...(jevEnabled && config.jev ? {
           model: config.jev.model,
           batchSize: config.jev.batchSize,

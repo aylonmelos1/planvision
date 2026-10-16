@@ -12,6 +12,31 @@ import { EmailAuthenticationService } from "../src/application/email-authenticat
 import { AccessControlRepository, Principal } from "../src/domain/access-control";
 
 describe("API HTTP", () => {
+  it("não anuncia uma sessão ativa sem AccessControl e evita o ciclo de next no login", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "planvision-auth-unconfigured-"));
+    const storage = new Storage(root); await storage.init();
+    const app = createApp({
+      repo: new MemoryRepository(catalog), storage, catalog, enqueue: async () => undefined,
+      logger: { info: () => undefined, warn: () => undefined, error: () => undefined }
+    });
+    const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => { const instance = app.listen(0, () => resolve(instance)); });
+    const address = server.address(); if (!address || typeof address === "string") throw new Error("server address unavailable");
+    const base = `http://127.0.0.1:${address.port}`;
+    try {
+      const protectedPage = await fetch(`${base}/settings.html`, { redirect: "manual" });
+      expect(protectedPage.status).toBe(302);
+      expect(protectedPage.headers.get("location")).toBe("/login?next=%2Fsettings.html");
+
+      const session = await fetch(`${base}/api/v1/auth/session/check`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: "{}"
+      });
+      expect(session.status).toBe(503);
+      expect(await session.json()).toMatchObject({ error: { code: "AUTHENTICATION_NOT_CONFIGURED" } });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
   it("separa liveness de prontidão e não expõe detalhes internos na resposta", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "planvision-readiness-"));
     const storage = new Storage(root); await storage.init();

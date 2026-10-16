@@ -50,20 +50,24 @@ describe("analysis memorial", () => {
       catalogPath: "/tmp/catalog.json", it4PdfPath: "/tmp/it4.pdf", maxUploadBytes: 1_000_000,
       maxPages: 40, analysisTimeoutMs: 120_000, previewDpi: 108, visionDpi: 180,
       pythonBinary: "python3", adminUsername: "admin", runEmbeddedWorker: false,
-      muse: { enabled: true, baseUrl: "https://private.example/secret-path", apiKey: "muse-secret", model: "muse-test" },
+      visionProvider: "muse", gemini: { model: "gemini-test", layoutRetries: 1 },
+      muse: { enabled: true, baseUrl: "https://private.example/secret-path", apiKey: "muse-secret", model: "muse-test", layoutRetries: 1 },
       jev: {
-        enabled: true, apiKey: "jev-secret", endpoint: "https://private.example/jev-secret", model: "jev-test",
+        enabled: true, imagesEnabled: true, apiKey: "jev-secret", endpoint: "https://private.example/jev-secret", model: "jev-test",
         batchSize: 8, useHumanReviewedExamples: true, autoAcceptMinConfidence: .75,
         autoAcceptMinProbability: .8, timeoutMs: 45_000
       }
     };
     const provenance = buildAnalysisProvenance(runtimeConfig, catalog, {
-      usingJev: true, usingMuse: false, museForPageSegmentation: true, museAvailableForCandidateDescription: true
+      usingJev: true, usingMuse: false, usingGemini: false,
+      museForPageSegmentation: true, geminiForPageSegmentation: false,
+      museAvailableForCandidateDescription: true, geminiAvailableForCandidateDescription: false
     }, "2026-10-05T12:00:00.000Z");
     expect(JSON.stringify(provenance)).not.toContain("muse-secret");
     expect(JSON.stringify(provenance)).not.toContain("jev-secret");
     expect(JSON.stringify(provenance)).not.toContain("secret-path");
     expect(provenance.models.decisionProvider).toBe("jev");
+    expect(provenance.models.jev.imagesEnabled).toBe(true);
 
     await repository.recordAnalysisExecutionStarted(id, provenance);
     await repository.savePipelineOutput(id, {
@@ -90,6 +94,7 @@ describe("analysis memorial", () => {
     expect(outputEvent?.payload.provenance).toMatchObject({ execution: { candidatesSentToJev: 2, jevDecisionsReturned: 2 } });
     const memorial = buildAnalysisMemorial((await repository.getAnalysis(id))!, events);
     expect(memorial).toContain("Configuração e proveniência da execução");
+    expect(memorial).toContain("Entrada de imagens configurada no Jev: ativada · recurso experimental");
     expect(memorial).toContain("Resolução configurada: prévia 108 DPI · análise visual 180 DPI");
     expect(memorial).toContain("Muse: mixed · confiança 91%");
     expect(memorial).toContain("Duração por etapa (ms): pageSegmentation=640, museVisualDescription=1200, jevClassification=3100");

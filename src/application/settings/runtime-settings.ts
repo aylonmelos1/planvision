@@ -15,8 +15,10 @@ export const runtimeSettingDefinitions: RuntimeSettingDefinition[] = [
   { key: "MAX_UPLOAD_BYTES", envName: "MAX_UPLOAD_BYTES", group: "analysis", label: "Tamanho máximo do PDF (bytes)", description: "Limite do arquivo enviado para análise.", kind: "integer", min: 1_048_576, max: 1_073_741_824, step: 1_048_576 },
   { key: "PREVIEW_DPI", envName: "PREVIEW_DPI", group: "analysis", label: "DPI da prévia", description: "Resolução usada para exibir a planta na conferência.", kind: "integer", min: 72, max: 300, step: 12 },
   { key: "VISION_DPI", envName: "VISION_DPI", group: "analysis", label: "DPI da análise", description: "Resolução usada nas etapas locais de visão e OCR.", kind: "integer", min: 72, max: 600, step: 12 },
+  { key: "VECTOR_LEGEND_MATCH_ENABLED", envName: "VECTOR_LEGEND_MATCH_ENABLED", group: "analysis", label: "Casar símbolos vetoriais com a legenda", description: "Recurso experimental e determinístico para PDFs de CAD: compara a geometria vetorial da planta com cada símbolo da legenda da própria prancha, e o Jev classifica cada linha da legenda uma única vez. Começa desativado.", kind: "boolean" },
   { key: "VISION_PROVIDER", envName: "VISION_PROVIDER", group: "analysis", label: "Provedor para análise visual", description: "Seleciona qual modelo multimodal descreve e classifica imagens. Jev continua sendo o decisor principal quando está ativo.", kind: "select", options: ["muse", "gemini"] },
   { key: "JEV_ENABLED", envName: "JEV_ENABLED", group: "jev", label: "Usar Jev nas análises", description: "Ativa o Jev como classificador principal.", kind: "boolean" },
+  { key: "JEV_IMAGES_ENABLED", envName: "JEV_IMAGES_ENABLED", group: "jev", label: "Enviar imagens dos candidatos ao Jev", description: "Inclui recortes, detalhes ampliados e referências visuais da legenda da prancha. Recurso experimental; requer Jev 1.13 ou posterior e começa desativado.", kind: "boolean" },
   { key: "TYPESAFE_API_KEY", envName: "TYPESAFE_API_KEY", group: "jev", label: "Chave da API Jev", description: "Criptografada no banco; nunca volta visível pela API.", kind: "secret" },
   { key: "JEV_MODEL", envName: "JEV_MODEL", group: "jev", label: "Modelo Jev", description: "Identificador do modelo usado nas decisões.", kind: "select", options: ["jev-latest"], allowCustom: true },
   { key: "JEV_ENDPOINT", envName: "JEV_ENDPOINT", group: "jev", label: "Endpoint Jev", description: "Endpoint HTTPS do serviço Jev.", kind: "text" },
@@ -94,8 +96,10 @@ function configValue(config: AppConfig, key: string): string | number | boolean 
     case "MAX_UPLOAD_BYTES": return config.maxUploadBytes;
     case "PREVIEW_DPI": return config.previewDpi;
     case "VISION_DPI": return config.visionDpi;
+    case "VECTOR_LEGEND_MATCH_ENABLED": return config.vectorLegendMatchEnabled;
     case "VISION_PROVIDER": return config.visionProvider;
     case "JEV_ENABLED": return config.jev?.enabled;
+    case "JEV_IMAGES_ENABLED": return config.jev?.imagesEnabled;
     case "TYPESAFE_API_KEY": return config.jev?.apiKey;
     case "JEV_MODEL": return config.jev?.model;
     case "JEV_ENDPOINT": return config.jev?.endpoint;
@@ -142,11 +146,13 @@ function withValue(config: AppConfig, key: string, value: string | number | bool
     case "MAX_UPLOAD_BYTES": next.maxUploadBytes = value as number; return next;
     case "PREVIEW_DPI": next.previewDpi = value as number; return next;
     case "VISION_DPI": next.visionDpi = value as number; return next;
+    case "VECTOR_LEGEND_MATCH_ENABLED": next.vectorLegendMatchEnabled = value as boolean; return next;
     case "VISION_PROVIDER": next.visionProvider = value as "muse" | "gemini"; return next;
   }
   if (!next.jev && key.startsWith("JEV_")) return next;
   switch (key) {
     case "JEV_ENABLED": if (next.jev) next.jev.enabled = value as boolean; break;
+    case "JEV_IMAGES_ENABLED": if (next.jev) next.jev.imagesEnabled = value as boolean; break;
     case "TYPESAFE_API_KEY": if (next.jev) next.jev.apiKey = value as string | undefined; break;
     case "JEV_MODEL": if (next.jev) next.jev.model = value as string; break;
     case "JEV_ENDPOINT": if (next.jev) next.jev.endpoint = value as string; break;

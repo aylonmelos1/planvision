@@ -19,3 +19,10 @@ __pycache__/
 .venv/
 tmp/
 real-client/
+
+# labs: saídas geradas
+labs/annotate/sessions/
+labs/vector-match/out/
+labs/group-review/data/
+labs/jev-box-pilot.html
+:memory:*

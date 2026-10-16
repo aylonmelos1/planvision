@@ -136,6 +136,7 @@ export function buildAnalysisMemorial(analysis: AnalysisRecord, events: Analysis
     `- Catálogo: ${text(catalog?.version, analysis.catalogVersion)} · ${catalogItems.length} item(ns) versionado(s)`,
     `- Decisor principal: ${text(models?.decisionProvider)}`,
     `- Jev: ${jev?.enabled === true ? `${text(jev.model)} · ${jev.configured === true ? "configurado" : "sem credencial/configuração"} · lote ${text(jev.batchSize, "n/d")}` : "desativado"}`,
+    `- Entrada de imagens configurada no Jev: ${jev?.imagesEnabled === true ? "ativada · recurso experimental" : "desativada"}`,
     `- Muse: ${muse?.enabled === true ? `${text(muse.model)} · ${muse.configured === true ? "configurado" : "sem credencial/configuração"}` : "desativado"}`,
     `- Muse em delimitação de página: ${muse?.usedForPageSegmentation === true ? "sim" : "não"}; descrição dos candidatos disponível: ${muse?.availableForCandidateDescription === true ? "sim" : "não"}`,
     `- Gemini: ${gemini?.enabled === true ? `${text(gemini.model)} · ${gemini.configured === true ? "configurado" : "sem credencial/configuração"}` : "desativado"}`,

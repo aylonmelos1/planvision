@@ -68,6 +68,10 @@
   box-shadow: var(--shadow-soft);
 }
 
+:root[data-theme="dark"] .background-card {
+  background: var(--surface);
+}
+
 :root[data-theme="dark"] :is(input, select, textarea, .form-grid input:not([type=file]),
   .form-grid select, .form-grid textarea, .setting-control input, .setting-control select,
   .account-form input, .profile-totp input, .user-tools input, .user-tools select,
