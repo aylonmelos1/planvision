@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { GoogleGenAI, ThinkingLevel, type Part } from "@google/genai";
 import { BBox, CandidateAlternative, CatalogItem, Confidence, Evidence, LayoutPageType, PageRegion, PageRegionKind, PipelinePage, VisualDescriptionProfile, VisionTile } from "../../domain/types";
+import type { CandidateDetectionMethod } from "../../domain/types";
 import type { LoggerLike } from "../../infrastructure/logger";
 import { parseVisualProfile } from "../../domain/visual-description";
 
@@ -13,10 +14,13 @@ export type VisionCandidate = {
   alternatives: CandidateAlternative[];
   bbox: BBox;
   contextBbox?: BBox;
-  source: "muse" | "gemini" | "jev";
+  source: "muse" | "gemini" | "jev" | "vector-legend";
   confidence: Confidence;
   evidence: {
-    source: "muse" | "gemini" | "jev";
+    source: "muse" | "gemini" | "jev" | "vector-legend";
+    detectionMethod?: CandidateDetectionMethod;
+    matchMethod?: Evidence["matchMethod"];
+    vectorMatch?: VisionTile["vectorMatch"];
     reason: string;
     rawScore?: number;
     /** Jev's returned choice, including `manual_review`; not a class label. */

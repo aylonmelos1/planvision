@@ -14,8 +14,8 @@ export type ReviewFeedbackAction = "accept" | "reject" | "move" | "resize" | "re
 export type ReviewFeedbackTarget = "finding" | "candidate";
 export type DiscardReasonCode = "not_security_item" | "outside_plan_area" | "duplicate" | "detection_artifact" | "wrong_class" | "uncertain" | "other";
 export type ReviewFeedbackLabel = "class_confirmed" | "class_corrected" | "false_positive" | "localization_corrected" | "manual_positive";
-export type DetectionSource = "vector" | "ocr" | "cv" | "muse" | "gemini" | "jev" | "manual";
-export type CandidateDetectionMethod = "project_code" | "safety_color" | "pdf_vector_geometry";
+export type DetectionSource = "vector" | "ocr" | "cv" | "muse" | "gemini" | "jev" | "vector-legend" | "manual";
+export type CandidateDetectionMethod = "project_code" | "safety_color" | "pdf_vector_geometry" | "vector_legend_match";
 export type MeasurementType = "point" | "line_area";
 export type CandidateStatus = "classified" | "ambiguous" | "unclassified" | "rejected";
 
@@ -53,6 +53,18 @@ export type Evidence = {
   candidateId?: string;
   candidateKind?: "point" | "line_area" | "unknown";
   detectionMethod?: CandidateDetectionMethod;
+  matchMethod?: "vector-match" | "red-text-code" | "layer-cluster";
+  vectorMatch?: { score?: number; conflict?: boolean; balloon?: string };
+  legendId?: string;
+  legendText?: string;
+  legendMatchScore?: number;
+  legendClassSource?: "jev";
+  /** Grupo de geometria idêntica (cluster vetorial) cuja classe foi decidida por um representante. */
+  clusterGroupId?: string;
+  /** Candidato representante cuja decisão foi copiada para esta ocorrência do mesmo grupo. */
+  propagatedFromCandidateId?: string;
+  /** Marca que o usuário retirou este candidato de um grupo para revisão individual. */
+  reviewGroupState?: "separated";
   candidateFamily?: "E" | "HID" | "S";
   anchorText?: string;
   nearbyCodeTexts?: string[];
@@ -234,6 +246,18 @@ export type VisionTile = {
   candidateBbox?: BBox;
   candidateKind?: "point" | "line_area" | "unknown";
   detectionMethod?: CandidateDetectionMethod;
+  /** Linha da legenda da prancha à qual o candidato vetorial foi casado. */
+  legendId?: string;
+  legendMatchScore?: number;
+  matchMethod?: "vector-match" | "red-text-code" | "layer-cluster";
+  vectorMatch?: { score?: number; conflict?: boolean; balloon?: string };
+  layer?: string;
+  /** Grupo de clusters sem legenda com geometria idêntica (ex.: "U1"), emitido pelo worker. */
+  clusterGroupId?: string;
+  /** Cluster sem legenda isolado, sem repetição na prancha. */
+  singleton?: boolean;
+  /** Descrição opcional do código vermelho (ex.: texto de tabela próxima), quando o worker a encontra. */
+  codeDescription?: string;
   candidateFamily?: "E" | "HID" | "S";
   anchorText?: string;
   nearbyCodeTexts?: string[];
@@ -255,6 +279,31 @@ export type VisionTile = {
   visualScoreType?: string;
   visualMatches?: VisualMatch[];
   visualMatchMargin?: number;
+};
+
+export type LegendRow = {
+  legendId: string;
+  text: string;
+  code?: string;
+  bbox: [number, number, number, number];
+  layer?: string;
+  /** "code" marca pseudo-linhas criadas a partir de códigos vermelhos sem linha na legenda. */
+  kind?: "symbol" | "code";
+};
+
+export type LegendRowDecision = {
+  itemId?: string;
+  confidence: number;
+  probability: number;
+  autoAccepted: boolean;
+  alternatives: { itemId: string; probability: number }[];
+  reason: string;
+  /**
+   * classified: Jev escolheu um item do catálogo (herda só se autoAccepted);
+   * manual_review: Jev respondeu validamente manual_review;
+   * failed: falha HTTP/validação, resposta inválida ou linha sem texto.
+   */
+  outcome: "classified" | "manual_review" | "failed";
 };
 
 export type ProjectLegendReference = {
@@ -373,12 +422,14 @@ export type AnalysisProvenance = {
     timeoutMs: number;
     pageSegmentation: "muse_content_regions" | "gemini_content_regions" | "local_only";
     uncertainScopePolicy: "exclude_known_nonplan_regions_keep_unscoped_candidates_for_review";
+    vectorLegendMatch?: { enabled: boolean };
   };
   models: {
     decisionProvider: "jev" | "muse" | "gemini" | "baseline";
     jev: {
       enabled: boolean;
       configured: boolean;
+      imagesEnabled?: boolean;
       model?: string;
       batchSize?: number;
       timeoutMs?: number;
@@ -426,6 +477,16 @@ export type AnalysisProvenance = {
     candidatesSentToGeminiClassification?: number;
     geminiDecisionsReturned?: number;
     candidatesSentToGeminiFallback?: number;
+    legendRowsDetected?: number;
+    legendRowsClassified?: number;
+    vectorCandidates?: number;
+    candidatesFallbackToImages?: number;
+    /** Páginas com geometria vetorial utilizável (kind "vector" ou "mixed"). */
+    vectorPages?: number;
+    /** Páginas sem geometria vetorial utilizável (kind "raster", tipicamente escaneadas). */
+    nonVectorPages?: number;
+    clusterGroups?: number;
+    propagatedCandidates?: number;
     candidatesSentToJev: number;
     jevDecisionsReturned: number;
     findingsReturned: number;
@@ -436,6 +497,7 @@ export type AnalysisProvenance = {
       localDetection?: number;
       museVisualDescription?: number;
       jevClassification?: number;
+      legendClassification?: number;
       museClassification?: number;
       legacyVisualFallback?: number;
       geminiVisualDescription?: number;
@@ -449,6 +511,7 @@ export type AnalysisProvenance = {
       legacyVisualFallback?: number;
       geminiClassification?: number;
       geminiFallback?: number;
+      legendClassification?: number;
     };
   };
 };
@@ -537,7 +600,7 @@ export type UpdateFindingInput = {
 };
 
 export type UpdateCandidateInput = {
-  action: "classify" | "reject";
+  action: "classify" | "reject" | "separate" | "move" | "resize";
   itemId?: string;
   bbox?: BBox;
   discardReasonCode?: DiscardReasonCode;
@@ -697,6 +760,10 @@ export type PipelinePage = {
   layoutPageType?: LayoutPageType;
   layoutConfidence?: number;
   scopeApplied?: boolean;
+  vectorLegend?: { rows: LegendRow[]; regions?: { legend: [number, number, number, number] | null; excluded: [number, number, number, number][] } };
+  vectorLegendAvailable?: boolean;
+  /** Tipo de conteúdo da página, emitido pelo worker com --vector-legend-match. */
+  vectorContent?: { drawings: number; textWords: number; kind: "vector" | "raster" | "mixed" };
   /** Recortes internos de alta resolução; nunca devem ser enviados pela API. */
   visionTiles?: VisionTile[];
   /** Legenda visual da própria planta; uso interno do motor multimodal. */
@@ -779,7 +846,7 @@ export interface AnalysisRepository {
   listAnalysisDossierEvents(id: string): Promise<AnalysisDossierEvent[]>;
   recordAnalysisDossierReflection(id: string, reflection: AnalysisDossierReflection, provider: string, model: string, basedOnSequenceNumber: number, expectedLatestSequenceNumber: number, actorUserId?: string): Promise<AnalysisDossierEvent>;
   getReviewSnapshot(id: string): Promise<ReviewSnapshot>;
-  recordReviewHistory(id: string, label: string, before: ReviewSnapshot, after: ReviewSnapshot, feedback?: ReviewFeedbackDraft, actorUserId?: string): Promise<void>;
+  recordReviewHistory(id: string, label: string, before: ReviewSnapshot, after: ReviewSnapshot, feedback?: ReviewFeedbackDraft | ReviewFeedbackDraft[], actorUserId?: string): Promise<void>;
   listReviewFeedback(filters?: ReviewFeedbackFilter): Promise<{ events: ReviewFeedbackEvent[]; total: number }>;
   listHumanReviewedOccurrenceExamples(query: HumanReviewedOccurrenceExampleQuery): Promise<HumanReviewedOccurrenceExample[]>;
   listHumanReviewedRejectionExamples(query: HumanReviewedRejectionExampleQuery): Promise<HumanReviewedRejectionExample[]>;
@@ -799,5 +866,5 @@ export interface ReviewTransaction {
   addFinding(input: AddFindingInput): Promise<Finding>;
   createSymbolLibraryItem(input: SymbolLibraryInput, images: SymbolImageUpload[]): Promise<SymbolLibraryRecord>;
   addSymbolToAnalysisCatalog(itemId: string): Promise<void>;
-  recordHistory(label: string, before: ReviewSnapshot, after: ReviewSnapshot, feedback?: ReviewFeedbackDraft, actorUserId?: string): Promise<void>;
+  recordHistory(label: string, before: ReviewSnapshot, after: ReviewSnapshot, feedback?: ReviewFeedbackDraft | ReviewFeedbackDraft[], actorUserId?: string): Promise<void>;
 }

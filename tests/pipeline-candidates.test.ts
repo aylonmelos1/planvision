@@ -1,6 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { applyPageLayoutScope, applyVisionToCandidates, deduplicateVisionCandidates, legacyVisualFallbackSuggestions, mergeFindings, planDetectionTargets, projectCodeFindings } from "../src/application/analysis/pipeline";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import {
+  applyLegendDecisionsToTiles,
+  applyPageLayoutScope,
+  applyVisionToCandidates,
+  buildCodePseudoRows,
+  deduplicateVisionCandidates,
+  legacyVisualFallbackSuggestions,
+  legendRowIdForTile,
+  mergeFindings,
+  planClusterRepresentatives,
+  planDetectionTargets,
+  projectCodeFindings,
+  propagateClusterDecisions
+} from "../src/application/analysis/pipeline";
 import { VisionCandidate } from "../src/adapters/ai/muse";
+import type { CatalogItem, LegendRow, LegendRowDecision, PipelinePage, VisionTile } from "../src/domain/types";
 
 const bbox = (x: number, y: number) => ({ x, y, width: .01, height: .01, coordinateSpace: "normalized" as const });
 
@@ -418,5 +434,245 @@ describe("resolução de candidatos visuais", () => {
         expect.objectContaining({ itemId: "sinalizacao_s2" })
       ])
     });
+  });
+});
+
+describe("trilha vetorial guiada pela legenda", () => {
+  it("preserva as detecções L10 distintas da fixture real", () => {
+    const fixture = JSON.parse(readFileSync(path.join(process.cwd(), "tests/fixtures/vector-legend-planta-exemplo.json"), "utf8")) as { visionTiles: VisionTile[] };
+    const tiles = fixture.visionTiles.filter((tile) => tile.legendId === "L10");
+    expect(tiles.length).toBeGreaterThanOrEqual(3);
+    const candidates: VisionCandidate[] = tiles.map((tile) => ({
+      pageNumber: 1, candidateId: tile.id, itemId: "acionador_manual", alternatives: [], bbox: tile.candidateBbox!,
+      source: "jev", confidence: "alta", evidence: { source: "jev", reason: "fixture", candidateId: tile.id, detectionMethod: tile.detectionMethod }
+    }));
+    expect(deduplicateVisionCandidates(candidates)).toHaveLength(tiles.length);
+  });
+  const legendItems: CatalogItem[] = [
+    { id: "extintor_po_abc", name: "Extintor de pó ABC", category: "Extintores", unit: "un", measurementType: "point", aliases: [] },
+    { id: "hidrante_simples", name: "Hidrante simples", category: "Hidrantes", unit: "un", measurementType: "point", aliases: [] },
+    { id: "iluminacao_aclaramento", name: "Iluminação de aclaramento", category: "Iluminação", unit: "un", measurementType: "point", aliases: [] },
+    { id: "sinalizacao_e1", name: "Sinalização E1", category: "Sinalizações do projeto", unit: "un", measurementType: "point", aliases: ["E1"] },
+    { id: "sinalizacao_s1", name: "Sinalização S1", category: "Sinalizações do projeto", unit: "un", measurementType: "point", aliases: ["S1"] }
+  ];
+  const rows: LegendRow[] = [
+    { legendId: "L1", text: "EXTINTOR PÓ ABC 4 KG", bbox: [.9, .1, .95, .11] },
+    { legendId: "L2", text: "HIDRANTE SIMPLES", bbox: [.9, .12, .95, .13] },
+    { legendId: "L3", text: "ROTA DE FUGA", bbox: [.9, .14, .95, .15] },
+    { legendId: "L4", text: "ACIONADOR MANUAL", bbox: [.9, .16, .95, .17] },
+    { legendId: "L5", text: "LUMINÁRIA DE EMERGÊNCIA", bbox: [.9, .18, .95, .19] }
+  ];
+  const vectorTile = (id: string, x: number, extra: Partial<VisionTile> = {}): VisionTile => ({
+    id,
+    path: `/tmp/${id}.png`,
+    x: x - .01,
+    y: .29,
+    width: .03,
+    height: .03,
+    candidateBbox: bbox(x, .3),
+    candidateKind: "point",
+    detectionMethod: "vector_legend_match",
+    matchMethod: "vector-match",
+    legendMatchScore: .95,
+    ...extra
+  });
+  const decision = (overrides: Partial<LegendRowDecision>): LegendRowDecision => ({
+    itemId: undefined,
+    confidence: 0,
+    probability: 0,
+    autoAccepted: false,
+    alternatives: [],
+    reason: "decisão de teste",
+    outcome: "failed",
+    ...overrides
+  });
+  const decisions = new Map<string, LegendRowDecision>([
+    ["L1", decision({ itemId: "extintor_po_abc", confidence: .93, probability: .9, autoAccepted: true, outcome: "classified", alternatives: [{ itemId: "hidrante_simples", probability: .05 }] })],
+    ["L2", decision({ itemId: "hidrante_simples", confidence: .9, probability: .88, autoAccepted: true, outcome: "classified" })],
+    ["L3", decision({ confidence: .95, outcome: "manual_review", reason: "Jev encaminhou a linha para manual_review" })],
+    ["L4", decision({ outcome: "failed", reason: "Falha ao consultar o Jev (HTTP 503)" })],
+    ["L5", decision({ itemId: "iluminacao_aclaramento", confidence: .9, probability: .6, autoAccepted: false, outcome: "classified", alternatives: [{ itemId: "extintor_po_abc", probability: .2 }] })],
+    ["code:S1", decision({ itemId: "sinalizacao_s1", confidence: .95, probability: .92, autoAccepted: true, outcome: "classified" })]
+  ]);
+  const page = { pageNumber: 1 };
+
+  it("herda a classe, sugere, manda para revisão ou devolve ao fluxo por candidato conforme o resultado da linha", () => {
+    const tiles = [
+      vectorTile("v-l1", .1, { legendId: "L1" }),
+      vectorTile("v-l1-weak", .15, { legendId: "L1", legendMatchScore: .6 }),
+      vectorTile("v-l3", .2, { legendId: "L3" }),
+      vectorTile("v-l4", .25, { legendId: "L4" }),
+      vectorTile("v-l5", .3, { legendId: "L5" }),
+      vectorTile("v-cluster", .35, { matchMethod: "layer-cluster", legendMatchScore: 0, clusterGroupId: "U1" }),
+      vectorTile("v-missing", .4, { legendId: "L9" })
+    ];
+    const result = applyLegendDecisionsToTiles(page, tiles, decisions, { catalogItems: legendItems, rows });
+
+    expect(result.remainingTiles.map((tile) => tile.id)).toEqual(["v-l4", "v-cluster", "v-missing"]);
+    const inherited = result.candidates.find((candidate) => candidate.candidateId === "v-l1");
+    expect(inherited).toMatchObject({
+      itemId: "extintor_po_abc",
+      source: "vector-legend",
+      confidence: "alta",
+      alternatives: [expect.objectContaining({ itemId: "hidrante_simples", confidence: "baixa" })],
+      evidence: {
+        source: "vector-legend",
+        detectionMethod: "vector_legend_match",
+        legendId: "L1",
+        legendText: "EXTINTOR PÓ ABC 4 KG",
+        legendMatchScore: .95,
+        legendClassSource: "jev",
+        confidenceScore: .9,
+        reason: expect.stringContaining("Classe herdada da linha da legenda")
+      }
+    });
+    // A weak geometric match keeps the class but lowers the score/band, so it is
+    // counted only after human confirmation.
+    expect(result.candidates.find((candidate) => candidate.candidateId === "v-l1-weak")).toMatchObject({
+      itemId: "extintor_po_abc",
+      confidence: "media",
+      evidence: { confidenceScore: .6 }
+    });
+    expect(result.candidates.find((candidate) => candidate.candidateId === "v-l5")).toMatchObject({
+      itemId: undefined,
+      confidence: "baixa",
+      alternatives: [expect.objectContaining({ itemId: "iluminacao_aclaramento", confidence: "media" }), expect.objectContaining({ itemId: "extintor_po_abc" })],
+      evidence: { autoApproved: false, legendId: "L5", reason: expect.stringContaining("abaixo dos limiares") }
+    });
+    expect(result.reviewCandidates).toHaveLength(1);
+    expect(result.reviewCandidates[0]).toMatchObject({
+      candidateId: "v-l3",
+      itemId: undefined,
+      alternatives: [],
+      source: "vector-legend",
+      evidence: { jevChoice: "manual_review", legendId: "L3", autoApproved: false, reason: expect.stringContaining("manual_review") }
+    });
+
+    const base: PipelinePage = { pageNumber: 1, widthPt: 100, heightPt: 100, rotation: 0, sheetType: "plan", name: "P1", text: "", excludedRegions: [], visionTiles: tiles };
+    const output = applyVisionToCandidates([base], [...result.candidates, ...result.reviewCandidates]);
+    expect(output.find((candidate) => candidate.candidateId === "v-l1")).toMatchObject({ status: "classified", selectedItemId: "extintor_po_abc" });
+    expect(output.find((candidate) => candidate.candidateId === "v-l5")).toMatchObject({ status: "ambiguous", selectedItemId: undefined });
+    expect(output.find((candidate) => candidate.candidateId === "v-l3")).toMatchObject({ status: "unclassified", evidence: { reason: expect.stringContaining("manual_review") } });
+    expect(output.find((candidate) => candidate.candidateId === "v-l4")).toMatchObject({ status: "unclassified", evidence: { legendId: "L4", detectionMethod: "vector_legend_match" } });
+    const findings = mergeFindings([], deduplicateVisionCandidates([...result.candidates]));
+    expect(findings.map((finding) => finding.evidence.candidateId).sort()).toEqual(["v-l1", "v-l1-weak"]);
+  });
+
+  it("marca como ambígua a ocorrência cujo código vermelho contradiz a classe da linha", () => {
+    const contradicted = vectorTile("v-l2-e1", .5, { legendId: "L2", anchorText: "E1", candidateFamily: "E" });
+    const agreeing = vectorTile("v-s1", .55, { matchMethod: "red-text-code", legendMatchScore: 1, anchorText: "S1" });
+    // The worker reports no link score for a code without a legend row; the
+    // pseudo-row link is exact by construction.
+    const unscored = vectorTile("v-s1-unscored", .6, { matchMethod: "red-text-code", legendMatchScore: undefined, anchorText: "S1" });
+    const weaklyLinked = vectorTile("v-l2-prefix", .65, { matchMethod: "red-text-code", legendId: "L2", legendMatchScore: .7, anchorText: "HID-19" });
+    const result = applyLegendDecisionsToTiles(page, [contradicted, agreeing, unscored, weaklyLinked], decisions, { catalogItems: legendItems, rows });
+    expect(result.candidates.find((candidate) => candidate.candidateId === "v-s1-unscored")).toMatchObject({
+      itemId: "sinalizacao_s1",
+      confidence: "alta",
+      evidence: { legendId: "code:S1", confidenceScore: .92, reason: expect.stringContaining("vínculo exato pelo código") }
+    });
+    expect(result.candidates.find((candidate) => candidate.candidateId === "v-s1-unscored")?.evidence).not.toHaveProperty("legendMatchScore");
+    expect(result.candidates.find((candidate) => candidate.candidateId === "v-l2-prefix")).toMatchObject({
+      itemId: "hidrante_simples",
+      confidence: "media",
+      evidence: { legendId: "L2", legendMatchScore: .7, confidenceScore: .7 }
+    });
+
+    expect(result.candidates.find((candidate) => candidate.candidateId === "v-l2-e1")).toMatchObject({
+      itemId: undefined,
+      alternatives: expect.arrayContaining([
+        expect.objectContaining({ itemId: "sinalizacao_e1" }),
+        expect.objectContaining({ itemId: "hidrante_simples" })
+      ]),
+      evidence: { autoApproved: false, reason: expect.stringContaining("Divergência: código vetorial E1") }
+    });
+    expect(result.candidates.find((candidate) => candidate.candidateId === "v-s1")).toMatchObject({
+      itemId: "sinalizacao_s1",
+      confidence: "alta",
+      evidence: { legendId: "code:S1", confidenceScore: .92 }
+    });
+  });
+
+  it("agrupa códigos vermelhos sem linha em uma pseudo-linha por código", () => {
+    const tiles = [
+      vectorTile("c1", .1, { matchMethod: "red-text-code", anchorText: "S1" }),
+      vectorTile("c2", .2, { matchMethod: "red-text-code", anchorText: "s 1", codeDescription: "  placa   de saída " }),
+      vectorTile("c3", .3, { matchMethod: "red-text-code", anchorText: "HID-19" }),
+      vectorTile("c4", .4, { matchMethod: "red-text-code", anchorText: "E5", legendId: "L1" }),
+      { ...vectorTile("legacy", .5, { anchorText: "S1" }), detectionMethod: "project_code" as const },
+      vectorTile("c5", .6, { matchMethod: "red-text-code", anchorText: "E9" })
+    ];
+    const pseudoRows = buildCodePseudoRows(tiles, ["code:E9"]);
+
+    expect(pseudoRows.map(({ bbox: _bbox, ...row }) => row)).toEqual([
+      { legendId: "code:S1", text: "Código de projeto S1 marcado na planta: placa de saída", code: "S1", kind: "code" },
+      { legendId: "code:HID19", text: "Código de projeto HID-19 marcado na planta", code: "HID-19", kind: "code" }
+    ]);
+    // bbox = first occurrence, as [x0, y0, x1, y1].
+    [.1, .3, .11, .31].forEach((value, index) => expect(pseudoRows[0].bbox[index]).toBeCloseTo(value));
+    [.3, .3, .31, .31].forEach((value, index) => expect(pseudoRows[1].bbox[index]).toBeCloseTo(value));
+    expect(tiles.map(legendRowIdForTile)).toEqual(["code:S1", "code:S1", "code:HID19", "L1", undefined, "code:E9"]);
+  });
+
+  it("escolhe um representante determinístico por grupo e ignora isolados", () => {
+    const groupTile = (id: string, x: number, extra: Partial<VisionTile> = {}) => vectorTile(id, x, { matchMethod: "layer-cluster", legendMatchScore: 0, clusterGroupId: "U1", ...extra });
+    const crowded = { ...groupTile("u1-a", .6), x: .6, y: .6, width: .04, height: .04, candidateBbox: bbox(.605, .605) };
+    const neighbour = vectorTile("single", .63, { matchMethod: "layer-cluster", legendMatchScore: 0, singleton: true, clusterGroupId: "S", candidateBbox: bbox(.625, .625) });
+    const tiles = [crowded, groupTile("u1-c", .2), groupTile("u1-b", .1), neighbour, groupTile("u2-a", .8, { clusterGroupId: "U2" }), groupTile("u1-l", .9, { legendId: "L1" })];
+    const plans = planClusterRepresentatives({ pageNumber: 1, visionTiles: tiles });
+
+    expect(plans).toHaveLength(1);
+    expect(plans[0].clusterGroupId).toBe("U1");
+    expect(plans[0].representative.id).toBe("u1-b");
+    expect(plans[0].members.map((tile) => tile.id)).toEqual(["u1-a", "u1-c"]);
+  });
+
+  it("propaga classe, faixa e sugestões do representante e mantém o grupo sem classe quando ele fica sem decisão", () => {
+    const members = [vectorTile("u1-a", .6, { clusterGroupId: "U1" }), vectorTile("u1-c", .7, { clusterGroupId: "U1" })];
+    const representative = vectorTile("u1-b", .5, { clusterGroupId: "U1" });
+    const groups = [{ pageNumber: 1, clusterGroupId: "U1", representative, members }];
+    const repDecision: VisionCandidate = {
+      ...candidate("u1-b", "iluminacao_aclaramento", "", .5, "Jev selecionou iluminação"),
+      source: "jev",
+      confidence: "alta",
+      alternatives: [{ itemId: "extintor_po_abc", confidence: "baixa", reason: "Jev probability 0.050" }],
+      evidence: { source: "jev", reason: "Jev selecionou iluminação", candidateId: "u1-b", tileId: "u1-b", confidenceScore: .82, jevChoice: "iluminacao_aclaramento" }
+    };
+    const classified = propagateClusterDecisions(groups, [repDecision], { source: "jev" });
+    expect(classified.reviewCandidates).toEqual([]);
+    expect(classified.candidates.map((item) => item.candidateId)).toEqual(["u1-a", "u1-c"]);
+    expect(classified.candidates[0]).toMatchObject({
+      itemId: "iluminacao_aclaramento",
+      confidence: "media",
+      source: "jev",
+      bbox: members[0].candidateBbox,
+      alternatives: [expect.objectContaining({ itemId: "extintor_po_abc" })],
+      evidence: {
+        clusterGroupId: "U1",
+        propagatedFromCandidateId: "u1-b",
+        confidenceScore: .65,
+        candidateId: "u1-a",
+        reason: expect.stringContaining("Classe propagada do representante do grupo U1 (u1-b) — 3 ocorrências semelhantes")
+      }
+    });
+
+    const ambiguousDecision: VisionCandidate = { ...repDecision, itemId: undefined, confidence: "baixa", alternatives: [{ itemId: "iluminacao_aclaramento", confidence: "media", reason: "dúvida" }, { itemId: "extintor_po_abc", confidence: "media", reason: "dúvida" }] };
+    const ambiguous = propagateClusterDecisions(groups, [ambiguousDecision], { source: "jev" });
+    expect(ambiguous.candidates.every((item) => item.itemId === undefined && item.alternatives.length === 2)).toBe(true);
+
+    const nothing = propagateClusterDecisions(groups, [], { source: "jev" });
+    expect(nothing.candidates).toEqual([]);
+    expect(nothing.reviewCandidates.map((item) => item.candidateId)).toEqual(["u1-a", "u1-c"]);
+    expect(nothing.reviewCandidates[0]).toMatchObject({ itemId: undefined, alternatives: [], evidence: { propagatedFromCandidateId: "u1-b", autoApproved: false } });
+  });
+
+  it("não rebaixa a trilha vetorial quando o modelo visual não confirmou a área útil", () => {
+    const tiles = [vectorTile("v-l1", .1, { legendId: "L1" }), { ...vectorTile("legacy", .5), detectionMethod: "pdf_vector_geometry" as const }];
+    const unresolved: PipelinePage = { pageNumber: 1, widthPt: 100, heightPt: 100, rotation: 0, sheetType: "plan", name: "P1", text: "", excludedRegions: [], scopeApplied: false, visionTiles: tiles };
+    const vector = applyLegendDecisionsToTiles(page, tiles, decisions, { catalogItems: legendItems, rows }).candidates;
+    const legacyDecision = { ...candidate("legacy", "hidrante_simples", "", .5), source: "jev" as const, confidence: "alta" as const };
+    const output = applyVisionToCandidates([unresolved], [...vector, legacyDecision]);
+    expect(output.find((item) => item.candidateId === "v-l1")).toMatchObject({ status: "classified", selectedItemId: "extintor_po_abc" });
+    expect(output.find((item) => item.candidateId === "legacy")).toMatchObject({ status: "unclassified", selectedItemId: undefined });
   });
 });

@@ -1,0 +1,455 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PlanVision - Anotação humana</title>
+<style>
+:root{--bg:#14171c;--panel:#1d222a;--line:#323a46;--fg:#e6e9ee;--mut:#98a2b3;--pend:#f5a524;--acc:#2ecc71;--rej:#e5484d;--add:#3b9eff;--exc:#9b59b6}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:13px system-ui,sans-serif;display:grid;grid-template-columns:1fr 340px;grid-template-rows:auto 1fr;height:100vh;overflow:hidden}
+header{grid-column:1/3;background:var(--panel);border-bottom:1px solid var(--line);padding:6px 10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button,select,input{font:inherit;color:var(--fg);background:#262c36;border:1px solid var(--line);border-radius:4px;padding:4px 8px}
+button{cursor:pointer}button:hover{background:#2f3743}button.on{background:#2b4a73;border-color:var(--add)}
+button:disabled{opacity:.4;cursor:default}
+#view{position:relative;overflow:hidden;background:#0b0d10;cursor:grab;touch-action:none}
+#view.mdraw,#view.mexcl{cursor:crosshair}#view.panning{cursor:grabbing}
+#stage{position:absolute;left:0;top:0;transform-origin:0 0;user-select:none}
+#stage img{display:block;width:100%;height:100%;pointer-events:none;-webkit-user-drag:none}
+.box{position:absolute;border:calc(2px / var(--z)) solid var(--pend);background:rgba(245,165,36,.10)}
+.box.accepted{border-color:var(--acc);background:rgba(46,204,113,.12)}
+.box.rejected{border-color:var(--rej);background:rgba(229,72,77,.06);border-style:dashed}
+.box.added{border-color:var(--add);background:rgba(59,158,255,.12)}
+.box.added.accepted{border-color:var(--acc)}
+.box.sel{outline:calc(2px / var(--z)) solid #fff;outline-offset:calc(1px / var(--z))}
+.box.hide-rej{display:none}
+.box .lbl{position:absolute;left:0;bottom:100%;white-space:nowrap;font-size:calc(11px / var(--z));background:rgba(0,0,0,.7);padding:0 calc(3px / var(--z));pointer-events:none}
+.excl{position:absolute;border:calc(2px / var(--z)) dotted var(--exc);background:repeating-linear-gradient(45deg,rgba(155,89,182,.18) 0 calc(6px / var(--z)),transparent calc(6px / var(--z)) calc(12px / var(--z)))}
+.h{position:absolute;width:calc(10px / var(--z));height:calc(10px / var(--z));background:#fff;border:calc(1px / var(--z)) solid #000}
+aside{background:var(--panel);border-left:1px solid var(--line);overflow:auto;padding:10px}
+aside h3{margin:12px 0 4px;font-size:12px;text-transform:uppercase;color:var(--mut);letter-spacing:.04em}
+.stat{display:flex;gap:6px;flex-wrap:wrap}.stat span{padding:2px 6px;border-radius:3px;background:#262c36}
+#list{max-height:200px;overflow:auto;border:1px solid var(--line);border-radius:4px;margin-top:4px}
+#list div{padding:3px 6px;cursor:pointer;border-bottom:1px solid #2a313c}#list div:hover,#list div.cur{background:#2b4a73}
+#counts table{width:100%;border-collapse:collapse}#counts td{padding:2px 4px;border-bottom:1px solid #2a313c}#counts td:last-child{text-align:right}
+kbd{background:#2f3743;border-radius:3px;padding:0 4px}
+#msg{color:var(--rej);white-space:pre-wrap;margin:6px 0}
+label.inl{display:inline-flex;gap:4px;align-items:center}
+.warn{color:var(--pend)}
+.mut{color:var(--mut)}
+</style>
+</head>
+<body>
+<header>
+  <input type="file" id="file" accept=".json" title="Carregar session.json (as imagens são buscadas em sessions/&lt;stem&gt;/ no servidor)">
+  <span id="title" class="mut">Nenhuma sessão carregada</span>
+  <select id="pageSel"></select>
+  <button id="tSel" class="on" title="V">Selecionar (V)</button>
+  <button id="tDraw" title="D">Nova caixa (D)</button>
+  <button id="tExcl" title="X">Região excluída (X)</button>
+  <button id="fit">Ajustar (F)</button>
+  <label class="inl"><input type="checkbox" id="showRej"> mostrar rejeitadas</label>
+  <label class="inl"><input type="checkbox" id="reviewed"> Revisei toda a área contável</label>
+  <button id="undo">Desfazer (Ctrl+Z)</button>
+</header>
+<div id="view"><div id="stage"></div></div>
+<aside>
+  <h3>Progresso (todas as páginas)</h3>
+  <div class="stat" id="prog"></div>
+  <h3>Caixa selecionada</h3>
+  <div id="selInfo" class="mut">Nenhuma.</div>
+  <div id="selCtl" hidden>
+    <div style="display:flex;gap:6px;margin:6px 0">
+      <button id="bAcc">Aceitar (A)</button><button id="bRej">Rejeitar (R)</button><button id="bDel">Excluir (Del)</button>
+    </div>
+    <button id="bSug" hidden></button>
+    <input id="q" placeholder="Buscar classe... (C)" style="width:100%;margin-top:6px" autocomplete="off">
+    <div id="list"></div>
+  </div>
+  <h3>Contagem por classe (aceitas)</h3>
+  <div id="counts"></div>
+  <h3>Referência</h3>
+  <div style="display:grid;grid-template-columns:auto 1fr;gap:4px 6px;align-items:center">
+    <span>datasetId</span><input id="datasetId">
+    <span>projectGroup</span><input id="projectGroup">
+    <span>partição</span><select id="split"><option>development</option><option>validation</option><option>independent_test</option></select>
+    <span>protocolo</span><input id="protocolVersion" value="annotation-v1">
+    <span>referencial</span><select id="frame"><option value="displayed">exibida (igual ao pipeline)</option><option value="original">original sem rotação</option></select>
+  </div>
+  <label class="inl" style="margin-top:6px"><input type="checkbox" id="adjud"> Adjudicada (conferida por pessoa responsável)</label>
+  <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">
+    <button id="exp">Exportar referência</button><button id="expM">Exportar manifesto</button><button id="expD">Salvar rascunho</button><button id="reset">Limpar autosave</button>
+  </div>
+  <div id="msg"></div>
+  <h3>Atalhos</h3>
+  <div class="mut"><kbd>A</kbd> aceitar · <kbd>R</kbd> rejeitar · <kbd>N</kbd> próxima pendente · <kbd>Ctrl+Z</kbd> desfazer · <kbd>C</kbd> classe · <kbd>Del</kbd> apagar · <kbd>V</kbd>/<kbd>D</kbd>/<kbd>X</kbd> ferramentas · <kbd>Esc</kbd> desmarcar · arrastar = mover/pan · <kbd>Ctrl</kbd>+roda = zoom · setas movem 1px (Shift = 10px)</div>
+</aside>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let S = null;            // sessão
+let st = null;           // estado mutável {boxes, excl, reviewed, meta}
+let cur = 1, sel = null, tool = "sel", undoStack = [];
+const view = {z: 1, x: 0, y: 0};
+const MIN = 0.002;
+
+/* ---------- carregamento ---------- */
+function storeKey() { return "planvision.annotate." + S.stem + "." + S.inputSha256.slice(0, 12); }
+function safe(fn) { try { return fn(); } catch (e) { return null; } }
+
+async function boot() {
+  const q = new URLSearchParams(location.search).get("session");
+  if (q) {
+    try { const r = await fetch(q); if (!r.ok) throw new Error(r.status); load(await r.json(), q.replace(/[^/]*$/, "")); }
+    catch (e) { $("title").textContent = "Falha ao carregar " + q + ": " + e.message; }
+  }
+}
+$("file").onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  const s = JSON.parse(await f.text()); load(s, s.sessionDir + "/");
+};
+
+function load(session, base) {
+  S = session; S.base = base;
+  const saved = safe(() => JSON.parse(localStorage.getItem(storeKey()) || "null"));
+  const hasDraft = S.drafts || [];
+  st = saved && saved.boxes ? saved : {
+    boxes: hasDraft.map(d => ({id: d.id, page: d.pageNumber, x: d.bbox.x, y: d.bbox.y, w: d.bbox.width, h: d.bbox.height,
+      status: "pending", itemId: "", suggestedItemId: d.suggestedItemId || "", origin: "proposal", info: d.proposal || null})),
+    excl: (S.excludedRegions || []).map(r => ({id: r.id, page: r.pageNumber, x: r.bbox.x, y: r.bbox.y, w: r.bbox.width, h: r.bbox.height})),
+    reviewed: {}, nextId: 1,
+    meta: {datasetId: S.stem, projectGroup: S.stem, split: "development", protocolVersion: "annotation-v1", frame: "displayed", adjudicated: false}
+  };
+  for (const k of ["datasetId", "projectGroup", "split", "protocolVersion"]) $(k).value = st.meta[k];
+  $("frame").value = st.meta.frame; $("adjud").checked = !!st.meta.adjudicated;
+  $("title").textContent = S.stem + " · " + S.pdf + " · sha256 " + S.inputSha256.slice(0, 10) + "… · catálogo " + S.catalog.version;
+  $("pageSel").innerHTML = S.pages.map(p => `<option value="${p.pageNumber}">Página ${p.pageNumber}</option>`).join("");
+  cur = S.pages[0].pageNumber; sel = null; undoStack = [];
+  showPage();
+}
+const pageInfo = () => S.pages.find(p => p.pageNumber === cur);
+
+function showPage() {
+  const p = pageInfo();
+  const stage = $("stage");
+  stage.style.width = p.imageWidth + "px"; stage.style.height = p.imageHeight + "px";
+  stage.innerHTML = `<img src="${S.base}${p.image}" alt="">`;
+  $("pageSel").value = cur; $("reviewed").checked = !!st.reviewed[cur];
+  fit(); render();
+}
+function fit() {
+  const p = pageInfo(), r = $("view").getBoundingClientRect();
+  view.z = Math.min(r.width / p.imageWidth, r.height / p.imageHeight);
+  view.x = (r.width - p.imageWidth * view.z) / 2; view.y = (r.height - p.imageHeight * view.z) / 2;
+  applyView();
+}
+function applyView() {
+  const s = $("stage");
+  s.style.transform = `translate(${view.x}px,${view.y}px) scale(${view.z})`;
+  s.style.setProperty("--z", view.z);
+}
+
+/* ---------- estado / undo / autosave ---------- */
+function snapshot() { return JSON.stringify({boxes: st.boxes, excl: st.excl, reviewed: st.reviewed, nextId: st.nextId}); }
+function pushUndo() { undoStack.push(snapshot()); if (undoStack.length > 200) undoStack.shift(); }
+function undo() {
+  const s = undoStack.pop(); if (!s) return;
+  Object.assign(st, JSON.parse(s)); if (sel && !find(sel)) sel = null; render();
+}
+function persist() {
+  st.meta = {datasetId: $("datasetId").value, projectGroup: $("projectGroup").value, split: $("split").value,
+    protocolVersion: $("protocolVersion").value, frame: $("frame").value, adjudicated: $("adjud").checked};
+  safe(() => localStorage.setItem(storeKey(), JSON.stringify(st)));
+}
+const find = (id) => st.boxes.find(b => b.id === id) || st.excl.find(b => b.id === id);
+const itemName = (id) => { const i = S.catalog.items.find(x => x.id === id); return i ? i.name : ""; };
+
+/* ---------- render ---------- */
+function render() {
+  if (!S) return;
+  const stage = $("stage");
+  stage.querySelectorAll(".box,.excl").forEach(n => n.remove());
+  const showRej = $("showRej").checked;
+  const mk = (b, cls) => {
+    const d = document.createElement("div");
+    d.className = cls; d.dataset.id = b.id;
+    d.style.left = b.x * 100 + "%"; d.style.top = b.y * 100 + "%"; d.style.width = b.w * 100 + "%"; d.style.height = b.h * 100 + "%";
+    return d;
+  };
+  for (const b of st.excl.filter(b => b.page === cur)) {
+    const d = mk(b, "excl" + (sel === b.id ? " sel" : "")); stage.appendChild(d);
+    if (sel === b.id) handles(d);
+  }
+  for (const b of st.boxes.filter(b => b.page === cur)) {
+    if (b.status === "rejected" && !showRej && sel !== b.id) continue;
+    const d = mk(b, "box " + b.status + (b.origin === "added" ? " added" : "") + (sel === b.id ? " sel" : ""));
+    const l = document.createElement("span"); l.className = "lbl";
+    l.textContent = (b.itemId ? itemName(b.itemId) : b.info && b.info.code ? "[" + b.info.code + "]" : "sem classe");
+    d.appendChild(l); stage.appendChild(d);
+    if (sel === b.id) handles(d);
+  }
+  stats(); sidebar(); persist();
+}
+function handles(d) {
+  for (const k of ["nw", "n", "ne", "e", "se", "s", "sw", "w"]) {
+    const h = document.createElement("div"); h.className = "h"; h.dataset.h = k;
+    h.style.left = k.includes("w") ? "0" : k.includes("e") ? "100%" : "50%";
+    h.style.top = k.includes("n") ? "0" : k.includes("s") ? "100%" : "50%";
+    h.style.transform = "translate(-50%,-50%)"; h.style.cursor = k + "-resize"; d.appendChild(h);
+  }
+}
+function stats() {
+  const c = {pending: 0, accepted: 0, rejected: 0, added: 0};
+  for (const b of st.boxes) { if (b.origin === "added") c.added++; else c[b.status]++; }
+  const addedAcc = st.boxes.filter(b => b.origin === "added" && b.status === "accepted").length;
+  $("prog").innerHTML = `<span class="warn">pendentes ${c.pending}</span><span>aceitas ${c.accepted + addedAcc}</span><span>rejeitadas ${c.rejected}</span><span>adicionadas ${c.added}</span><span>exclusões ${st.excl.length}</span>`;
+  const per = {}; let noClass = 0;
+  for (const b of st.boxes) if (b.status === "accepted") { if (b.itemId) per[b.itemId] = (per[b.itemId] || 0) + 1; else noClass++; }
+  let h = "<table>" + Object.entries(per).sort((a, b) => b[1] - a[1]).map(([id, n]) => `<tr><td>${esc(itemName(id))}</td><td>${n}</td></tr>`).join("");
+  if (noClass) h += `<tr><td class="warn">sem classe</td><td class="warn">${noClass}</td></tr>`;
+  $("counts").innerHTML = h + "</table>";
+  const total = S.pages.length, rev = S.pages.filter(p => st.reviewed[p.pageNumber]).length;
+  $("counts").innerHTML += `<div class="mut" style="margin-top:4px">Páginas revisadas: ${rev}/${total}</div>`;
+}
+const esc = (s) => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+
+function sidebar() {
+  const b = sel && find(sel);
+  const isBox = b && st.boxes.includes(b);
+  $("selCtl").hidden = !b;
+  if (!b) { $("selInfo").textContent = "Nenhuma."; return; }
+  if (!isBox) { $("selInfo").textContent = "Região excluída (nada dentro dela conta)."; $("selCtl").querySelectorAll("button:not(#bDel)").forEach(x => x.hidden = true); $("q").hidden = $("list").hidden = true; return; }
+  $("selCtl").querySelectorAll("button:not(#bSug)").forEach(x => x.hidden = false); $("q").hidden = $("list").hidden = false;
+  const p = b.info ? ` · proposta ${b.info.code || ""} ${b.info.method || ""} ${b.info.score != null ? "(" + Number(b.info.score).toFixed(2) + ")" : ""}${b.info.legendText ? " · legenda: " + esc(b.info.legendText) : ""}` : " · adicionada manualmente";
+  $("selInfo").innerHTML = `<b>${esc(b.status)}</b> · classe: <b>${b.itemId ? esc(itemName(b.itemId)) : "<span class='warn'>(nenhuma)</span>"}</b><br><span class="mut">${p}</span>`;
+  const sg = $("bSug");
+  if (!b.itemId && b.suggestedItemId) { sg.hidden = false; sg.textContent = "Usar sugestão: " + itemName(b.suggestedItemId); } else sg.hidden = true;
+  fillList();
+}
+function fillList() {
+  const q = norm($("q").value), b = sel && find(sel);
+  const items = S.catalog.items.filter(i => !q || norm(i.name + " " + i.category + " " + i.id + " " + (i.aliases || []).join(" ")).includes(q)).slice(0, 80);
+  $("list").innerHTML = items.map(i => `<div data-id="${esc(i.id)}" class="${b && b.itemId === i.id ? "cur" : ""}">${esc(i.name)} <span class="mut">· ${esc(i.category)}</span></div>`).join("") || '<div class="mut">Nada encontrado.</div>';
+}
+const norm = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+$("q").oninput = fillList;
+$("list").onclick = (e) => { const d = e.target.closest("div[data-id]"); if (d) setClass(d.dataset.id); };
+$("bSug").onclick = () => { const b = find(sel); if (b) setClass(b.suggestedItemId); };
+
+/* ---------- ações ---------- */
+function setClass(id) { const b = find(sel); if (!b) return; pushUndo(); b.itemId = id; render(); }
+function setStatus(s, advance) {
+  const b = sel && find(sel); if (!b || !st.boxes.includes(b)) return;
+  pushUndo(); b.status = s; render();
+  if (advance) nextPending();
+}
+function nextPending() {
+  const pend = st.boxes.filter(b => b.status === "pending" && b.origin !== "added");
+  if (!pend.length) { sel = null; render(); return; }
+  const idx = sel ? st.boxes.findIndex(b => b.id === sel) : -1;
+  const after = pend.find(b => st.boxes.indexOf(b) > idx) || pend[0];
+  focusBox(after);
+}
+function focusBox(b) {
+  sel = b.id;
+  if (b.page !== cur) { cur = b.page; showPage(); }
+  const r = $("view").getBoundingClientRect(), p = pageInfo();
+  const z = Math.max(view.z, Math.min(r.width / (b.w * p.imageWidth * 6), r.height / (b.h * p.imageHeight * 6), 1.5));
+  view.z = Math.min(z, 4);
+  view.x = r.width / 2 - (b.x + b.w / 2) * p.imageWidth * view.z; view.y = r.height / 2 - (b.y + b.h / 2) * p.imageHeight * view.z;
+  applyView(); render();
+}
+function deleteSel() {
+  const b = sel && find(sel); if (!b) return;
+  pushUndo();
+  if (st.excl.includes(b)) st.excl = st.excl.filter(x => x !== b);
+  else if (b.origin === "added") st.boxes = st.boxes.filter(x => x !== b);
+  else b.status = "rejected";
+  sel = null; render();
+}
+$("bAcc").onclick = () => setStatus("accepted", true);
+$("bRej").onclick = () => setStatus("rejected", true);
+$("bDel").onclick = deleteSel;
+$("undo").onclick = undo;
+$("fit").onclick = fit;
+$("showRej").onchange = render;
+$("reviewed").onchange = (e) => { pushUndo(); st.reviewed[cur] = e.target.checked; render(); };
+$("pageSel").onchange = (e) => { cur = +e.target.value; sel = null; showPage(); };
+for (const id of ["datasetId", "projectGroup", "split", "protocolVersion", "frame", "adjud"]) $(id).onchange = persist;
+function setTool(t) {
+  tool = t; $("tSel").classList.toggle("on", t === "sel"); $("tDraw").classList.toggle("on", t === "draw"); $("tExcl").classList.toggle("on", t === "excl");
+  $("view").className = t === "sel" ? "" : t === "draw" ? "mdraw" : "mexcl";
+}
+$("tSel").onclick = () => setTool("sel"); $("tDraw").onclick = () => setTool("draw"); $("tExcl").onclick = () => setTool("excl");
+$("reset").onclick = () => { if (S && confirm("Apagar o autosave desta sessão e recarregar?")) { safe(() => localStorage.removeItem(storeKey())); location.reload(); } };
+
+/* ---------- mouse ---------- */
+const view$ = $("view");
+const toNorm = (ev) => {
+  const r = view$.getBoundingClientRect(), p = pageInfo();
+  return {x: ((ev.clientX - r.left - view.x) / view.z) / p.imageWidth, y: ((ev.clientY - r.top - view.y) / view.z) / p.imageHeight};
+};
+const clamp01 = (v) => Math.min(1, Math.max(0, v));
+let drag = null;
+view$.addEventListener("pointerdown", (ev) => {
+  if (!S) return;
+  view$.setPointerCapture(ev.pointerId);
+  const n = toNorm(ev), tgt = ev.target;
+  const hEl = tgt.closest && tgt.closest(".h"), boxEl = tgt.closest && tgt.closest(".box,.excl");
+  if (ev.button === 1 || ev.button === 2 || ev.shiftKey && !boxEl) { drag = {k: "pan", sx: ev.clientX, sy: ev.clientY, vx: view.x, vy: view.y}; view$.classList.add("panning"); return; }
+  if (tool === "draw" || tool === "excl") { drag = {k: "new", n0: n, n}; return; }
+  if (hEl && sel) { const b = find(sel); pushUndo(); drag = {k: "resize", h: hEl.dataset.h, b, o: {...b}, n0: n, moved: true}; return; }
+  if (boxEl) {
+    sel = boxEl.dataset.id; const b = find(sel); pushUndo();
+    drag = {k: "move", b, o: {...b}, n0: n, moved: false}; render(); return;
+  }
+  drag = {k: "pan", sx: ev.clientX, sy: ev.clientY, vx: view.x, vy: view.y, click: true}; view$.classList.add("panning");
+});
+view$.addEventListener("pointermove", (ev) => {
+  if (!drag) return;
+  if (drag.k === "pan") { view.x = drag.vx + ev.clientX - drag.sx; view.y = drag.vy + ev.clientY - drag.sy; applyView(); return; }
+  const n = toNorm(ev);
+  if (drag.k === "new") {
+    drag.n = n; let g = $("ghost");
+    if (!g) { g = document.createElement("div"); g.id = "ghost"; g.className = tool === "excl" ? "excl" : "box added"; $("stage").appendChild(g); }
+    const x = Math.min(drag.n0.x, n.x), y = Math.min(drag.n0.y, n.y);
+    Object.assign(g.style, {left: x * 100 + "%", top: y * 100 + "%", width: Math.abs(n.x - drag.n0.x) * 100 + "%", height: Math.abs(n.y - drag.n0.y) * 100 + "%"});
+    return;
+  }
+  const dx = n.x - drag.n0.x, dy = n.y - drag.n0.y, b = drag.b, o = drag.o;
+  if (drag.k === "move") {
+    drag.moved = true;
+    b.x = Math.min(1 - o.w, Math.max(0, o.x + dx)); b.y = Math.min(1 - o.h, Math.max(0, o.y + dy));
+  } else {
+    let x0 = o.x, y0 = o.y, x1 = o.x + o.w, y1 = o.y + o.h;
+    if (drag.h.includes("w")) x0 = clamp01(o.x + dx); if (drag.h.includes("e")) x1 = clamp01(o.x + o.w + dx);
+    if (drag.h.includes("n")) y0 = clamp01(o.y + dy); if (drag.h.includes("s")) y1 = clamp01(o.y + o.h + dy);
+    b.x = Math.min(x0, x1); b.y = Math.min(y0, y1); b.w = Math.abs(x1 - x0); b.h = Math.abs(y1 - y0);
+  }
+  const d = $("stage").querySelector(`[data-id="${CSS.escape(b.id)}"]`);
+  if (d) Object.assign(d.style, {left: b.x * 100 + "%", top: b.y * 100 + "%", width: b.w * 100 + "%", height: b.h * 100 + "%"});
+});
+view$.addEventListener("pointerup", (ev) => {
+  if (!drag) return;
+  const d = drag; drag = null; view$.classList.remove("panning");
+  const g = $("ghost"); if (g) g.remove();
+  if (d.k === "pan" && d.click && Math.abs(ev.clientX - d.sx) < 3 && Math.abs(ev.clientY - d.sy) < 3 && sel) { sel = null; render(); }
+  if (d.k === "new") {
+    const x = clamp01(Math.min(d.n0.x, d.n.x)), y = clamp01(Math.min(d.n0.y, d.n.y));
+    const w = clamp01(Math.max(d.n0.x, d.n.x)) - x, h = clamp01(Math.max(d.n0.y, d.n.y)) - y;
+    const p = pageInfo();
+    if (w * p.imageWidth < 6 || h * p.imageHeight < 6) return;
+    pushUndo();
+    if (tool === "excl") { const r = {id: "x" + cur + "-" + st.nextId++, page: cur, x, y, w, h}; st.excl.push(r); sel = r.id; }
+    else { const r = {id: "a" + cur + "-" + st.nextId++, page: cur, x, y, w, h, status: "accepted", itemId: "", suggestedItemId: "", origin: "added", info: null}; st.boxes.push(r); sel = r.id; setTool("sel"); }
+    render(); if (tool === "sel") $("q").focus();
+  } else if ((d.k === "move" && !d.moved) ) { undoStack.pop(); render(); }
+  else if (d.k === "move" || d.k === "resize") { if (d.b.w < 0.0005 || d.b.h < 0.0005) { Object.assign(d.b, d.o); } render(); }
+});
+view$.addEventListener("contextmenu", (e) => e.preventDefault());
+view$.addEventListener("wheel", (ev) => {
+  ev.preventDefault(); if (!S) return;
+  const r = view$.getBoundingClientRect();
+  if (ev.ctrlKey) {
+    const f = Math.exp(-ev.deltaY * 0.0015), nz = Math.min(20, Math.max(0.02, view.z * f));
+    const mx = ev.clientX - r.left, my = ev.clientY - r.top;
+    view.x = mx - (mx - view.x) * nz / view.z; view.y = my - (my - view.y) * nz / view.z; view.z = nz;
+  } else { view.x -= ev.deltaX; view.y -= ev.deltaY; }
+  applyView();
+}, {passive: false});
+window.addEventListener("resize", () => S && applyView());
+
+/* ---------- teclado ---------- */
+window.addEventListener("keydown", (ev) => {
+  const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName) && document.activeElement.type !== "checkbox";
+  if (ev.ctrlKey && ev.key.toLowerCase() === "z") { if (!typing) { ev.preventDefault(); undo(); } return; }
+  if (typing) { if (ev.key === "Escape") document.activeElement.blur(); return; }
+  if (!S || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  const k = ev.key.toLowerCase();
+  if (k === "a") setStatus("accepted", true);
+  else if (k === "r") setStatus("rejected", true);
+  else if (k === "n") nextPending();
+  else if (k === "c") { ev.preventDefault(); $("q").focus(); }
+  else if (k === "v") setTool("sel"); else if (k === "d") setTool("draw"); else if (k === "x") setTool("excl");
+  else if (k === "f") fit();
+  else if (k === "delete" || k === "backspace") deleteSel();
+  else if (k === "escape") { sel = null; setTool("sel"); render(); }
+  else if (k.startsWith("arrow") && sel) {
+    ev.preventDefault(); const b = find(sel), p = pageInfo(), s = ev.shiftKey ? 10 : 1; pushUndo();
+    if (k === "arrowleft") b.x -= s / p.imageWidth; if (k === "arrowright") b.x += s / p.imageWidth;
+    if (k === "arrowup") b.y -= s / p.imageHeight; if (k === "arrowdown") b.y += s / p.imageHeight;
+    b.x = Math.min(1 - b.w, Math.max(0, b.x)); b.y = Math.min(1 - b.h, Math.max(0, b.y)); render();
+  }
+});
+
+/* ---------- exportação ---------- */
+const r6 = (v) => Math.round(v * 1e6) / 1e6;
+function convert(b, frame, page) {
+  let x0 = b.x, y0 = b.y, x1 = b.x + b.w, y1 = b.y + b.h;
+  if (frame === "original") {
+    const [a, bb, c, d, e, f] = page.displayedToOriginal;
+    const pts = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].map(([u, v]) => [a * u + c * v + e, bb * u + d * v + f]);
+    x0 = Math.min(...pts.map(p => p[0])); x1 = Math.max(...pts.map(p => p[0]));
+    y0 = Math.min(...pts.map(p => p[1])); y1 = Math.max(...pts.map(p => p[1]));
+  }
+  x0 = Math.min(1, Math.max(0, x0)); y0 = Math.min(1, Math.max(0, y0));
+  const w = Math.min(1 - x0, x1 - x0), h = Math.min(1 - y0, y1 - y0);
+  return {x: r6(x0), y: r6(y0), width: r6(w), height: r6(h), coordinateSpace: "normalized"};
+}
+function buildReference() {
+  persist();
+  const errs = [], m = st.meta;
+  for (const k of ["datasetId", "projectGroup", "protocolVersion"]) if (!m[k].trim()) errs.push(`Campo "${k}" vazio.`);
+  if (!m.adjudicated) errs.push('Marque "Adjudicada" (o esquema v1 só aceita referência adjudicada).');
+  const unrev = S.pages.filter(p => !st.reviewed[p.pageNumber]).map(p => p.pageNumber);
+  if (unrev.length) errs.push(`Páginas sem "Revisei toda a área contável": ${unrev.join(", ")} (o esquema exige revisão de todas).`);
+  const noClass = st.boxes.filter(b => b.status === "accepted" && !b.itemId);
+  if (noClass.length) errs.push(`${noClass.length} caixa(s) aceita(s) sem classe (ex.: página ${noClass[0].page}). Escolha a classe ou rejeite.`);
+  const pend = st.boxes.filter(b => b.status === "pending");
+  if (pend.length) errs.push(`${pend.length} caixa(s) ainda pendente(s): aceite ou rejeite antes de exportar.`);
+  const valid = new Set(S.catalog.items.map(i => i.id));
+  const bad = st.boxes.filter(b => b.status === "accepted" && b.itemId && !valid.has(b.itemId));
+  if (bad.length) errs.push(`${bad.length} caixa(s) com classe fora do catálogo.`);
+  const tiny = st.boxes.filter(b => b.status === "accepted" && (b.w <= 0 || b.h <= 0));
+  if (tiny.length) errs.push("Há caixa aceita com tamanho zero.");
+  const inExcl = st.boxes.filter(b => b.status === "accepted" && st.excl.some(x => x.page === b.page && b.x + b.w / 2 >= x.x && b.x + b.w / 2 <= x.x + x.w && b.y + b.h / 2 >= x.y && b.y + b.h / 2 <= x.y + x.h));
+  if (inExcl.length) errs.push(`${inExcl.length} caixa(s) aceita(s) com o centro dentro de região excluída.`);
+  if (errs.length) return {errs};
+  const pages = S.pages.map(p => ({
+    pageNumber: p.pageNumber, reviewedAllCountableArea: true,
+    occurrences: st.boxes.filter(b => b.page === p.pageNumber && b.status === "accepted").map((b, i) => ({
+      id: `p${p.pageNumber}-o${String(i + 1).padStart(4, "0")}`, itemId: b.itemId, bbox: convert(b, m.frame, p)
+    }))
+  }));
+  return {ref: {
+    schemaVersion: "planvision.reference-set.v1", datasetId: m.datasetId.trim(), projectGroup: m.projectGroup.trim(), split: m.split,
+    inputSha256: S.inputSha256, catalogVersion: S.catalog.version, protocolVersion: m.protocolVersion.trim(), adjudicated: true,
+    annotatedAt: new Date().toISOString(), pages
+  }};
+}
+function download(name, obj) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 2)], {type: "application/json"}));
+  a.download = name; document.body.appendChild(a); a.click(); a.remove();
+}
+$("exp").onclick = () => {
+  if (!S) return;
+  const r = buildReference();
+  if (r.errs) { $("msg").textContent = "Exportação bloqueada:\n- " + r.errs.join("\n- "); return; }
+  const n = r.ref.pages.reduce((s, p) => s + p.occurrences.length, 0);
+  $("msg").style.color = "var(--acc)"; $("msg").textContent = `Referência exportada: ${n} ocorrência(s), referencial ${st.meta.frame === "original" ? "original sem rotação" : "exibido"}.`;
+  download(`${S.stem}.reference.v1.json`, r.ref);
+};
+$("expM").onclick = () => {
+  if (!S) return;
+  download(`${S.stem}.manifest.json`, {
+    schemaVersion: "planvision.evaluation-manifest.v1", iouThreshold: 0.5,
+    runs: [{runId: "SUBSTITUIR-pelo-id-da-analise", track: "baseline", referenceFile: `${S.stem}.reference.v1.json`, dossierFile: "dossiers/SUBSTITUIR.json"}]
+  });
+};
+$("expD").onclick = () => { if (S) { persist(); download(`${S.stem}.rascunho.json`, {session: S.stem, inputSha256: S.inputSha256, state: st}); } };
+$("msg").style.color = "var(--rej)";
+boot();
+</script>
+</body>
+</html>

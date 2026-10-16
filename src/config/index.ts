@@ -71,6 +71,7 @@ export type AppConfig = {
   analysisTimeoutMs: number;
   previewDpi: number;
   visionDpi: number;
+  vectorLegendMatchEnabled?: boolean;
   pythonBinary: string;
   logging?: {
     format: "json" | "pretty";
@@ -111,6 +112,7 @@ export type AppConfig = {
   };
   jev?: {
     enabled: boolean;
+    imagesEnabled: boolean;
     apiKey?: string;
     endpoint: string;
     model: string;
@@ -137,6 +139,7 @@ export const config: AppConfig = {
   analysisTimeoutMs: integer(process.env.ANALYSIS_TIMEOUT_MS, 900_000),
   previewDpi: integer(process.env.PREVIEW_DPI, 108),
   visionDpi: integer(process.env.VISION_DPI, 180),
+  vectorLegendMatchEnabled: bool(process.env.VECTOR_LEGEND_MATCH_ENABLED, false),
   pythonBinary: process.env.PYTHON_BINARY || path.resolve(process.cwd(), ".venv/bin/python"),
   logging: {
     format: logFormat(process.env.LOG_FORMAT),
@@ -181,6 +184,7 @@ export const config: AppConfig = {
   },
   jev: {
     enabled: bool(process.env.JEV_ENABLED, false),
+    imagesEnabled: bool(process.env.JEV_IMAGES_ENABLED, false),
     apiKey: typeSafeApiKey,
     endpoint: process.env.JEV_ENDPOINT || "https://api.typesafe.ai/v1/systemone",
     model: process.env.JEV_MODEL || "jev-latest",

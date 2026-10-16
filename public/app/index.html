@@ -7,12 +7,12 @@
     <meta name="theme-color" content="#102a43">
     <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=20261007-brand2">
     <title>PlanVision — Quantificação PPCI</title>
-    <link rel="stylesheet" href="/styles.css?v=20261008-selected-card1">
+    <link rel="stylesheet" href="/styles.css?v=20261016-group-review4">
     <link rel="stylesheet" href="/motion.css?v=20261008-progress-motion2">
     <link rel="stylesheet" href="/account-menu.css?v=20261006-account-nav2">
-    <script defer src="/account-menu.js?v=20261007-session-sync2"></script>
-    <script defer src="/app.js?v=20261008-progress-motion2"></script>
-    <link rel="stylesheet" href="/theme.css?v=20261007-dark2">
+    <script defer src="/account-menu.js?v=20261015-auth-next1"></script>
+    <script defer src="/app.js?v=20261016-group-review4"></script>
+    <link rel="stylesheet" href="/theme.css?v=20261015-dark3">
   </head>
   <body>
     <div class="app-shell">
@@ -221,7 +221,9 @@
               <div class="sidebar-body">
                 <p id="review-help" class="panel-help">Pendentes reúne somente ocorrências e candidatos que ainda precisam de uma decisão. Itens aceitos aparecem em Todas.</p>
                 <p id="review-breakdown" class="review-breakdown" role="status" hidden></p>
-                <div class="review-filter-row"><button id="filter-pending" class="filter-button active" type="button">Pendentes <span id="pending-count">0</span></button><button id="filter-all" class="filter-button" type="button">Todas</button></div>
+                <div id="review-mode-switch" class="review-mode-switch" hidden><button id="review-mode-groups" class="filter-button active" type="button">Conferência por grupos</button><button id="review-mode-list" class="filter-button" type="button">Lista antiga</button></div>
+                <section id="group-review" class="group-review" hidden aria-live="polite"></section>
+                <div id="review-filter-row" class="review-filter-row"><button id="filter-pending" class="filter-button active" type="button">Pendentes <span id="pending-count">0</span></button><button id="filter-all" class="filter-button" type="button">Todas</button></div>
                 <div id="finding-list" class="finding-list"></div>
                 <div id="finding-empty" class="finding-empty" hidden><span class="empty-icon">✓</span><strong>Nenhuma ocorrência pendente</strong><small>Se algo estiver faltando, use “Adicionar ocorrência” e delimite a área do símbolo na planta.</small></div>
               </div>

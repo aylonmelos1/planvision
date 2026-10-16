@@ -4,6 +4,8 @@
   const page = document.body.dataset.page;
   const query = new URLSearchParams(window.location.search);
   const challengeStorageKey = "planvision-auth-challenge";
+  const nextRedirectStorageKey = "planvision-auth-next-redirect";
+  const nextRedirectGuardMs = 30_000;
   const $ = (id) => document.getElementById(id);
 
   function safeNext(value) {
@@ -20,6 +22,40 @@
   }
 
   const next = safeNext(query.get("next"));
+  if (page === "login" && query.has("next")) {
+    query.delete("next");
+    const remainingQuery = query.toString();
+    const cleanUrl = `${window.location.pathname}${remainingQuery ? `?${remainingQuery}` : ""}${window.location.hash}`;
+    try { window.history.replaceState(window.history.state, "", cleanUrl); } catch { /* URL cleanup must not block login */ }
+  }
+
+  function clearNextRedirectAttempt() {
+    try { sessionStorage.removeItem(nextRedirectStorageKey); } catch { /* storage can be unavailable */ }
+  }
+
+  function nextRedirectAttempt() {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(nextRedirectStorageKey) || "null");
+      if (!saved || typeof saved.destination !== "string" || !Number.isFinite(saved.at)) return undefined;
+      const age = Date.now() - saved.at;
+      if (age < 0 || age > nextRedirectGuardMs) {
+        clearNextRedirectAttempt();
+        return undefined;
+      }
+      return safeNext(saved.destination);
+    } catch {
+      clearNextRedirectAttempt();
+      return undefined;
+    }
+  }
+
+  function navigateToNext(destination = next) {
+    const safeDestination = safeNext(destination);
+    try {
+      sessionStorage.setItem(nextRedirectStorageKey, JSON.stringify({ destination: safeDestination, at: Date.now() }));
+    } catch { /* the navigation can still proceed without the loop guard */ }
+    window.location.replace(safeDestination);
+  }
 
   document.querySelectorAll("[data-password-toggle]").forEach((toggle) => {
     toggle.addEventListener("click", () => {
@@ -121,6 +157,7 @@
   }
 
   async function redirectIfAlreadyAuthenticated() {
+    const previousRedirect = nextRedirectAttempt();
     try {
       const response = await fetch("/api/v1/auth/session/check", {
         method: "POST",
@@ -130,8 +167,15 @@
       });
       if (!response.ok) return false;
       const payload = await response.json().catch(() => ({}));
-      if (!payload.authenticated) return false;
-      window.location.replace(next);
+      if (!payload.authenticated) {
+        if (previousRedirect === next) clearNextRedirectAttempt();
+        return false;
+      }
+      if (previousRedirect === next) {
+        setNotice("O destino solicitado retornou ao login. Interrompi a navegação automática para evitar um ciclo; confira sua sessão e tente novamente.", "error");
+        return false;
+      }
+      navigateToNext(next);
       return true;
     } catch {
       return false;
@@ -166,7 +210,7 @@
         $("password").value = "";
         if (payload.authenticated === true) {
           sessionStorage.removeItem(challengeStorageKey);
-          window.location.replace(next);
+          navigateToNext(next);
           return;
         }
         if (payload.method !== "totp") {
@@ -304,7 +348,7 @@
         $("code").value = "";
         if (payload.authenticated !== true) throw new Error("O código foi recebido, mas a sessão não foi confirmada. Tente entrar novamente.");
         sessionStorage.removeItem(challengeStorageKey);
-        window.location.replace(verifyNext);
+        navigateToNext(verifyNext);
       } catch (error) {
         $("code").value = "";
         setError(error.message || "Não foi possível confirmar esse código.");

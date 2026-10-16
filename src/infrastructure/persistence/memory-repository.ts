@@ -540,9 +540,27 @@ export class MemoryRepository implements AnalysisRepository {
     const candidate = state.candidates.find((entry) => entry.candidateId === candidateId);
     if (!candidate) throw new PlanvisionError("CANDIDATE_NOT_FOUND", "Candidato visual não encontrado", 404);
     const linkedFinding = state.findings.find((finding) => finding.sheetId === candidate.sheetId && finding.evidence.candidateId === candidate.candidateId);
-    if (input.action === "reject") {
+    if (input.action === "move" || input.action === "resize") {
+      if (!input.bbox) throw new PlanvisionError("BBOX_REQUIRED", "Informe a área corrigida do candidato");
+      candidate.bbox = { ...input.bbox };
+      if (linkedFinding) linkedFinding.bbox = { ...input.bbox };
+    } else if (input.action === "separate") {
+      candidate.status = "unclassified";
+      candidate.selectedItemId = undefined;
+      candidate.discardReasonCode = undefined;
+      candidate.discardReasonNote = undefined;
+      candidate.evidence = { ...candidate.evidence, reviewGroupState: "separated" };
+      if (linkedFinding) {
+        linkedFinding.reviewStatus = "suggested";
+        linkedFinding.confidence = "baixa";
+        linkedFinding.discardReasonCode = undefined;
+        linkedFinding.discardReasonNote = undefined;
+      }
+    } else if (input.action === "reject") {
       candidate.status = "rejected";
       candidate.selectedItemId = undefined;
+      const { reviewGroupState: _reviewGroupState, ...evidence } = candidate.evidence;
+      candidate.evidence = evidence;
       candidate.discardReasonCode = input.discardReasonCode;
       candidate.discardReasonNote = input.discardReasonNote?.trim() || undefined;
       if (linkedFinding) {
@@ -556,6 +574,8 @@ export class MemoryRepository implements AnalysisRepository {
       const bbox = input.bbox || candidate.bbox;
       candidate.status = "classified";
       candidate.selectedItemId = input.itemId;
+      const { reviewGroupState: _reviewGroupState, ...evidence } = candidate.evidence;
+      candidate.evidence = evidence;
       candidate.discardReasonCode = undefined;
       candidate.discardReasonNote = undefined;
       candidate.bbox = { ...bbox };
@@ -629,7 +649,7 @@ export class MemoryRepository implements AnalysisRepository {
     });
   }
 
-  async recordReviewHistory(id: string, label: string, before: ReviewSnapshot, after: ReviewSnapshot, feedback?: ReviewFeedbackDraft, actorUserId?: string): Promise<void> {
+  async recordReviewHistory(id: string, label: string, before: ReviewSnapshot, after: ReviewSnapshot, feedback?: ReviewFeedbackDraft | ReviewFeedbackDraft[], actorUserId?: string): Promise<void> {
     const state = this.requireState(id);
     if (snapshotSignature(before) === snapshotSignature(after)) return;
     for (const entry of state.history) {
@@ -650,22 +670,23 @@ export class MemoryRepository implements AnalysisRepository {
       undone: false,
       discarded: false
     });
-    if (feedback) {
+    const feedbackItems = feedback ? (Array.isArray(feedback) ? feedback : [feedback]) : [];
+    for (const feedbackItem of feedbackItems) {
       for (const event of state.feedback) {
-        if (event.targetType === feedback.targetType && event.targetId === feedback.targetId && event.effective) event.effective = false;
+        if (event.targetType === feedbackItem.targetType && event.targetId === feedbackItem.targetId && event.effective) event.effective = false;
       }
       state.feedback.push({
-        ...feedback,
+        ...feedbackItem,
         id: randomUUID(),
         analysisId: id,
-        actorUserId: actorUserId ?? feedback.actorUserId,
+        actorUserId: actorUserId ?? feedbackItem.actorUserId,
         historyId,
         catalogVersion: state.record.catalogVersion,
         inputSha256: state.record.inputSha256,
         provider: state.record.provider,
-        modelChoice: feedback.features.jevChoice,
-        modelConfidence: feedback.features.modelConfidence,
-        classSupport: feedback.features.confidenceScore,
+        modelChoice: feedbackItem.features.jevChoice,
+        modelConfidence: feedbackItem.features.modelConfidence,
+        classSupport: feedbackItem.features.confidenceScore,
         effective: true,
         discarded: false,
         createdAt: now()
@@ -676,8 +697,8 @@ export class MemoryRepository implements AnalysisRepository {
       label,
       before: dossierSnapshot(before),
       after: dossierSnapshot(after),
-      feedback: feedback ? JSON.parse(JSON.stringify(feedback)) : null
-    }, actorUserId, feedback?.targetType, feedback?.targetId);
+      feedback: feedbackItems.length ? JSON.parse(JSON.stringify(feedbackItems)) : null
+    }, actorUserId, feedbackItems[0]?.targetType, feedbackItems[0]?.targetId);
     if (state.history.length > 100) state.history.splice(0, state.history.length - 100);
   }
 
@@ -817,7 +838,9 @@ export class MemoryRepository implements AnalysisRepository {
       throw new PlanvisionError("REVIEW_REQUIRED", "Ainda há ocorrências que precisam de conferência");
     }
     if (this.pendingCandidates(state) > 0) {
-      throw new PlanvisionError("CANDIDATE_REVIEW_REQUIRED", "Ainda há candidatos visuais sem classificação ou com conflito");
+      throw new PlanvisionError("CANDIDATE_REVIEW_REQUIRED", "Ainda há candidatos visuais sem classificação ou com conflito", 409, {
+        pendingCandidateIds: state.candidates.filter((candidate) => candidate.status === "unclassified" || candidate.status === "ambiguous").map((candidate) => candidate.candidateId)
+      });
     }
     for (const finding of state.findings) {
       if (finding.reviewStatus === "suggested") finding.reviewStatus = "accepted";
