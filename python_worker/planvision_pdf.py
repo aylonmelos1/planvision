@@ -19,6 +19,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import time
 import unicodedata
 import xml.etree.ElementTree as ET
 import warnings
@@ -59,6 +60,9 @@ except Exception:  # pragma: no cover - optional runtime dependency
     attach_visual_matches = None
 
 _RAPIDOCR_ENGINE: Any | None = None
+_VECTOR_LEGEND_MODULE: Any | None = None
+_VECTOR_LEGEND_IMPORT_ERROR: str | None = None
+LEGACY_DETECTION_METHODS = {"project_code", "pdf_vector_geometry", "safety_color"}
 
 
 def normalize(value: str) -> str:
@@ -1891,6 +1895,542 @@ def vector_label_findings(
     return findings
 
 
+def load_vector_legend_module() -> Any | None:
+    """Carrega ``vector_legend_match.py`` (ao lado deste arquivo) só quando a
+    trilha vetorial é pedida; sem a flag nada disso é importado."""
+    global _VECTOR_LEGEND_MODULE, _VECTOR_LEGEND_IMPORT_ERROR
+    if _VECTOR_LEGEND_MODULE is not None or _VECTOR_LEGEND_IMPORT_ERROR is not None:
+        return _VECTOR_LEGEND_MODULE
+    try:
+        import importlib.util
+        import sys
+
+        module_path = Path(__file__).resolve().with_name("vector_legend_match.py")
+        spec = importlib.util.spec_from_file_location("vector_legend_match", module_path)
+        if spec is None or spec.loader is None:
+            raise ImportError(f"{module_path} não encontrado")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules.setdefault("vector_legend_match", module)
+        spec.loader.exec_module(module)
+        _VECTOR_LEGEND_MODULE = module
+    except Exception as error:  # pragma: no cover - depende da instalação
+        _VECTOR_LEGEND_IMPORT_ERROR = str(error) or error.__class__.__name__
+    return _VECTOR_LEGEND_MODULE
+
+
+def prepare_vector_legend(pdf_page: Any | None, page_number: int, warnings: list[str]) -> tuple[Any | None, str | None]:
+    """Etapa barata da trilha vetorial: regiões, legenda e tipo de folha."""
+    module = load_vector_legend_module()
+    if module is None:
+        warnings.append(f"Trilha vetorial guiada pela legenda indisponível ({_VECTOR_LEGEND_IMPORT_ERROR}); seguindo só com as trilhas atuais")
+        return None, "module_unavailable"
+    if pdf_page is None:
+        return None, "pdf_unavailable"
+    try:
+        return module.prepare_page(pdf_page), None
+    except Exception as error:  # pragma: no cover - PDF inesperado
+        warnings.append(f"Prancha {page_number}: trilha vetorial guiada pela legenda falhou ({error})")
+        return None, "error"
+
+
+def basic_vector_content(pdf_page: Any | None) -> dict[str, Any]:
+    """Contagem mínima quando a trilha vetorial não pôde analisar a página."""
+    if pdf_page is None:
+        return {"drawings": 0, "textWords": 0, "kind": "raster"}
+    try:
+        drawings = len(pdf_page.get_drawings())
+        words = len(pdf_page.get_text("words"))
+    except Exception:
+        return {"drawings": 0, "textWords": 0, "kind": "raster"}
+    return {"drawings": drawings, "textWords": words, "kind": "vector" if drawings > 0 else "raster"}
+
+
+def vector_legend_page_fields(analysis: Any | None, reason: str | None, available: bool, pdf_page: Any | None = None) -> dict[str, Any]:
+    """Campos ``vectorContent``/``vectorLegend*`` da página (caixas normalizadas
+    na página exibida, como todas as outras caixas desta saída)."""
+    module = _VECTOR_LEGEND_MODULE
+    fields: dict[str, Any] = {
+        "vectorContent": dict(analysis.content) if analysis is not None else basic_vector_content(pdf_page),
+        "vectorLegendAvailable": bool(available),
+        "vectorLegend": {
+            "rows": module.rows_json(analysis) if analysis is not None and module is not None else [],
+            "regions": module.regions_json(analysis) if analysis is not None and module is not None else {"legend": None, "excluded": []},
+        },
+    }
+    if analysis is not None and "imageCoverage" in fields["vectorContent"]:
+        fields["vectorContent"].pop("imageCoverage")
+    if not available and reason:
+        fields["vectorLegendReason"] = reason
+    return fields
+
+
+def vector_legend_stats(analysis: Any, suppressed: int = 0, excluded_by_region: int = 0) -> dict[str, Any]:
+    module = _VECTOR_LEGEND_MODULE
+    stats: dict[str, Any] = {
+        "sheetKind": analysis.sheet_kind,
+        "sheetReason": analysis.sheet_reason,
+        "imageCoverage": analysis.content.get("imageCoverage", 0.0),
+        "regionKinds": module.region_kinds_json(analysis) if module is not None else [],
+        "safetyLayers": list(analysis.safety_layers),
+        "linetypeRows": [
+            {"legendId": row.legend_id, "text": row.text} for row in analysis.rows if row.kind == "linetype"
+        ],
+        "codeRows": [
+            {"code": row.code, "description": row.description} for row in analysis.rows if row.kind == "code"
+        ],
+        "timingsMs": dict(analysis.timings),
+    }
+    if analysis.matched:
+        stats["detections"] = module.count_by_method(analysis) if module is not None else {}
+        stats["unmatchedGroups"] = list(analysis.unmatched_groups)
+        stats["singletons"] = analysis.singletons
+        stats["legacyTilesSuppressed"] = suppressed
+        stats["legacyTilesExcludedByRegion"] = excluded_by_region
+    return stats
+
+
+def tile_box(tile: dict[str, Any]) -> tuple[float, float, float, float]:
+    box = tile.get("candidateBbox") or {"x": tile.get("x", 0.0), "y": tile.get("y", 0.0), "width": tile.get("width", 0.0), "height": tile.get("height", 0.0)}
+    x = float(box.get("x", 0.0))
+    y = float(box.get("y", 0.0))
+    return x, y, x + float(box.get("width", 0.0)), y + float(box.get("height", 0.0))
+
+
+def normalized_iou(first: tuple[float, float, float, float], second: tuple[float, float, float, float]) -> float:
+    width = max(0.0, min(first[2], second[2]) - max(first[0], second[0]))
+    height = max(0.0, min(first[3], second[3]) - max(first[1], second[1]))
+    intersection = width * height
+    union = (first[2] - first[0]) * (first[3] - first[1]) + (second[2] - second[0]) * (second[3] - second[1]) - intersection
+    return intersection / union if union > 0 else 0.0
+
+
+def vector_region_boxes(analysis: Any) -> list[tuple[float, float, float, float]]:
+    """Regiões excluídas pela trilha vetorial (legenda, detalhes, notas,
+    carimbo, tabelas, margem fora da moldura), normalizadas."""
+    regions = _VECTOR_LEGEND_MODULE.regions_json(analysis)
+    boxes = [tuple(float(value) for value in box) for box in regions["excluded"]]
+    if regions["legend"] is not None:
+        boxes.append(tuple(float(value) for value in regions["legend"]))
+    return boxes
+
+
+def point_in_boxes(x: float, y: float, boxes: list[tuple[float, float, float, float]]) -> bool:
+    return any(box[0] <= x <= box[2] and box[1] <= y <= box[3] for box in boxes)
+
+
+def exclude_legacy_in_regions(
+    tiles: list[dict[str, Any]],
+    region_boxes: list[tuple[float, float, float, float]],
+) -> tuple[list[dict[str, Any]], int]:
+    """Adendo, regra 4: com a trilha vetorial disponível, as regiões dela são
+    autoritativas. Tile das trilhas antigas com centro em legenda, detalhe,
+    notas, carimbo ou fora da moldura nunca conta e sai."""
+    kept: list[dict[str, Any]] = []
+    dropped = 0
+    for tile in tiles:
+        if tile.get("detectionMethod") not in LEGACY_DETECTION_METHODS:
+            kept.append(tile)
+            continue
+        box = tile_box(tile)
+        if point_in_boxes((box[0] + box[2]) / 2, (box[1] + box[3]) / 2, region_boxes):
+            dropped += 1
+        else:
+            kept.append(tile)
+    return kept, dropped
+
+
+def exclude_findings_in_regions(
+    findings: list[dict[str, Any]],
+    region_boxes: list[tuple[float, float, float, float]],
+) -> tuple[list[dict[str, Any]], int]:
+    """Mesma regra para os achados de base (ex.: rótulos HID) da página."""
+    kept: list[dict[str, Any]] = []
+    dropped = 0
+    for finding in findings:
+        box = finding.get("bbox") or {}
+        center_x = float(box.get("x", 0.0)) + float(box.get("width", 0.0)) / 2
+        center_y = float(box.get("y", 0.0)) + float(box.get("height", 0.0)) / 2
+        if box and point_in_boxes(center_x, center_y, region_boxes):
+            dropped += 1
+        else:
+            kept.append(finding)
+    return kept, dropped
+
+
+SAME_CODE_DISTANCE_PT = 40.0
+
+
+def suppress_legacy_overlaps(
+    tiles: list[dict[str, Any]],
+    vector_boxes: list[tuple[float, float, float, float]],
+    vector_codes: list[tuple[str, tuple[float, float, float, float]]] | None = None,
+    page_size_pt: tuple[float, float] = (1.0, 1.0),
+) -> tuple[list[dict[str, Any]], int]:
+    """Regra 2 do adendo: com a trilha vetorial ativa, um tile das trilhas
+    antigas (project_code, pdf_vector_geometry, safety_color) sai quando o
+    centro dele cai dentro de uma detecção vetorial ou o IoU é >= 0,3. Também
+    sai o tile ``project_code`` cujo código (ex.: HID-03) já está numa detecção
+    vetorial a até 40 pt: o marcador antigo do rótulo HID fica deslocado do
+    símbolo e escaparia da sobreposição, contando o mesmo hidrante duas vezes.
+    Os que não se sobrepõem ficam como rede de segurança."""
+    kept: list[dict[str, Any]] = []
+    dropped = 0
+    width_pt, height_pt = page_size_pt
+    for tile in tiles:
+        if tile.get("detectionMethod") not in LEGACY_DETECTION_METHODS:
+            kept.append(tile)
+            continue
+        box = tile_box(tile)
+        center_x = (box[0] + box[2]) / 2
+        center_y = (box[1] + box[3]) / 2
+        overlaps = any(
+            (vector[0] <= center_x <= vector[2] and vector[1] <= center_y <= vector[3])
+            or normalized_iou(box, vector) >= 0.3
+            for vector in vector_boxes
+        )
+        code = normalize(str(tile.get("anchorText") or "")) if tile.get("detectionMethod") == "project_code" else ""
+        if not overlaps and code and vector_codes:
+            overlaps = any(
+                code == vector_code
+                and max(
+                    (vector[0] - center_x) * width_pt, (center_x - vector[2]) * width_pt,
+                    (vector[1] - center_y) * height_pt, (center_y - vector[3]) * height_pt, 0.0,
+                ) <= SAME_CODE_DISTANCE_PT
+                for vector_code, vector in vector_codes
+            )
+        if overlaps:
+            dropped += 1
+        else:
+            kept.append(tile)
+    return kept, dropped
+
+
+def nearest_code_span(code: str | None, center_x: float, center_y: float, spans: list[TextSpan], scale_x: float, scale_y: float) -> TextSpan | None:
+    if not code:
+        return None
+    wanted = normalize(code)
+    best: tuple[float, TextSpan] | None = None
+    for span in spans:
+        if normalize(span.text) != wanted:
+            continue
+        distance = math.hypot((span.left + span.width / 2) * scale_x - center_x, (span.top + span.height / 2) * scale_y - center_y)
+        if distance <= 160 and (best is None or distance < best[0]):
+            best = (distance, span)
+    return best[1] if best else None
+
+
+def vector_shape_description(detection: Any, rows_by_id: dict[str, Any]) -> str:
+    row = rows_by_id.get(detection.legend_id) if detection.legend_id else None
+    row_text = f"linha {detection.legend_id} da legenda ({row.text[:80]})" if row is not None else "linha da legenda"
+    width = float(detection.bbox[2] - detection.bbox[0])
+    height = float(detection.bbox[3] - detection.bbox[1])
+    if detection.method == "vector-match":
+        mirrored = ", espelhado" if detection.mirrored else ""
+        tie = "; desempatado pelo rótulo vizinho" if detection.tie_break else ""
+        return (
+            f"símbolo vetorial casado com a {row_text}; escala {float(detection.scale or 1):.2f}, "
+            f"rotação {detection.rotation}°{mirrored}; {width:.1f} × {height:.1f} pt{tie}"
+        )
+    if detection.method == "red-text-code":
+        holder = "balão circular" if detection.balloon else "rótulo vermelho sem balão"
+        if row is not None:
+            linked = f"; ligado à {row_text}"
+        elif detection.code_description:
+            linked = f"; tabela de sinalização: {detection.code_description[:80]}"
+        else:
+            linked = "; sem linha correspondente na legenda"
+        return f"{holder} com o código {detection.code}{linked}"
+    group = f"grupo {detection.cluster_group}" if detection.cluster_group else "ocorrência isolada"
+    layer = f" na camada {detection.layer}" if detection.layer else ""
+    label = f"; rótulo vizinho {detection.code} ligado à {row_text}" if detection.code and row is not None else ""
+    return f"agrupamento vetorial sem par na legenda ({group}){layer}, {width:.1f} × {height:.1f} pt{label}"
+
+
+def make_vector_legend_tiles(
+    image: Any,
+    red_mask: Any,
+    signal_mask: Any | None,
+    destination: Path,
+    page_number: int,
+    page: dict[str, Any],
+    spans: list[TextSpan],
+    analysis: Any,
+) -> list[dict[str, Any]]:
+    """Um VisionTile completo (mesmos campos e recortes dos tiles das trilhas
+    atuais) para cada detecção da trilha vetorial guiada pela legenda."""
+    if cv2 is None or np is None or image is None or red_mask is None or not analysis.detections:
+        return []
+    module = _VECTOR_LEGEND_MODULE
+    image_height, image_width = image.shape[:2]
+    green_mask = cv2.bitwise_and(signal_mask, cv2.bitwise_not(red_mask)) if signal_mask is not None else np.zeros_like(red_mask)
+    page_width = float(page["width"])
+    page_height = float(page["height"])
+    scale_x = image_width / max(1.0, page_width)
+    scale_y = image_height / max(1.0, page_height)
+    rows_by_id = {row.legend_id: row for row in analysis.rows}
+    # legendId só aponta para linhas publicadas em vectorLegend.rows
+    published_rows = {row["legendId"] for row in module.rows_json(analysis)}
+    # Os auxiliares de texto (relações espaciais, códigos vizinhos) percorrem
+    # todas as palavras da página a cada candidato; com ~180 detecções isso
+    # dominava o tempo. Cada auxiliar descarta palavras além de ~240 px, então
+    # basta entregar só as palavras próximas (mesma ordem, mesmo resultado).
+    span_centers = np.array(
+        [((span.left + max(span.width, 1.0) / 2) * scale_x, (span.top + max(span.height, 1.0) / 2) * scale_y) for span in spans],
+        dtype=float,
+    ).reshape(-1, 2)
+    destination.mkdir(parents=True, exist_ok=True)
+    png_options = [cv2.IMWRITE_PNG_COMPRESSION, 1]
+    # A codificação PNG dominava o tempo (~180 detecções × 2 recortes); o
+    # cv2.imwrite libera o GIL, então os recortes são gravados em paralelo, em
+    # lotes pequenos para não acumular imagens grandes na memória.
+    from concurrent.futures import ThreadPoolExecutor
+
+    write_workers = max(1, min(4, os.cpu_count() or 1))
+    pending: list[tuple[dict[str, Any], Any, Any]] = []
+    tiles: list[dict[str, Any]] = []
+
+    def flush_pending() -> None:
+        if not pending:
+            return
+        with ThreadPoolExecutor(max_workers=write_workers) as executor:
+            results = list(executor.map(
+                lambda job: (
+                    cv2.imwrite(job[0]["path"], job[1], png_options),
+                    cv2.imwrite(job[0]["detailPath"], job[2], png_options),
+                ),
+                pending,
+            ))
+        for (tile, _, _), (crop_written, detail_written) in zip(pending, results):
+            if not crop_written:
+                continue
+            if not detail_written:
+                tile["detailPath"] = None
+            tiles.append(tile)
+        pending.clear()
+
+    for index, detection in enumerate(analysis.detections, start=1):
+        box = module.normalized_box(detection.bbox, analysis.page_w, analysis.page_h)
+        component_left = max(0, int(math.floor(box[0] * image_width)))
+        component_top = max(0, int(math.floor(box[1] * image_height)))
+        component_right = min(image_width, int(math.ceil(box[2] * image_width)))
+        component_bottom = min(image_height, int(math.ceil(box[3] * image_height)))
+        # linhas finas (seta de rota vertical) ainda precisam de uma caixa clicável
+        if component_right - component_left < 4:
+            middle = (component_left + component_right) // 2
+            component_left, component_right = max(0, middle - 2), min(image_width, middle + 2)
+        if component_bottom - component_top < 4:
+            middle = (component_top + component_bottom) // 2
+            component_top, component_bottom = max(0, middle - 2), min(image_height, middle + 2)
+        component_width = component_right - component_left
+        component_height = component_bottom - component_top
+        if component_width <= 0 or component_height <= 0:
+            continue
+        center_x = component_left + component_width / 2
+        center_y = component_top + component_height / 2
+        relation_distance = max(24.0, max(component_width, component_height) / 2 * 3.2)
+        reach = max(relation_distance, 180.0, ((scale_x + scale_y) / 2) * 40.0) + 40.0
+        near_mask = np.hypot(span_centers[:, 0] - center_x, span_centers[:, 1] - center_y) <= reach if len(spans) else np.zeros(0, bool)
+        near_spans = [span for span, near in zip(spans, near_mask) if near]
+        code = detection.code
+        family = code_family(code) if code else None
+        anchor = nearest_code_span(code, center_x, center_y, near_spans, scale_x, scale_y)
+        nearby_families = nearby_code_families(center_x, center_y, near_spans, scale_x, scale_y)
+        nearby_texts = nearby_code_texts(center_x, center_y, near_spans, scale_x, scale_y)
+        expansion = 2
+        target_left = max(0, component_left - expansion)
+        target_top = max(0, component_top - expansion)
+        target_right = min(image_width, component_right + expansion)
+        target_bottom = min(image_height, component_bottom + expansion)
+        target = bbox(
+            target_left / image_width,
+            target_top / image_height,
+            (target_right - target_left) / image_width,
+            (target_bottom - target_top) / image_height,
+        )
+        padding = 105 if max(component_width, component_height) <= 70 else 75
+        crop_left = max(0, component_left - padding)
+        crop_top = max(0, component_top - padding)
+        crop_right = min(image_width, component_right + padding)
+        crop_bottom = min(image_height, component_bottom + padding)
+        if crop_right <= crop_left or crop_bottom <= crop_top:
+            continue
+        tile_id = f"p{page_number:03d}-v{index:03d}"
+        tile_path = destination / f"{tile_id}.png"
+        crop = image[crop_top:crop_bottom, crop_left:crop_right].copy()
+        marker_left = max(0, component_left - crop_left - expansion)
+        marker_top = max(0, component_top - crop_top - expansion)
+        marker_right = min(crop.shape[1] - 1, component_right - crop_left + expansion)
+        marker_bottom = min(crop.shape[0] - 1, component_bottom - crop_top + expansion)
+        cv2.rectangle(crop, (marker_left, marker_top), (marker_right, marker_bottom), (255, 220, 0), 2)
+        crop, crop_scale = upscale_crop(crop)
+        detail_floor = 78 if code else 18
+        detail_limit = 112 if code else 48
+        detail_padding = max(detail_floor, min(detail_limit, 50 + int(max(component_width, component_height) * 0.65)))
+        detail_left = max(0, component_left - detail_padding)
+        detail_top = max(0, component_top - detail_padding)
+        detail_right = min(image_width, component_right + detail_padding)
+        detail_bottom = min(image_height, component_bottom + detail_padding)
+        detail_crop = image[detail_top:detail_bottom, detail_left:detail_right].copy()
+        cv2.rectangle(
+            detail_crop,
+            (max(0, component_left - detail_left - expansion), max(0, component_top - detail_top - expansion)),
+            (min(detail_crop.shape[1] - 1, component_right - detail_left + expansion), min(detail_crop.shape[0] - 1, component_bottom - detail_top + expansion)),
+            (255, 220, 0),
+            2,
+        )
+        detail_crop, detail_scale = upscale_crop(detail_crop, target_longest=720, max_scale=4.0)
+        detail_path = destination / f"{tile_id}-detail.png"
+        reference_pages: set[int] = set()
+        if "HID" in nearby_families or family == "HID":
+            reference_pages.add(5)
+        if "E" in nearby_families or family == "E":
+            reference_pages.add(4)
+        if "S" in nearby_families or family == "S":
+            reference_pages.update({7, 11, 12, 13, 14})
+        area = max(1, component_width * component_height)
+        red_fraction = float(cv2.countNonZero(red_mask[component_top:component_bottom, component_left:component_right])) / area
+        green_fraction = float(cv2.countNonZero(green_mask[component_top:component_bottom, component_left:component_right])) / area
+        color_signal = "red+green" if red_fraction > 0 and green_fraction > 0 else "red" if red_fraction > 0 else "green" if green_fraction > 0 else None
+        text_relations = nearby_text_relations(
+            center_x,
+            center_y,
+            near_spans,
+            scale_x,
+            scale_y,
+            max_distance=relation_distance,
+        )
+        expanded_shape_description = describe_expanded_geometry(red_mask, center_x, center_y, (scale_x + scale_y) / 2, near_spans, scale_x, scale_y)
+        retry_relations = retry_text_relations(
+            center_x,
+            center_y,
+            near_spans,
+            scale_x,
+            scale_y,
+            anchor,
+            max_distance=max(65.0, ((scale_x + scale_y) / 2) * 40.0),
+        )
+        legend_match_score = detection.legend_score if detection.legend_score is not None else (
+            round(float(detection.score), 3) if detection.method == "vector-match" else None
+        )
+        tile: dict[str, Any] = {
+            "id": tile_id,
+            "path": str(tile_path),
+            "x": crop_left / image_width,
+            "y": crop_top / image_height,
+            "width": (crop_right - crop_left) / image_width,
+            "height": (crop_bottom - crop_top) / image_height,
+            "referencePages": sorted(reference_pages),
+            "candidateBbox": target,
+            "candidateKind": "line_area" if code is None and max(component_width, component_height) >= 70 else "point",
+            "detectionMethod": "vector_legend_match",
+            "candidateFamily": family,
+            "anchorText": code,
+            "nearbyCodeTexts": nearby_texts,
+            "shapeDescription": vector_shape_description(detection, rows_by_id),
+            "spatialTextRelations": text_relations,
+            "expandedShapeDescription": expanded_shape_description,
+            "retrySpatialTextRelations": retry_relations,
+            "colorSignal": color_signal,
+            "redRatio": round(red_fraction, 4),
+            "greenRatio": round(green_fraction, 4),
+            "cropScale": round(crop_scale, 3),
+            "detailPath": str(detail_path),
+            "detailScale": round(detail_scale, 3),
+            "matchMethod": detection.method,
+        }
+        if detection.legend_id and detection.legend_id in published_rows:
+            tile["legendId"] = detection.legend_id
+            if legend_match_score is not None:
+                tile["legendMatchScore"] = round(min(1.0, max(0.0, float(legend_match_score))), 3)
+        if detection.code_description:
+            tile["codeDescription"] = detection.code_description
+        if detection.layer:
+            tile["layer"] = detection.layer
+        if detection.cluster_group:
+            tile["clusterGroupId"] = detection.cluster_group
+        if detection.singleton:
+            tile["singleton"] = True
+        extra: dict[str, Any] = {"score": round(float(detection.score), 3), "rotationDeg": detection.rotation}
+        if detection.method == "vector-match":
+            extra.update({
+                "mirrored": detection.mirrored,
+                "scale": round(float(detection.scale or 1.0), 3),
+                "recall": round(float(detection.recall or 0.0), 3),
+                "precision": round(float(detection.precision or 0.0), 3),
+            })
+        if detection.balloon is not None:
+            extra["balloon"] = detection.balloon
+        if detection.linked_by:
+            extra["linkedBy"] = detection.linked_by
+        if detection.suggestions:
+            extra["suggestions"] = detection.suggestions
+        if detection.tie_break:
+            extra["tieBreak"] = detection.tie_break
+        if detection.conflict:
+            extra["conflict"] = detection.conflict
+        tile["vectorMatch"] = extra
+        pending.append((tile, crop, detail_crop))
+        if len(pending) >= 16:
+            flush_pending()
+    flush_pending()
+    return tiles
+
+
+def apply_vector_legend_lane(
+    page_output: dict[str, Any],
+    vector_analysis: Any,
+    image: Any,
+    red_mask: Any,
+    signal_mask: Any,
+    vision_root: Path,
+    page: dict[str, Any],
+    spans: list[TextSpan],
+    legacy_tiles: list[dict[str, Any]],
+    pdf_page: Any | None,
+    warnings: list[str],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Casamento vetorial + tiles ``vector_legend_match`` + regra 2 do adendo.
+
+    Devolve (tiles vetoriais, tiles antigos que sobram) e atualiza os campos
+    ``vectorLegend*`` da página. Uma falha aqui nunca derruba as trilhas atuais.
+    """
+    page_number = int(page["pageNumber"])
+    try:
+        _VECTOR_LEGEND_MODULE.run_matching(vector_analysis)
+        tiles_started = time.perf_counter()
+        vector_tiles = make_vector_legend_tiles(
+            image,
+            red_mask,
+            signal_mask,
+            vision_root / "vector-legend",
+            page_number,
+            page,
+            spans,
+            vector_analysis,
+        )
+        vector_boxes = [tile_box(tile) for tile in vector_tiles]
+        vector_codes = [(normalize(str(tile["anchorText"])), tile_box(tile)) for tile in vector_tiles if tile.get("anchorText")]
+        kept, suppressed = suppress_legacy_overlaps(
+            legacy_tiles,
+            vector_boxes,
+            vector_codes,
+            (float(vector_analysis.page_w), float(vector_analysis.page_h)),
+        )
+        kept, excluded_by_region = exclude_legacy_in_regions(kept, vector_region_boxes(vector_analysis))
+        vector_analysis.timings["recortesMs"] = round((time.perf_counter() - tiles_started) * 1000, 1)
+        vector_analysis.timings["totalMs"] = round(sum(
+            value for key, value in vector_analysis.timings.items() if key != "totalMs"
+        ), 1)
+        page_output.update(vector_legend_page_fields(vector_analysis, None, True, pdf_page))
+        page_output.pop("vectorLegendReason", None)
+        page_output["vectorLegendStats"] = vector_legend_stats(vector_analysis, suppressed, excluded_by_region)
+        return vector_tiles, kept
+    except Exception as error:  # pragma: no cover - PDF inesperado
+        warnings.append(f"Prancha {page_number}: casamento vetorial guiado pela legenda falhou ({error})")
+        page_output.update(vector_legend_page_fields(vector_analysis, "error", False, pdf_page))
+        return [], legacy_tiles
+
+
 def process_page(
     page: dict[str, Any],
     input_filename: str,
@@ -1902,12 +2442,30 @@ def process_page(
     pdf_page: Any | None = None,
     layout_only: bool = False,
     force_plan: bool = False,
+    vector_legend_match: bool = False,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     spans: list[TextSpan] = page["spans"]
     width = page["width"]
     height = page["height"]
     page_number = page["pageNumber"]
     initial_sheet_type = "plan" if force_plan else classify_sheet(spans)
+    # Trilha vetorial (só com --vector-legend-match): a etapa barata roda em
+    # toda página; isométricos e folhas só de detalhes nunca são contados.
+    vector_analysis: Any | None = None
+    vector_reason: str | None = None
+    vector_non_countable = False
+    if vector_legend_match:
+        vector_analysis, vector_reason = prepare_vector_legend(pdf_page, page_number, warnings)
+        if vector_analysis is not None:
+            vector_reason = vector_analysis.reason
+            if vector_analysis.sheet_kind in {"isometric", "detail"}:
+                vector_non_countable = True
+                initial_sheet_type = "detail"
+                label = "isométrica" if vector_analysis.sheet_kind == "isometric" else "só de detalhes/vistas"
+                warnings.append(
+                    f"Prancha {page_number}: folha {label} ({vector_analysis.sheet_reason}); "
+                    "nenhuma ocorrência desta prancha entra na contagem"
+                )
     # Plan symbols and labels are often tiny even in a vector PDF.  When the
     # high-resolution source is needed, use it as the review preview too. The
     # old path rendered the same page twice before any CV work started.
@@ -1923,6 +2481,8 @@ def process_page(
     ocr = ocr_spans(ocr_source, page, warnings) if not layout_only and ocr_source and (initial_sheet_type == "plan" or should_use_ocr(spans)) else []
     analysis_spans = deduplicate_spans([*spans, *ocr])
     sheet_type = "plan" if force_plan else classify_sheet(analysis_spans)
+    if vector_non_countable:
+        sheet_type = "detail"
     exclusions, legend_spans = make_exclusions(analysis_spans, width, height)
     text = text_for(analysis_spans)
     name = next((span.text for span in analysis_spans if "PAV" in normalize(span.text) or "BLOCO" in normalize(span.text)), f"Prancha {page['pageNumber']}")
@@ -1961,6 +2521,19 @@ def process_page(
         "countRegion": bbox(0.02, 0.02, 0.96, 0.96) if sheet_type == "plan" else None,
         "excludedRegions": exclusions,
     }
+    if vector_legend_match:
+        eligible = vector_analysis is not None and vector_analysis.eligible
+        if layout_only:
+            # Na passada de leiaute o casamento não roda: aqui o campo diz se
+            # a página é elegível (vetorial, legenda com símbolos, planta).
+            page_output.update(vector_legend_page_fields(vector_analysis, vector_reason, eligible, pdf_page))
+        else:
+            # Atualizado para True quando o casamento roda (em qualquer página
+            # elegível, independentemente da classificação local da folha).
+            pending_reason = "not_matched" if eligible else vector_reason
+            page_output.update(vector_legend_page_fields(vector_analysis, pending_reason, False, pdf_page))
+        if vector_analysis is not None:
+            page_output["vectorLegendStats"] = vector_legend_stats(vector_analysis)
 
     # First pass: inspect page structure and create a lightweight whole-page
     # image. Candidate detection runs only after Muse has separated the plan
@@ -1986,6 +2559,42 @@ def process_page(
             warnings.append(f"Prancha {page['pageNumber']}: não foi possível gerar a prévia visual")
         if sheet_type == "plan" and (cv2 is None or np is None):
             warnings.append("OpenCV não disponível; a comparação vetorial do Jev ficou indisponível e a análise visual automática foi reduzida")
+        if (
+            vector_analysis is not None
+            and vector_analysis.eligible
+            and preview is not None
+            and cv2 is not None
+            and np is not None
+        ):
+            # Com --vector-legend-match, toda página elegível passa pelo
+            # casamento, mesmo quando a classificação local (ou o Muse) não a
+            # considerou planta. As trilhas antigas continuam como hoje.
+            vector_preview = analysis_preview or render_page(
+                input_filename,
+                page_number,
+                preview_dir.parent / "analysis" / f"page-{page_number:03d}.png",
+                vision_dpi,
+            )
+            vector_image = cv2.imread(str(vector_preview), cv2.IMREAD_COLOR) if vector_preview else None
+            if vector_image is None:
+                page_output.update(vector_legend_page_fields(vector_analysis, "render_unavailable", False, pdf_page))
+            else:
+                vector_tiles, _ = apply_vector_legend_lane(
+                    page_output,
+                    vector_analysis,
+                    vector_image,
+                    red_color_mask(vector_image),
+                    safety_color_mask(vector_image),
+                    preview_dir.parent / "vision" / f"page-{page_number:03d}",
+                    page,
+                    analysis_spans,
+                    [],
+                    pdf_page,
+                    warnings,
+                )
+                if vector_tiles:
+                    page_output["visionTiles"] = vector_tiles
+                    page_output["previewPath"] = str(vector_preview)
         return page_output, label_findings
 
     if analysis_preview is None:
@@ -2045,21 +2654,40 @@ def process_page(
         signal_mask=signal_mask,
         pdf_page=pdf_page,
     )
-    if attach_visual_matches is None and anchors and candidate_tiles:
+    vector_tiles: list[dict[str, Any]] = []
+    if vector_analysis is not None and vector_analysis.eligible:
+        vector_tiles, candidate_tiles = apply_vector_legend_lane(
+            page_output,
+            vector_analysis,
+            image,
+            red_mask,
+            signal_mask,
+            vision_root,
+            page,
+            analysis_spans,
+            candidate_tiles,
+            pdf_page,
+            warnings,
+        )
+        if page_output.get("vectorLegendAvailable") is True:
+            label_findings, findings_dropped = exclude_findings_in_regions(label_findings, vector_region_boxes(vector_analysis))
+            page_output["vectorLegendStats"]["findingsExcludedByRegion"] = findings_dropped
+    matchable_tiles = candidate_tiles + vector_tiles if vector_tiles else candidate_tiles
+    if attach_visual_matches is None and anchors and matchable_tiles:
         warnings.append(f"Prancha {page_number}: módulo de comparação vetorial local indisponível")
     elif attach_visual_matches is not None:
         try:
-            attach_visual_matches(image, signal_mask, page, anchors, candidate_tiles)
+            attach_visual_matches(image, signal_mask, page, anchors, matchable_tiles)
         except Exception as error:
             warnings.append(f"Prancha {page_number}: comparação vetorial de símbolos indisponível ({error})")
     # Focus tiles are only a fallback. Generating them unconditionally used to
     # reread the A0 image and write crops that were discarded whenever the
     # connected-component detector had candidates.
-    focus_tiles = make_focus_tiles(analysis_preview, vision_root / "focus", page_number, page, analysis_spans, exclusions) if analysis_preview and not candidate_tiles else []
+    focus_tiles = make_focus_tiles(analysis_preview, vision_root / "focus", page_number, page, analysis_spans, exclusions) if analysis_preview and not matchable_tiles else []
     # Candidate crops are the primary multimodal input. The older focused
     # crops remain a safe fallback for plans whose colour layer is too faint or
     # fragmented for connected-component discovery.
-    vision_tiles = candidate_tiles or focus_tiles or (make_vision_tiles(analysis_preview, vision_root / "grid", page_number) if analysis_preview else [])
+    vision_tiles = matchable_tiles or focus_tiles or (make_vision_tiles(analysis_preview, vision_root / "grid", page_number) if analysis_preview else [])
     if vision_tiles:
         page_output["visionTiles"] = vision_tiles
     # Candidate tiles are the visual handoff to Muse. The old full-page
@@ -2081,6 +2709,11 @@ def main() -> int:
     parser.add_argument("--layout-only", action="store_true", help="Gera somente metadados e prévias para segmentação da página")
     parser.add_argument("--only-pages", default="", help="Lista de números de páginas separados por vírgula")
     parser.add_argument("--force-plan-pages", default="", help="Força a detecção visual nas páginas indicadas pelo Muse")
+    parser.add_argument(
+        "--vector-legend-match",
+        action="store_true",
+        help="Ativa a trilha vetorial guiada pela legenda (vectorContent, vectorLegend e tiles vector_legend_match)",
+    )
     args = parser.parse_args()
 
     only_pages = {int(value) for value in args.only_pages.split(",") if value.strip().isdigit()}
@@ -2134,6 +2767,7 @@ def main() -> int:
                     pdf_page,
                     layout_only=args.layout_only,
                     force_plan=page_number in force_plan_pages,
+                    vector_legend_match=args.vector_legend_match,
                 )
                 pages.append(page_output)
                 findings.extend(page_findings)

@@ -46,6 +46,7 @@ COPY --from=build --chown=planvision:planvision /app/migrations ./migrations
 COPY --from=build --chown=planvision:planvision /app/data/catalog/it4-items.json ./data/catalog/it4-items.json
 COPY --chown=planvision:planvision python_worker/planvision_pdf.py ./python_worker/planvision_pdf.py
 COPY --chown=planvision:planvision python_worker/symbol_embeddings.py ./python_worker/symbol_embeddings.py
+COPY --chown=planvision:planvision python_worker/vector_legend_match.py ./python_worker/vector_legend_match.py
 COPY --chown=planvision:planvision python_worker/requirements.txt ./python_worker/requirements.txt
 
 RUN python3 -m venv /opt/planvision-venv \

@@ -1,0 +1,21 @@
+{
+  "schemaVersion": "planvision.reference-set.v1",
+  "datasetId": "SINTETICO-fixture-do-validador",
+  "projectGroup": "sintetico-nao-e-planta-real",
+  "split": "development",
+  "inputSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "catalogVersion": "symbol-library-1791062781939-e950f130",
+  "protocolVersion": "annotation-v1",
+  "adjudicated": true,
+  "annotatedAt": "2026-10-15T00:00:00.000Z",
+  "pages": [
+    {
+      "pageNumber": 1,
+      "reviewedAllCountableArea": true,
+      "occurrences": [
+        { "id": "p1-o0001", "itemId": "avisador_sonoro_visual_sirene", "bbox": { "x": 0.1, "y": 0.2, "width": 0.02, "height": 0.03, "coordinateSpace": "normalized" } },
+        { "id": "p1-o0002", "itemId": "avisador_alto_falante", "bbox": { "x": 0.5, "y": 0.6, "width": 0.02, "height": 0.03, "coordinateSpace": "normalized" } }
+      ]
+    }
+  ]
+}
