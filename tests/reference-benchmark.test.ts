@@ -209,4 +209,58 @@ describe("benchmark por referência humana", () => {
       { projectGroup: "renamed-group-b", inputSha256: "a".repeat(64), split: "independent_test" }
     ])).toThrow(/Vazamento do mesmo PDF/);
   });
+
+  it("sinaliza linha de legenda mapeada para a classe errada e calcula o erro de contagem por classe", () => {
+    const legendReference = {
+      ...reference,
+      pages: [
+        { pageNumber: 1, reviewedAllCountableArea: true, occurrences: [
+          { id: "t1", itemId: "item-a", bbox: bbox(0.1, 0.1) },
+          { id: "t2", itemId: "item-a", bbox: bbox(0.2, 0.1) },
+          { id: "t3", itemId: "item-b", bbox: bbox(0.3, 0.3) },
+          { id: "t4", itemId: "item-b", bbox: bbox(0.4, 0.3) }
+        ] },
+        { pageNumber: 2, reviewedAllCountableArea: true, occurrences: [] }
+      ]
+    };
+    const finding = (id: string, x: number, y: number, itemId: string, legendId: string, legendText: string) => ({
+      pageNumber: 1, itemId, bbox: bbox(x, y), confidence: "alta", reviewStatus: "accepted",
+      evidence: { candidateId: id, confidenceScore: 0.9, source: "vector-legend", detectionMethod: "vector_legend_match", legendId, legendText }
+    });
+    const legendDossier = {
+      analysis: dossier.analysis,
+      events: [{ eventType: "pipeline_result_recorded", payload: {
+        sheets: [{ pageNumber: 1 }, { pageNumber: 2 }],
+        candidates: [],
+        findings: [
+          finding("c1", 0.1, 0.1, "item-a", "row-1", "Extintor"),
+          finding("c2", 0.2, 0.1, "item-a", "row-1", "Extintor"),
+          // row-2 truly is item-b but was mapped to item-a.
+          finding("c3", 0.3, 0.3, "item-a", "row-2", "Hidrante"),
+          finding("c4", 0.4, 0.3, "item-a", "row-2", "Hidrante")
+        ]
+      } }]
+    };
+    const result = evaluateDossierAgainstReference({ runId: "legend", track: "vector-legend", dossier: legendDossier, reference: legendReference });
+    expect(result.byDetectionMethod.vector_legend_match).toMatchObject({ predictions: 4, localized: 4 });
+    expect(result.byClassificationSource["vector-legend"]).toMatchObject({ predictions: 4, correctClass: 2 });
+    expect(result.byLegendRow?.["row-1"]).toMatchObject({ legendText: "Extintor", predictions: 2, matched: 2, correctClass: 2, assignedItemId: "item-a", dominantTrueItemId: "item-a", suspectedWrongClass: false });
+    expect(result.byLegendRow?.["row-2"]).toMatchObject({ legendText: "Hidrante", predictions: 2, matched: 2, correctClass: 0, precision: 1, classPrecision: 0, assignedItemId: "item-a", dominantTrueItemId: "item-b", dominantTrueItemShare: 1, suspectedWrongClass: true });
+    expect(result.countAccuracy.byClass["item-a"]).toMatchObject({ referenceCount: 2, predictedCount: 4, delta: 2, absoluteError: 2, percentError: 1 });
+    expect(result.countAccuracy.byClass["item-b"]).toMatchObject({ referenceCount: 2, predictedCount: 0, delta: -2, percentError: 1 });
+    expect(result.countAccuracy.total).toMatchObject({ referenceCount: 4, predictedCount: 4, absoluteError: 0 });
+    expect(result.countAccuracy.weightedPercentError).toBe(1);
+    const markdown = evaluationMarkdown([result]);
+    expect(markdown).toContain("Por linha de legenda");
+    expect(markdown).toContain("| row-2 | Hidrante | 2 | 2 | 100.0% | item-a | item-b (100.0%) | SIM |");
+    expect(markdown).toContain("Acurácia de contagem por classe");
+  });
+
+  it("omite byLegendRow quando nenhuma previsão tem legendId, mas sempre informa a contagem", () => {
+    const result = evaluateDossierAgainstReference({ runId: "no-legend", track: "candidate", dossier, reference });
+    expect(result.byLegendRow).toBeUndefined();
+    expect(evaluationMarkdown([result])).not.toContain("Por linha de legenda");
+    expect(result.countAccuracy.byClass["item-a"]).toMatchObject({ referenceCount: 1, predictedCount: 1, absoluteError: 0, percentError: 0 });
+    expect(result.countAccuracy.byClass["item-b"]).toMatchObject({ referenceCount: 1, predictedCount: 0, percentError: 1 });
+  });
 });

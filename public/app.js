@@ -8,6 +8,17 @@
     sheets: [],
     findings: [],
     candidates: [],
+    reviewGroups: [],
+    groupReviewAvailable: false,
+    groupReviewMode: false,
+    selectedGroupId: null,
+    selectedGroupMemberId: null,
+    groupCreatedItemId: null,
+    groupCreatedItemName: null,
+    groupCatalogRegistration: false,
+    excludedGroupMembers: [],
+    excludedGroupGroupId: null,
+    lastGroupDuplicates: null,
     catalog: [],
     traceEvents: [],
     traceMeta: { totalEvents: 0, lastEventAt: null, lastEvent: null, lastLevel: null, traceAvailable: false },
@@ -45,10 +56,13 @@
     didPan: false,
     addOccurrenceDraft: null,
     resizeFindingId: null,
+    resizeCandidateId: null,
     resizeDraft: null,
     resizeSession: null,
     history: { canUndo: false, canRedo: false, undoLabel: null, redoLabel: null, busy: false },
     sidebar: { document: false, review: false },
+    sheetWidth: 218,
+    reviewWidth: 330,
     symbolCreate: null,
     fullscreenFallback: false,
     fullscreenPreviousDocumentCollapsed: null,
@@ -69,6 +83,7 @@
   const startScreen = byId("start-screen");
   const workScreen = byId("work-screen");
   const workspace = byId("workspace");
+  let updateWorkspaceResizers = () => {};
   const uploadForm = byId("upload-form");
   const dropzone = byId("dropzone");
   const fileInput = byId("pdf-file");
@@ -117,7 +132,7 @@
     window.setTimeout(() => element.classList.remove(className), duration);
   }
 
-  class ApiError extends Error { constructor(message, code, status) { super(message); this.code = code; this.status = status; } }
+  class ApiError extends Error { constructor(message, code, status, details) { super(message); this.code = code; this.status = status; this.details = details; } }
 
   function principalHas(permission) {
     const principal = state.principal;
@@ -161,7 +176,7 @@
     const contentType = response.headers.get("content-type") || "";
     const isHead = String(options.method || "GET").toUpperCase() === "HEAD";
     const body = isHead ? null : contentType.includes("application/json") ? await response.json() : await response.text();
-    if (!response.ok) throw new ApiError(body?.error?.message || "Não foi possível concluir a operação", body?.error?.code, response.status);
+    if (!response.ok) throw new ApiError(body?.error?.message || "Não foi possível concluir a operação", body?.error?.code, response.status, body?.error?.details || body?.error);
     return body;
   }
 
@@ -258,9 +273,10 @@
     const undo = byId("undo-button");
     const redo = byId("redo-button");
     if (!undo || !redo) return;
-    undo.disabled = state.history.busy || !state.history.canUndo;
+    const hasGroupDecision = state.groupReviewMode && state.reviewGroups.some((page) => page.groups?.some((group) => group.status !== "pending"));
+    undo.disabled = state.history.busy || !(state.groupReviewMode ? hasGroupDecision : state.history.canUndo);
     redo.disabled = state.history.busy || !state.history.canRedo;
-    const undoTitle = state.history.undoLabel ? `Desfazer: ${state.history.undoLabel} (Ctrl+Z)` : "Desfazer (Ctrl+Z)";
+    const undoTitle = state.groupReviewMode ? "Desfazer última decisão de grupo (Ctrl+Z)" : state.history.undoLabel ? `Desfazer: ${state.history.undoLabel} (Ctrl+Z)` : "Desfazer (Ctrl+Z)";
     const redoTitle = state.history.redoLabel ? `Refazer: ${state.history.redoLabel} (Ctrl+Y)` : "Refazer (Ctrl+Y)";
     undo.title = undoTitle; redo.title = redoTitle;
     undo.setAttribute("aria-label", undoTitle); redo.setAttribute("aria-label", redoTitle);
@@ -279,7 +295,7 @@
 
   async function applyHistory(action) {
     if (!state.analysisId || state.history.busy) return;
-    if (state.resizeFindingId || state.addItemId || state.addNewSymbolDraft || state.moveFindingId) {
+    if (state.resizeFindingId || state.resizeCandidateId || state.addItemId || state.addNewSymbolDraft || state.moveFindingId) {
       state.addItemId = null; state.addNewSymbolDraft = null; state.moveFindingId = null; resetResizeState(); clearViewerMode();
     }
     state.history.busy = true; renderHistory();
@@ -365,6 +381,8 @@
       if (saved && typeof saved === "object") {
         state.sidebar.document = saved.document === true;
         state.sidebar.review = saved.review === true;
+        if (Number.isFinite(saved.sheetWidth)) state.sheetWidth = Math.max(150, Math.min(420, saved.sheetWidth));
+        if (Number.isFinite(saved.reviewWidth)) state.reviewWidth = Math.max(320, Math.min(620, saved.reviewWidth));
       }
     } catch { /* preferimos os painéis abertos se o navegador bloquear o armazenamento */ }
   }
@@ -398,11 +416,67 @@
     icon.textContent = collapsed ? collapsedIcon : expandedIcon;
     updateSidebarDock();
     if (persist) {
-      try { localStorage.setItem(layoutStorageKey, JSON.stringify(state.sidebar)); } catch { /* layout é apenas uma preferência */ }
+      persistLayoutPreferences();
     }
     requestAnimationFrame(() => {
+      updateWorkspaceResizers();
       if (state.currentSheetId) { applyZoom(); renderMarkers(); }
     });
+  }
+
+  function persistLayoutPreferences() {
+    try { localStorage.setItem(layoutStorageKey, JSON.stringify({ ...state.sidebar, sheetWidth: state.sheetWidth, reviewWidth: state.reviewWidth })); } catch { /* layout é apenas uma preferência */ }
+  }
+
+  function setupWorkspaceResizers() {
+    const left = document.createElement("button");
+    const right = document.createElement("button");
+    left.type = right.type = "button";
+    left.className = right.className = "workspace-resizer";
+    left.setAttribute("aria-label", "Redimensionar lista de pranchas");
+    right.setAttribute("aria-label", "Redimensionar painel de conferência");
+    left.setAttribute("aria-orientation", "vertical"); right.setAttribute("aria-orientation", "vertical");
+    left.title = "Arraste para redimensionar pranchas"; right.title = "Arraste para redimensionar conferência";
+    workspace.append(left, right);
+    const apply = () => {
+      workspace.style.setProperty("--sheet-width", `${state.sheetWidth}px`);
+      workspace.style.setProperty("--review-width", `${state.reviewWidth}px`);
+      const rect = workspace.getBoundingClientRect();
+      const sheet = byId("document-sidebar").getBoundingClientRect();
+      const review = byId("review-sidebar").getBoundingClientRect();
+      left.style.left = `${sheet.right - rect.left + 8}px`;
+      right.style.left = `${review.left - rect.left - 8}px`;
+      const compactWorkspace = innerWidth <= 1120 && !workspace.classList.contains("workspace-fullscreen");
+      left.hidden = state.sidebar.document || compactWorkspace;
+      right.hidden = state.sidebar.review || compactWorkspace;
+    };
+    const wire = (handle, side) => {
+      const resize = (event) => {
+        if (!handle.hasPointerCapture(event.pointerId)) return;
+        const rect = workspace.getBoundingClientRect();
+        const maxReview = Math.max(320, rect.width - rect.width * .4 - state.sheetWidth - 48);
+        if (side === "left") state.sheetWidth = Math.max(150, Math.min(420, event.clientX - rect.left));
+        else state.reviewWidth = Math.max(320, Math.min(620, rect.right - event.clientX));
+        state.reviewWidth = Math.min(state.reviewWidth, maxReview);
+        apply();
+      };
+      handle.addEventListener("pointerdown", (event) => { if (event.button !== 0) return; handle.setPointerCapture(event.pointerId); handle.classList.add("is-dragging"); event.preventDefault(); });
+      handle.addEventListener("pointermove", resize);
+      const finish = () => { handle.classList.remove("is-dragging"); persistLayoutPreferences(); };
+      handle.addEventListener("pointerup", finish); handle.addEventListener("pointercancel", finish);
+      handle.addEventListener("dblclick", () => { if (side === "left") state.sheetWidth = 218; else state.reviewWidth = 330; apply(); persistLayoutPreferences(); });
+      handle.addEventListener("keydown", (event) => {
+        if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+        event.preventDefault(); const delta = event.key === "ArrowRight" ? 16 : -16;
+        if (side === "left") state.sheetWidth = Math.max(150, Math.min(420, state.sheetWidth + delta));
+        else state.reviewWidth = Math.max(320, Math.min(620, state.reviewWidth - delta));
+        apply(); persistLayoutPreferences();
+      });
+    };
+    wire(left, "left"); wire(right, "right");
+    window.addEventListener("resize", apply);
+    updateWorkspaceResizers = apply;
+    return apply;
   }
 
   function initializeSidebarState() {
@@ -1189,7 +1263,7 @@
   }
 
   function selectSheet(sheetId) {
-    state.currentSheetId = sheetId; state.selectedFindingId = null; state.selectedCandidateId = null; state.moveFindingId = null; state.addItemId = null; state.addNewSymbolDraft = null; state.resizeFindingId = null; state.resizeDraft = null; state.resizeSession = null; clearViewerMode();
+    state.currentSheetId = sheetId; state.selectedFindingId = null; state.selectedCandidateId = null; state.moveFindingId = null; state.addItemId = null; state.addNewSymbolDraft = null; state.resizeFindingId = null; state.resizeCandidateId = null; state.resizeDraft = null; state.resizeSession = null; clearViewerMode();
     renderSheets(); renderViewer(); renderFindings();
   }
 
@@ -1492,7 +1566,9 @@
     event.preventDefault();
     event.stopPropagation();
     const finding = currentFindings().find((entry) => entry.id === state.resizeFindingId);
-    if (!finding) return;
+    const candidate = currentCandidates().find((entry) => entry.candidateId === state.resizeCandidateId);
+    const bbox = finding?.bbox || candidate?.bbox;
+    if (!bbox) return;
     const overlay = event.currentTarget.closest("[data-resize-overlay]");
     const overlayRect = overlay?.getBoundingClientRect();
     const handles = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
@@ -1502,7 +1578,7 @@
       const distance = ((event.clientX - (overlayRect.left + overlayRect.width * anchorX)) ** 2) + ((event.clientY - (overlayRect.top + overlayRect.height * anchorY)) ** 2);
       return distance < closest.distance ? { name: candidate, distance } : closest;
     }, { name: event.currentTarget.dataset.resizeHandle, distance: Number.POSITIVE_INFINITY }).name;
-    const startBbox = copyBbox(state.resizeDraft || finding.bbox);
+    const startBbox = copyBbox(state.resizeDraft || bbox);
     state.resizeSession = { pointerId: event.pointerId, handle, startBbox, element: event.currentTarget };
     event.currentTarget.setPointerCapture?.(event.pointerId);
     byId("viewer-stage").classList.add("resizing");
@@ -1524,6 +1600,11 @@
     };
   }
 
+  function reviewMemberBbox(member) {
+    const candidate = currentCandidates().find((entry) => entry.candidateId === member?.candidateId);
+    return candidate?.bbox || member?.bbox || null;
+  }
+
   function renderMarkers() {
     const layer = byId("marker-layer"); const findings = currentFindings(); const candidates = currentCandidates().filter((candidate) => candidate.status === "ambiguous" || candidate.status === "unclassified");
     positionMarkerLayer();
@@ -1535,22 +1616,33 @@
       return `<button class="marker ${finding.reviewStatus} ${resizing} ${finding.id === state.selectedFindingId ? "selected" : ""}" title="${escapeAttr(finding.item?.name || "Ocorrência")}" aria-label="${escapeAttr(finding.item?.name || `Ocorrência ${index + 1}`)}" data-finding-id="${escapeAttr(finding.id)}" style="left:${box.x * 100}%;top:${box.y * 100}%;width:${box.width * 100}%;height:${box.height * 100}%"></button>`;
     }).join("");
     const candidateMarkers = candidates.map((candidate, index) => {
-      const box = markerGeometry(candidate.bbox, false, true);
+      const rawBox = candidate.candidateId === state.resizeCandidateId && state.resizeDraft ? state.resizeDraft : candidate.bbox;
+      const box = markerGeometry(rawBox, false, candidate.candidateId !== state.resizeCandidateId);
       const selected = candidate.candidateId === state.selectedCandidateId;
       const label = candidate.status === "ambiguous" ? "Classificação ambígua" : "Candidato não classificado";
       return `<button class="marker candidate-marker ${candidate.status} ${selected ? "selected" : ""}" title="${escapeAttr(label)}" aria-label="${escapeAttr(`${label} ${index + 1}`)}" data-candidate-id="${escapeAttr(candidate.candidateId)}" style="left:${box.x * 100}%;top:${box.y * 100}%;width:${box.width * 100}%;height:${box.height * 100}%"></button>`;
     }).join("");
+    const groupMarkers = state.groupReviewMode ? currentReviewGroups().flatMap((group) => (group.members || []).map((member) => {
+      const memberBbox = reviewMemberBbox(member);
+      if (!memberBbox) return "";
+      const box = markerGeometry(memberBbox, false, true);
+      const statusClass = group.status === "confirmed" ? "accepted" : group.status === "not_item" ? "rejected" : "suggested";
+      const excluded = group.groupId === state.selectedGroupId && document.querySelector(`[data-group-member="${CSS.escape(member.candidateId)}"]`)?.checked === false;
+      return `<button class="marker group-marker ${statusClass} ${group.groupId === state.selectedGroupId && !excluded ? "selected" : ""} ${excluded ? "group-member-excluded" : ""} ${member.candidateId === state.selectedGroupMemberId ? "selected" : ""}" title="${escapeAttr(group.title)}${excluded ? " · será separado" : ""}" aria-label="Grupo ${escapeAttr(group.title)}${excluded ? ", será separado" : ""}" data-review-group-id="${escapeAttr(group.groupId)}" data-review-member-id="${escapeAttr(member.candidateId)}" style="left:${box.x * 100}%;top:${box.y * 100}%;width:${box.width * 100}%;height:${box.height * 100}%"></button>`;
+    })).join("") : "";
     const resizeFinding = findings.find((finding) => finding.id === state.resizeFindingId);
-    const resizeOverlay = resizeFinding && state.resizeDraft
+    const resizeCandidate = candidates.find((candidate) => candidate.candidateId === state.resizeCandidateId);
+    const resizeOverlay = (resizeFinding || resizeCandidate) && state.resizeDraft
       ? `<div class="resize-overlay" data-resize-overlay aria-label="Área da ocorrência em ajuste" style="${resizeBboxStyle(state.resizeDraft)}">${["nw", "n", "ne", "e", "se", "s", "sw", "w"].map((handle) => `<button class="resize-handle ${handle}" type="button" data-resize-handle="${handle}" title="Ajustar ${handle}" aria-label="Ajustar alça ${handle}"></button>`).join("")}</div>`
       : "";
     const occurrenceDraft = state.addOccurrenceDraft;
     const occurrenceOverlay = occurrenceDraft?.moved
       ? `<div class="occurrence-draft-overlay" aria-hidden="true" style="${resizeBboxStyle(bboxFromPoints(occurrenceDraft.start, occurrenceDraft.end))}"></div>`
       : "";
-    layer.innerHTML = `${findingMarkers}${candidateMarkers}${resizeOverlay}${occurrenceOverlay}`;
+    layer.innerHTML = `${findingMarkers}${candidateMarkers}${groupMarkers}${resizeOverlay}${occurrenceOverlay}`;
     layer.querySelectorAll(".marker:not(.candidate-marker)").forEach((marker) => marker.addEventListener("click", (event) => { event.stopPropagation(); beginResize(marker.dataset.findingId); document.querySelector(`[data-card-id="${CSS.escape(marker.dataset.findingId)}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }));
     layer.querySelectorAll("[data-candidate-id]").forEach((marker) => marker.addEventListener("click", (event) => { event.stopPropagation(); state.selectedCandidateId = marker.dataset.candidateId; state.selectedFindingId = null; renderMarkers(); renderFindings(); document.querySelector(`[data-candidate-card-id="${CSS.escape(state.selectedCandidateId)}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }));
+    layer.querySelectorAll("[data-review-group-id]").forEach((marker) => marker.addEventListener("click", (event) => { event.stopPropagation(); state.selectedGroupId = marker.dataset.reviewGroupId; state.selectedGroupMemberId = marker.dataset.reviewMemberId; renderFindings(); renderMarkers(); }));
     layer.querySelectorAll("[data-resize-handle]").forEach((handle) => handle.addEventListener("pointerdown", startResizePointer));
   }
 
@@ -1573,6 +1665,14 @@
   }
 
   function renderFindings() {
+    byId("review-mode-groups").classList.toggle("active", state.groupReviewMode);
+    byId("review-mode-list").classList.toggle("active", !state.groupReviewMode);
+    if (state.groupReviewMode) { renderGroupReview(); return; }
+    byId("review-mode-switch").hidden = !state.groupReviewAvailable;
+    byId("review-help").textContent = "Pendentes reúne somente ocorrências e candidatos que ainda precisam de uma decisão. Itens aceitos aparecem em Todas.";
+    byId("group-review").hidden = true;
+    byId("finding-list").hidden = false;
+    byId("review-filter-row").hidden = false;
     const all = currentFindings();
     const pendingFindings = all.filter((finding) => finding.reviewStatus === "suggested");
     const autoApproved = all.filter((finding) => finding.reviewStatus === "accepted" && finding.evidence?.autoApproved);
@@ -1612,6 +1712,192 @@
     list.hidden = visible.length === 0;
     list.innerHTML = visible.map(({ type, value }) => type === "finding" ? findingCard(value) : candidateCard(value)).join("");
     bindFindingList(list);
+  }
+
+  function currentReviewGroups() {
+    const sheet = currentSheet();
+    const page = state.reviewGroups.find((entry) => Number(entry.pageNumber) === Number(sheet?.pageNumber));
+    return page?.groups || [];
+  }
+
+  function renderGroupReview() {
+    const groups = currentReviewGroups();
+    const pending = groups.filter((group) => group.status === "pending");
+    const selected = groups.find((group) => group.groupId === state.selectedGroupId && group.status === "pending") || pending[0];
+    if (selected) {
+      if (state.excludedGroupGroupId !== selected.groupId) { state.excludedGroupMembers = []; state.excludedGroupGroupId = selected.groupId; }
+      state.selectedGroupId = selected.groupId;
+    }
+    const host = byId("group-review");
+    byId("review-mode-groups").classList.toggle("active", true);
+    byId("review-mode-list").classList.toggle("active", false);
+    byId("review-mode-switch").hidden = !state.groupReviewAvailable;
+    byId("review-help").textContent = "Decida por grupo: confirme o grupo inteiro ou desmarque o que não pertence.";
+    byId("finding-list").hidden = true;
+    byId("review-filter-row").hidden = true;
+    byId("finding-empty").hidden = true;
+    host.hidden = false;
+    const openCount = groups.filter((group) => group.status === "pending").length;
+    byId("finding-count").textContent = String(groups.length);
+    byId("pending-count").textContent = String(openCount);
+    renderHistory();
+    if (!selected) {
+      const totals = new Map();
+      groups.filter((group) => group.status === "confirmed").forEach((group) => {
+        const item = state.catalog.find((entry) => entry.id === group.resolvedItemId);
+        if (item) totals.set(item.id, { name: item.name, count: (totals.get(item.id)?.count || 0) + (group.members?.length || 0) });
+      });
+      const totalRows = [...totals.values()].map((entry) => `<li><span>${escapeHtml(entry.name)}</span><strong>${entry.count}</strong></li>`).join("");
+      host.innerHTML = `<div class="group-review-finished"><span class="empty-icon">✓</span><strong>Prancha fechada</strong><small>${escapeHtml(currentSheet()?.name || "Prancha")} · ${groups.filter((group) => group.status === "confirmed").length} grupos confirmados</small><div class="group-quantity"><h4>Quantitativo conferido</h4>${totalRows ? `<ul>${totalRows}</ul>` : "<p>Nenhum item confirmado nesta prancha.</p>"}</div></div>`;
+      renderMarkers(); return;
+    }
+    const high = selected.confidence === "alta";
+    const suggestions = (selected.suggestions || []).slice(0, 3);
+    const representative = selected.members?.[0];
+    const removedGroup = selected.kind === "removed";
+    const removedCount = groups.filter((group) => group.kind === "removed" && group.status === "pending").length;
+    const duplicateNote = state.lastGroupDuplicates?.count > 0 ? `<small class="group-duplicates-note">${state.lastGroupDuplicates.count} duplicata(s) resolvida(s)${state.lastGroupDuplicates.title ? ` no grupo ${escapeHtml(state.lastGroupDuplicates.title)}` : ""}</small>` : "";
+    const membersMarkup = (selected.members || []).map((member, index) => `<div class="group-member ${selected.kind !== "removed" && state.excludedGroupMembers?.includes(member.candidateId) ? "is-excluded" : ""}" data-group-member-card="${escapeAttr(member.candidateId)}"><img src="${escapeAttr(member.cropUrl || "")}" alt="Recorte do membro ${index + 1}" loading="lazy" data-select-group-member="${escapeAttr(member.candidateId)}"><div class="group-member-controls"><label><input type="checkbox" data-group-member="${escapeAttr(member.candidateId)}" ${!state.excludedGroupMembers?.includes(member.candidateId) ? "checked" : ""}> Incluir</label><button type="button" class="group-separate-link" data-separate-member="${escapeAttr(member.candidateId)}" ${removedGroup ? "hidden" : ""}>separar</button></div>${!removedGroup && state.excludedGroupMembers?.includes(member.candidateId) ? `<small class="group-will-separate">será separado</small>` : ""}</div>`).join("");
+    const choices = suggestions.map((suggestion, index) => `<button type="button" class="group-choice ${high && index === 0 ? "group-choice-high" : ""}" data-group-choice="${escapeAttr(suggestion.itemId)}">${high && index === 0 ? "Confirmar: " : ""}${escapeHtml(suggestion.name)}<small>${escapeHtml(suggestion.category || "")}</small></button>`).join("");
+    host.innerHTML = `<div class="group-review-summary"><strong>${removedGroup ? `Itens separados (${removedCount})` : `${openCount} ${openCount === 1 ? "pergunta" : "perguntas"} para fechar esta prancha`}</strong><span>${groups.length - openCount}/${groups.length} concluídas</span></div><div class="group-review-progress"><span style="width:${groups.length ? ((groups.length-openCount)/groups.length)*100 : 100}%"></span></div><article class="group-review-card"><div class="group-review-heading"><div><span class="eyebrow">${removedGroup ? "ITEM SEPARADO" : high ? "SUGESTÃO FORTE" : "REVISÃO NECESSÁRIA"} · ${escapeHtml(selected.kind)}</span><h3>${escapeHtml(selected.title)}</h3></div><span class="confidence ${high ? "alta" : "baixa"}">${high ? "Alta" : "Baixa"}</span></div>${duplicateNote}<p class="group-review-help">${removedGroup ? "Este item foi separado de outro grupo e ainda precisa de uma decisão." : `${selected.members.length} ocorrências deste grupo. Desmarque membros que não pertencem a ele.`}</p>${representative?.cropUrl ? `<img class="group-representative" src="${escapeAttr(representative.cropUrl)}" alt="Recorte representativo do grupo">` : ""}<div class="group-members">${membersMarkup}</div><h4>Qual item representa este grupo?</h4><p class="group-double-click-hint">Duplo clique confirma</p><div class="group-choices">${choices}</div><label class="group-search-label">Buscar no catálogo<input id="group-catalog-search" type="search" placeholder="Digite o nome do item"></label><div id="group-catalog-results" class="group-catalog-results"></div><button type="button" class="group-not-item" data-group-choice="__not_item__">Não é item de incêndio</button><div class="group-review-actions">${high ? "" : `<button type="button" class="secondary-button" id="group-skip">Próximo (N)</button><button type="button" class="primary-button" id="group-confirm" disabled>Registrar decisão</button>`}</div></article>`;
+    const choose = (id) => {
+      host.querySelectorAll("[data-group-choice]").forEach((button) => button.classList.toggle("is-selected", button.dataset.groupChoice === id));
+      host.dataset.choice = id;
+      const confirm = byId("group-confirm"); if (confirm) confirm.disabled = false;
+    };
+    const bindItemOption = (button, itemId) => {
+      button.addEventListener("click", () => choose(itemId));
+      button.addEventListener("dblclick", (event) => {
+        event.preventDefault();
+        if (itemId !== "__not_item__") void decideGroup(selected, "confirm", itemId);
+      });
+    };
+    host.querySelectorAll("[data-group-choice]").forEach((button) => bindItemOption(button, button.dataset.groupChoice));
+    const search = byId("group-catalog-search");
+    const fillCatalog = () => {
+      const query = normalizeCatalogToken(search.value);
+      const items = state.catalog.filter((item) => !query || normalizeCatalogToken(`${item.name} ${item.category}`).includes(query)).slice(0, 12);
+      byId("group-catalog-results").innerHTML = items.map((item) => `<button type="button" data-group-choice="${escapeAttr(item.id)}" data-group-catalog="${escapeAttr(item.id)}">${escapeHtml(item.name)}<small>${escapeHtml(item.category || "")}</small></button>`).join("");
+      byId("group-catalog-results").querySelectorAll("[data-group-catalog]").forEach((button) => bindItemOption(button, button.dataset.groupCatalog));
+    };
+    search.addEventListener("input", fillCatalog); fillCatalog();
+    if (state.groupCreatedItemId) {
+      const createdId = state.groupCreatedItemId;
+      const createdName = state.groupCreatedItemName || state.catalog.find((item) => item.id === createdId)?.name || "";
+      state.groupCreatedItemId = null;
+      state.groupCreatedItemName = null;
+      search.value = createdName;
+      fillCatalog();
+      choose(createdId);
+    }
+    host.querySelectorAll("[data-group-member]").forEach((checkbox) => checkbox.addEventListener("change", () => {
+      const id = checkbox.dataset.groupMember;
+      state.excludedGroupMembers = checkbox.checked ? state.excludedGroupMembers.filter((candidateId) => candidateId !== id) : [...new Set([...state.excludedGroupMembers, id])];
+      host.querySelector(`[data-group-member-card="${CSS.escape(id)}"]`)?.classList.toggle("is-excluded", !checkbox.checked);
+      let note = host.querySelector(`[data-will-separate="${CSS.escape(id)}"]`);
+      if (!checkbox.checked && !note) { note = document.createElement("small"); note.dataset.willSeparate = id; note.className = "group-will-separate"; note.textContent = "será separado"; host.querySelector(`[data-group-member-card="${CSS.escape(id)}"]`)?.append(note); }
+      if (checkbox.checked) note?.remove();
+      renderMarkers();
+    }));
+    host.querySelectorAll("[data-separate-member]").forEach((button) => button.addEventListener("click", async (event) => {
+      event.preventDefault(); event.stopPropagation();
+      try {
+        const payload = await request(`/api/v1/analyses/${state.analysisId}/review-groups/${encodeURIComponent(selected.groupId)}/members/${encodeURIComponent(button.dataset.separateMember)}/separate`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({}) });
+        const duplicateCount = resolvedDuplicateCount(payload, selected.groupId);
+        if (duplicateCount) state.lastGroupDuplicates = { groupId: selected.groupId, title: selected.title, count: duplicateCount };
+        state.excludedGroupMembers = state.excludedGroupMembers.filter((id) => id !== button.dataset.separateMember);
+        await reloadData();
+        showToast(`Item separado para conferência individual.${duplicateCount ? ` ${duplicateCount} duplicata(s) resolvida(s).` : ""}`);
+      } catch (error) { showToast(error.status === 404 ? "A rota para separar membros ainda não está disponível no backend." : error.message); }
+    }));
+    host.querySelectorAll("[data-select-group-member]").forEach((image) => image.addEventListener("click", (event) => {
+      event.preventDefault(); event.stopPropagation();
+      const candidateId = image.dataset.selectGroupMember;
+      state.selectedGroupMemberId = candidateId;
+      renderMarkers();
+      const member = selected.members.find((entry) => entry.candidateId === candidateId);
+      beginResizeCandidate(candidateId, member);
+    }));
+    search.addEventListener("input", () => {
+      const query = search.value.trim();
+      const normalized = normalizeCatalogToken(query);
+      const exists = state.catalog.some((item) => normalizeCatalogToken(`${item.name} ${item.category}`).includes(normalized));
+      let action = host.querySelector("#group-create-catalog-item");
+      if (query && !exists) {
+        if (!action) { action = document.createElement("button"); action.type = "button"; action.id = "group-create-catalog-item"; action.className = "group-create-catalog-item"; action.addEventListener("click", () => {
+          const member = selected.members.find((entry) => entry.candidateId === state.selectedGroupMemberId) || selected.members[0];
+          if (!member || !state.candidates.some((entry) => entry.candidateId === member.candidateId)) { showToast("Não foi possível localizar um candidato para cadastrar o item."); return; }
+          state.groupCatalogRegistration = true;
+          void openSymbolCreate(member.candidateId).then(() => { if (state.symbolCreate) { byId("symbol-create-title").textContent = "Cadastrar novo item"; byId("symbol-create-name").value = query; } });
+        }); byId("group-catalog-results").append(action); }
+        action.textContent = `＋ Cadastrar novo item “${query}”`;
+      } else action?.remove();
+    });
+    byId("group-confirm")?.addEventListener("click", () => { if (host.dataset.choice === "__not_item__") void decideGroup(selected, "not_item"); else if (host.dataset.choice) void decideGroup(selected, "confirm", host.dataset.choice); });
+    byId("group-skip")?.addEventListener("click", nextReviewGroup);
+    renderMarkers();
+  }
+
+  async function decideGroup(group, action, itemId) {
+    const excludedCandidateIds = [...document.querySelectorAll("[data-group-member]:not(:checked)")].map((input) => input.dataset.groupMember);
+    try {
+      const payload = await request(`/api/v1/analyses/${state.analysisId}/review-groups/${encodeURIComponent(group.groupId)}/decision`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, ...(itemId ? { itemId } : {}), excludedCandidateIds }) });
+      const duplicateCount = resolvedDuplicateCount(payload, group.groupId);
+      state.lastGroupDuplicates = duplicateCount > 0 ? { groupId: group.groupId, title: group.title, count: duplicateCount } : state.lastGroupDuplicates;
+      state.excludedGroupMembers = [];
+      state.excludedGroupGroupId = null;
+      await reloadData();
+      showToast(action === "not_item" ? "Grupo registrado como não relacionado a incêndio." : `Grupo confirmado e incluído na revisão.${duplicateCount > 0 ? ` ${duplicateCount} duplicata(s) resolvida(s).` : ""}`);
+    } catch (error) { showToast(error.message || "Não foi possível registrar a decisão do grupo."); }
+  }
+
+  function resolvedDuplicateCount(payload, groupId) {
+    const updatedGroup = payload?.pages?.flatMap((page) => page.groups || []).find((group) => group.groupId === groupId);
+    const value = payload?.duplicatesResolved ?? payload?.duplicateCount ?? payload?.group?.duplicatesResolved ?? payload?.result?.duplicatesResolved ?? updatedGroup?.duplicatesResolved ?? payload?.duplicates?.length ?? 0;
+    return Number(value) || 0;
+  }
+
+  function nextReviewGroup() {
+    const pending = currentReviewGroups().filter((group) => group.status === "pending");
+    const index = pending.findIndex((group) => group.groupId === state.selectedGroupId);
+    state.selectedGroupId = pending[(index + 1) % pending.length]?.groupId || null;
+    renderGroupReview();
+  }
+
+  async function undoGroupDecision() {
+    try {
+      await request(`/api/v1/analyses/${state.analysisId}/review-groups/undo`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({}) });
+      await reloadData(); showToast("Última decisão de grupo desfeita.");
+    } catch (error) { showToast(error.message || "Não foi possível desfazer a decisão do grupo."); }
+  }
+
+  function showApprovalBlocker(error) {
+    const details = error.details || {};
+    const pending = details.pendingItems || details.pending || details.items || details.candidates || details.pendingCandidateIds || [];
+    const entries = Array.isArray(pending) ? pending.map((entry) => typeof entry === "string" ? { candidateId: entry } : entry) : [];
+    const groupIds = details.pendingGroupIds || [];
+    const names = entries.map((entry) => entry.name || entry.title || entry.itemName || state.candidates.find((candidate) => candidate.candidateId === entry.candidateId)?.evidence?.anchorText || entry.candidateId).filter(Boolean);
+    const panel = byId("review-sidebar");
+    let notice = byId("approval-review-blocker");
+    if (!notice) { notice = document.createElement("div"); notice.id = "approval-review-blocker"; notice.className = "approval-review-blocker"; panel.prepend(notice); }
+    notice.innerHTML = `<strong>${escapeHtml(error.message || "Ainda há itens que precisam de conferência.")}</strong>${names.length ? `<ul>${names.map((name) => `<li>${escapeHtml(name)}</li>`).join("")}</ul>` : ""}<button type="button" class="secondary-button">Abrir pendência na conferência</button>`;
+    notice.querySelector("button").addEventListener("click", () => {
+      const candidateId = entries.find((entry) => entry.candidateId)?.candidateId;
+      let targetGroup = state.reviewGroups.flatMap((page) => page.groups.map((group) => ({ page, group }))).find(({ group }) => groupIds.includes(group.groupId) || (candidateId && group.status === "pending" && group.members.some((member) => member.candidateId === candidateId)));
+      if (!targetGroup) targetGroup = state.reviewGroups.flatMap((page) => page.groups.map((group) => ({ page, group }))).find(({ group }) => group.status === "pending");
+      if (targetGroup) {
+        const targetSheetId = state.sheets.find((sheet) => Number(sheet.pageNumber) === Number(targetGroup.page.pageNumber))?.id;
+        if (targetSheetId && targetSheetId !== state.currentSheetId) selectSheet(targetSheetId);
+      }
+      const group = targetGroup?.group;
+      if (group) { state.groupReviewMode = true; state.selectedGroupId = group.groupId; renderFindings(); }
+      else {
+        state.groupReviewMode = false; state.showAll = false; renderFindings();
+        const candidate = candidateId && document.querySelector(`[data-candidate-card-id="${CSS.escape(candidateId)}"]`);
+        candidate?.scrollIntoView({ block: "center", behavior: "smooth" });
+      }
+      panel.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    });
   }
 
   function normalizeCatalogToken(value) {
@@ -1701,7 +1987,7 @@
       ? "Aprovada automaticamente · alta confiança"
       : finding.reviewStatus === "suggested" && finding.confidence === "alta" ? "Alta confiança · pronta para aprovação" : finding.reviewStatus === "suggested" ? "Precisa conferir" : finding.reviewStatus === "rejected" ? "Descartado" : finding.reviewStatus === "corrected" ? "Corrigido" : "Aceito";
     const choices = catalogOptions(reviewCatalogItems(), finding.itemId);
-    const sourceLabel = ({ vector: "Leitura vetorial", cv: "Visão local", ocr: "OCR", jev: "Jev", muse: "Muse", gemini: "Gemini", manual: "Adicionado manualmente" })[finding.source] || finding.source || "visual";
+    const sourceLabel = ({ vector: "Leitura vetorial", "vector-legend": "Legenda vetorial", cv: "Visão local", ocr: "OCR", jev: "Jev", muse: "Muse", gemini: "Gemini", manual: "Adicionado manualmente" })[finding.source] || finding.source || "visual";
     const storedScore = [finding.evidence?.confidenceScore, finding.evidence?.rawScore]
       .find((value) => typeof value === "number" && Number.isFinite(value));
     const estimatedScore = storedScore === undefined && finding.confidence === "media"
@@ -1748,6 +2034,7 @@
 
   function resetResizeState() {
     state.resizeFindingId = null;
+    state.resizeCandidateId = null;
     state.resizeDraft = null;
     state.resizeSession = null;
     byId("viewer-stage").classList.remove("resizing");
@@ -1761,6 +2048,7 @@
     state.addItemId = null;
     state.addNewSymbolDraft = null;
     state.resizeFindingId = findingId;
+    state.resizeCandidateId = null;
     state.resizeDraft = copyBbox(finding.bbox);
     state.resizeSession = null;
     setViewerMode("Arraste os cantos ou as bordas para ajustar a área", { resize: true });
@@ -1769,27 +2057,46 @@
     showToast("Ajuste a caixa até ela cobrir somente o item. Depois salve a área.");
   }
 
+  function beginResizeCandidate(candidateId, reviewMember) {
+    const candidate = currentCandidates().find((entry) => entry.candidateId === candidateId);
+    if (!candidate) { showToast("Não foi possível localizar o candidato desta prancha."); return; }
+    const bbox = reviewMember ? reviewMemberBbox(reviewMember) : candidate.bbox;
+    if (!bbox) { showToast("Não foi possível localizar a caixa deste membro."); return; }
+    state.selectedGroupMemberId = candidateId;
+    state.resizeFindingId = null;
+    state.resizeCandidateId = candidateId;
+    state.resizeDraft = copyBbox(bbox);
+    state.resizeSession = null;
+    state.moveFindingId = null;
+    setViewerMode("Arraste as alças para ajustar a área do candidato", { resize: true });
+    renderMarkers();
+    renderFindings();
+  }
+
   async function saveResize() {
     const findingId = state.resizeFindingId;
+    const candidateId = state.resizeCandidateId;
     const bbox = state.resizeDraft && copyBbox(state.resizeDraft);
-    if (!findingId || !bbox) return;
+    if ((!findingId && !candidateId) || !bbox) return;
     const button = byId("save-resize-button");
     button.disabled = true;
     try {
-      await request(`/api/v1/analyses/${state.analysisId}/findings/${findingId}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "resize", bbox }) });
+      if (candidateId) {
+        await request(`/api/v1/analyses/${state.analysisId}/candidates/${encodeURIComponent(candidateId)}/bbox`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ bbox: { x: bbox.x, y: bbox.y, width: bbox.width, height: bbox.height } }) });
+      } else await request(`/api/v1/analyses/${state.analysisId}/findings/${findingId}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "resize", bbox }) });
       resetResizeState();
       clearViewerMode();
       await reloadData();
       showToast("Área da ocorrência ajustada.");
     } catch (error) {
-      showToast(error.message);
+      showToast(candidateId && error.status === 404 ? "A rota para ajustar a caixa do candidato ainda não está disponível no backend." : error.message);
     } finally {
       button.disabled = false;
     }
   }
 
   function cancelResize() {
-    if (!state.resizeFindingId) return;
+    if (!state.resizeFindingId && !state.resizeCandidateId) return;
     resetResizeState();
     clearViewerMode();
     renderMarkers();
@@ -1799,7 +2106,7 @@
 
   async function updateFinding(findingId, action, extra = {}) {
     if (action === "resize") { beginResize(findingId); return; }
-    if (state.resizeFindingId) { resetResizeState(); clearViewerMode(); }
+    if (state.resizeFindingId || state.resizeCandidateId) { resetResizeState(); clearViewerMode(); }
     if (action === "move") { state.moveFindingId = findingId; setViewerMode("Clique na posição correta na planta"); showToast("Agora clique na posição correta da ocorrência."); return; }
     try {
       const discard = action === "reject" ? await askDiscardReason() : {};
@@ -2207,11 +2514,14 @@
       form.append("referenceImages", imageBlob, "simbolo-da-planta.png");
       const result = await request(`/api/v1/analyses/${state.analysisId}/candidates/${encodeURIComponent(editor.candidate.candidateId)}/create-symbol`, { method: "POST", body: form });
       const itemName = result.item?.name || byId("symbol-create-name").value.trim();
+      if (state.groupCatalogRegistration && result.item?.id) { state.groupCreatedItemId = result.item.id; state.groupCreatedItemName = result.item.name || itemName; }
+      state.groupCatalogRegistration = false;
       byId("symbol-create-dialog").close();
       state.selectedCandidateId = null;
       await reloadData();
       showToast(`${itemName} foi salvo na biblioteca v1 e vinculado à ocorrência.`);
     } catch (error) {
+      state.groupCatalogRegistration = false;
       showSymbolCreateError(error.message || "Não foi possível salvar o item.");
     } finally {
       if (state.symbolCreate === editor) {
@@ -2222,11 +2532,15 @@
   }
 
   async function reloadData() {
-    const [analysisPayload, catalogPayload, sheetsPayload, findingsPayload, candidatesPayload, tracePayload] = await Promise.all([request(`/api/v1/analyses/${state.analysisId}`), request(`/api/v1/analyses/${state.analysisId}/catalog`), request(`/api/v1/analyses/${state.analysisId}/sheets`), request(`/api/v1/analyses/${state.analysisId}/findings`), request(`/api/v1/analyses/${state.analysisId}/candidates`), request(`/api/v1/analyses/${state.analysisId}/events`)]);
+    const [analysisPayload, catalogPayload, sheetsPayload, findingsPayload, candidatesPayload, tracePayload, groupPayload] = await Promise.all([request(`/api/v1/analyses/${state.analysisId}`), request(`/api/v1/analyses/${state.analysisId}/catalog`), request(`/api/v1/analyses/${state.analysisId}/sheets`), request(`/api/v1/analyses/${state.analysisId}/findings`), request(`/api/v1/analyses/${state.analysisId}/candidates`), request(`/api/v1/analyses/${state.analysisId}/events`), request(`/api/v1/analyses/${state.analysisId}/review-groups`).catch((error) => { if (error.status !== 404) console.warn("Conferência por grupos indisponível", error); return null; })]);
     state.analysis = analysisPayload.analysis; state.sheets = sheetsPayload.sheets; state.findings = findingsPayload.findings; state.candidates = candidatesPayload.candidates || [];
     state.catalog = catalogPayload.items || [];
     state.traceEvents = tracePayload.events || [];
     state.traceMeta = { ...emptyTraceMeta(), ...tracePayload };
+    state.groupReviewAvailable = Array.isArray(groupPayload?.pages) && groupPayload.pages.length > 0;
+    state.reviewGroups = groupPayload?.pages || [];
+    if (!state.groupReviewAvailable) state.groupReviewMode = false;
+    else state.groupReviewMode = true;
     if (!state.currentSheetId || !state.sheets.some((sheet) => sheet.id === state.currentSheetId)) state.currentSheetId = state.sheets[0]?.id || null;
     renderAnalysis(); renderTrace(); renderSheets(); await renderViewer({ preserveView: true }); renderFindings();
     if (state.analysis.status === "approved") void verifyCurrentReportAvailability();
@@ -2602,7 +2916,9 @@
   byId("trace-panel").addEventListener("toggle", () => { if (byId("trace-panel").open) void loadTrace(); });
   byId("filter-pending").addEventListener("click", () => { state.showAll = false; byId("filter-pending").classList.add("active"); byId("filter-all").classList.remove("active"); renderFindings(); });
   byId("filter-all").addEventListener("click", () => { state.showAll = true; byId("filter-all").classList.add("active"); byId("filter-pending").classList.remove("active"); renderFindings(); });
-  byId("undo-button").addEventListener("click", () => void applyHistory("undo"));
+  byId("review-mode-groups").addEventListener("click", () => { state.groupReviewMode = true; renderFindings(); });
+  byId("review-mode-list").addEventListener("click", () => { state.groupReviewMode = false; renderFindings(); });
+  byId("undo-button").addEventListener("click", () => void (state.groupReviewMode ? undoGroupDecision() : applyHistory("undo")));
   byId("redo-button").addEventListener("click", () => void applyHistory("redo"));
   byId("zoom-out").addEventListener("click", () => stepZoom(-1));
   byId("zoom-in").addEventListener("click", () => stepZoom(1));
@@ -2653,7 +2969,7 @@
       event.preventDefault();
       return;
     }
-    if (event.button !== 0 || byId("sheet-image").hidden || state.addItemId || state.addNewSymbolDraft || state.moveFindingId || state.resizeFindingId || state.resizeSession) return;
+    if (event.button !== 0 || byId("sheet-image").hidden || state.addItemId || state.addNewSymbolDraft || state.moveFindingId || state.resizeFindingId || state.resizeCandidateId || state.resizeSession) return;
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest("button, a, select")) return;
     const size = canvasSize();
@@ -2714,7 +3030,7 @@
   viewerStage.addEventListener("pointercancel", (event) => finishAddOccurrenceSelection(event, { canceled: true }));
   viewerStage.addEventListener("pointerup", finishPan);
   viewerStage.addEventListener("pointercancel", finishPan);
-  byId("approve-button").addEventListener("click", async () => { const button = byId("approve-button"); button.disabled = true; try { const payload = await request(`/api/v1/analyses/${state.analysisId}/approve`, { method: "POST" }); state.analysis = payload.analysis; await reloadData(); showToast("Análise aprovada. Os relatórios estão prontos para download."); } catch (error) { showToast(error.message); } finally { button.disabled = false; } });
+  byId("approve-button").addEventListener("click", async () => { const button = byId("approve-button"); button.disabled = true; try { const payload = await request(`/api/v1/analyses/${state.analysisId}/approve`, { method: "POST" }); byId("approval-review-blocker")?.remove(); state.analysis = payload.analysis; await reloadData(); showToast("Análise aprovada. Os relatórios estão prontos para download."); } catch (error) { showApprovalBlocker(error); showToast(error.message); } finally { button.disabled = false; } });
 
   function setAddDialogStep(step) {
     const creating = step === "create";
@@ -2865,6 +3181,7 @@
   });
   document.querySelectorAll("[data-sidebar-open]").forEach((button) => button.addEventListener("click", () => setSidebar(button.dataset.sidebarOpen, false)));
   initializeSidebarState();
+  updateWorkspaceResizers = setupWorkspaceResizers();
   renderHistory();
 
   document.addEventListener("keydown", (event) => {
@@ -2874,10 +3191,22 @@
     const key = event.key.toLowerCase();
     if (key === "z") {
       event.preventDefault();
-      void applyHistory(event.shiftKey ? "redo" : "undo");
+      if (state.groupReviewMode && !event.shiftKey) void undoGroupDecision();
+      else void applyHistory(event.shiftKey ? "redo" : "undo");
     } else if (key === "y") {
       event.preventDefault();
       void applyHistory("redo");
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (!state.groupReviewMode || event.ctrlKey || event.metaKey || event.altKey) return;
+    const target = event.target;
+    if (target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))) return;
+    const key = event.key.toLowerCase();
+    if (key === "n") { event.preventDefault(); nextReviewGroup(); return; }
+    if (key === "enter") {
+      const group = currentReviewGroups().find((entry) => entry.groupId === state.selectedGroupId);
+      if (group?.status === "pending" && group.confidence === "alta" && group.suggestions?.[0]) { event.preventDefault(); void decideGroup(group, "confirm", group.suggestions[0].itemId); }
     }
   });
 

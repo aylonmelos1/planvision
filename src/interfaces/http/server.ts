@@ -2,6 +2,7 @@ import path from "node:path";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import express, { NextFunction, Request, Response } from "express";
 import multer, { MulterError } from "multer";
+import sharp from "sharp";
 import { z } from "zod";
 import { catalogItemById } from "../../infrastructure/catalog";
 import { PlanvisionError } from "../../domain/errors";
@@ -9,6 +10,7 @@ import { appendAnalysisTraceEvent } from "../../infrastructure/logger";
 import { finalizeReports } from "../../application/analysis/pipeline";
 import { cleanupDeletedAnalysisStorage } from "../../application/analysis/analysis-storage-cleanup";
 import { buildReviewFeedbackDraft } from "../../application/learning/review-feedback";
+import { buildReviewGroups, buildReviewGroupsDetailed } from "../../application/review-groups";
 import { Storage } from "../../infrastructure/storage";
 import { AnalysisRecord, AnalysisRepository, BBox, CandidateStatus, Catalog, DiscardReasonCode, Finding, ReviewFeedbackAction, ReviewFeedbackTarget, ReviewSnapshot, ReviewTransaction, SymbolImageUpload, SymbolLibraryInput, SymbolLibraryRecord, SymbolReferenceImage } from "../../domain/types";
 import type { MuseConfig } from "../../adapters/ai/muse";
@@ -78,12 +80,15 @@ const updateFindingSchema = z.object({
   .refine((value) => value.action !== "reject" || Boolean(value.discardReasonCode), "Escolha um motivo para registrar o descarte");
 
 const addFindingSchema = z.object({ sheetId: z.string().min(1), itemId: z.string().min(1), bbox: bboxSchema });
+const candidateBboxUpdateSchema = z.object({ bbox: bboxSchema }).strict();
 const reviewStatusSchema = z.enum(["suggested", "accepted", "corrected", "rejected"]);
 const candidateStatusSchema = z.enum(["classified", "ambiguous", "unclassified", "rejected"]);
 const updateCandidateSchema = z.object({ action: z.enum(["classify", "reject"]), itemId: z.string().optional(), bbox: bboxSchema.optional(), ...discardReasonFields })
   .refine((value) => value.action === "reject" || (!value.discardReasonCode && !value.discardReasonNote), "O motivo só pode ser enviado ao descartar")
   .refine((value) => !value.discardReasonNote || value.discardReasonCode, "Escolha uma categoria para o motivo")
   .refine((value) => value.action !== "reject" || Boolean(value.discardReasonCode), "Escolha um motivo para registrar o descarte");
+const reviewGroupDecisionSchema = z.object({ action: z.enum(["confirm", "not_item"]), itemId: z.string().min(1).optional(), excludedCandidateIds: z.array(z.string().min(1)).max(500).default([]) }).strict()
+  .refine((value) => value.action !== "confirm" || Boolean(value.itemId), "Escolha o item para confirmar o grupo");
 const learningFeedbackQuerySchema = z.object({
   analysisId: z.string().optional(),
   effectiveOnly: z.enum(["true", "false"]).default("true"),
@@ -253,7 +258,7 @@ function publicCatalogItem<T extends Catalog["items"][number]>(item: T): Omit<T,
 
 function sendError(res: Response, error: unknown): void {
   if (error instanceof PlanvisionError) {
-    res.status(error.status).json({ error: { code: error.code, message: error.message } });
+    res.status(error.status).json({ error: { code: error.code, message: error.message, ...(error.details || {}) } });
     return;
   }
   if (error instanceof z.ZodError) {
@@ -765,13 +770,13 @@ export function createApp(dependencies: ServerDependencies): express.Express {
 
   const currentSessionHandler = async (req: Request, res: Response): Promise<void> => {
     preventCaching(res);
-    if (dependencies.accessControl) {
-      const session = await dependencies.accessControl.resolveSession(sessionToken(req));
-      if (!session) { res.status(401).json({ error: { code: "AUTH_REQUIRED", message: "Entre no PlanVision para continuar" } }); return; }
-      res.json({ authenticated: true, principal: session.principal, expiresAt: session.expiresAt });
+    if (!dependencies.accessControl) {
+      res.status(503).json({ error: { code: "AUTHENTICATION_NOT_CONFIGURED", message: "A autenticação de conta não está configurada neste processo" } });
       return;
     }
-    res.json({ authenticated: true });
+    const session = await dependencies.accessControl.resolveSession(sessionToken(req));
+    if (!session) { res.status(401).json({ error: { code: "AUTH_REQUIRED", message: "Entre no PlanVision para continuar" } }); return; }
+    res.json({ authenticated: true, principal: session.principal, expiresAt: session.expiresAt });
   };
   const logoutHandler = async (req: Request, res: Response): Promise<void> => {
     if (dependencies.accessControl) {
@@ -1320,6 +1325,31 @@ export function createApp(dependencies: ServerDependencies): express.Express {
     } catch (error) { sendError(res, error); }
   });
 
+  app.get("/api/v1/analyses/:id/candidates/:candidateId/crop", async (req, res) => {
+    try {
+      const analysisId = routeParam(req.params.id);
+      const candidateId = routeParam(req.params.candidateId);
+      const [candidate, sheets] = await Promise.all([
+        dependencies.repo.listCandidates(analysisId).then((items) => items.find((item) => item.candidateId === candidateId)),
+        dependencies.repo.listSheets(analysisId)
+      ]);
+      const sheet = candidate && sheets.find((item) => item.id === candidate.sheetId);
+      if (!candidate || !sheet?.previewPath) throw new PlanvisionError("CANDIDATE_CROP_NOT_FOUND", "Recorte do candidato não encontrado", 404);
+      const imagePath = dependencies.storage.safeDownloadPath(sheet.previewPath);
+      const image = sharp(await dependencies.storage.readFile(imagePath));
+      const metadata = await image.metadata();
+      if (!metadata.width || !metadata.height) throw new PlanvisionError("CANDIDATE_CROP_NOT_FOUND", "Prévia da prancha inválida", 404);
+      const paddingX = candidate.bbox.width * 0.2;
+      const paddingY = candidate.bbox.height * 0.2;
+      const left = Math.max(0, Math.floor((candidate.bbox.x - paddingX) * metadata.width));
+      const top = Math.max(0, Math.floor((candidate.bbox.y - paddingY) * metadata.height));
+      const right = Math.min(metadata.width, Math.ceil((candidate.bbox.x + candidate.bbox.width + paddingX) * metadata.width));
+      const bottom = Math.min(metadata.height, Math.ceil((candidate.bbox.y + candidate.bbox.height + paddingY) * metadata.height));
+      const crop = await image.extract({ left, top, width: Math.max(1, right - left), height: Math.max(1, bottom - top) }).png().toBuffer();
+      res.type("image/png").send(crop);
+    } catch (error) { sendError(res, error); }
+  });
+
   app.get("/api/v1/analyses/:id/findings", async (req, res) => {
     try {
       const catalog = await dependencies.repo.getCatalogForAnalysis(req.params.id);
@@ -1329,6 +1359,117 @@ export function createApp(dependencies: ServerDependencies): express.Express {
         reviewStatus: typeof req.query.reviewStatus === "string" ? reviewStatusSchema.parse(req.query.reviewStatus) : undefined
       });
       res.json({ findings: findings.map((finding) => ({ ...finding, item: publicCatalogItem(catalogItemById(catalog, finding.itemId)) })) });
+    } catch (error) { sendError(res, error); }
+  });
+
+  app.get("/api/v1/analyses/:id/review-groups", async (req, res) => {
+    try {
+      const analysisId = routeParam(req.params.id);
+      const analysis = await dependencies.repo.getAnalysis(analysisId);
+      if (!analysis) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
+      const [sheets, candidates, findings, catalog] = await Promise.all([
+        dependencies.repo.listSheets(analysisId), dependencies.repo.listCandidates(analysisId),
+        dependencies.repo.listFindings(analysisId), dependencies.repo.getCatalogForAnalysis(analysisId)
+      ]);
+      res.json({ pages: buildReviewGroups({ analysisId, sheets, candidates, findings, catalog }) });
+    } catch (error) { sendError(res, error); }
+  });
+
+  app.post("/api/v1/analyses/:id/review-groups/:groupId/decision", async (req, res) => {
+    try {
+      const analysisId = routeParam(req.params.id);
+      const groupId = routeParam(req.params.groupId);
+      const input = reviewGroupDecisionSchema.parse(req.body);
+      const analysis = await dependencies.repo.getAnalysis(analysisId);
+      if (!analysis) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
+      const [sheets, candidates, findings, catalog] = await Promise.all([
+        dependencies.repo.listSheets(analysisId), dependencies.repo.listCandidates(analysisId),
+        dependencies.repo.listFindings(analysisId), dependencies.repo.getCatalogForAnalysis(analysisId)
+      ]);
+      const { pages, duplicates } = buildReviewGroupsDetailed({ analysisId, sheets, candidates, findings, catalog });
+      const group = pages.flatMap((page) => page.groups).find((entry) => entry.groupId === groupId && (entry.kind !== "removed" || entry.status === "pending"));
+      if (!group) throw new PlanvisionError("REVIEW_GROUP_NOT_FOUND", "Grupo de revisão não encontrado", 404);
+      const memberIds = new Set(group.members.map((member) => member.candidateId));
+      if (input.excludedCandidateIds.some((id) => !memberIds.has(id))) throw new PlanvisionError("REVIEW_GROUP_MEMBER_INVALID", "Há itens selecionados que não pertencem a este grupo", 400);
+      if (input.action === "confirm" && !catalog.items.some((item) => item.id === input.itemId)) throw new PlanvisionError("CATALOG_ITEM_NOT_FOUND", "Item não encontrado no catálogo", 404);
+      const excluded = new Set(input.action === "not_item" ? [...memberIds] : input.excludedCandidateIds);
+      const selected = [...memberIds].filter((id) => !excluded.has(id));
+      const separatedIds = input.action === "confirm" ? [...excluded] : [];
+      const rejectedIds = input.action === "not_item" ? [...memberIds] : [];
+      const duplicateLinks = duplicates.filter((duplicate) => duplicate.groupId === groupId
+        && (memberIds.has(duplicate.mergedIntoCandidateId) || separatedIds.includes(duplicate.mergedIntoCandidateId)));
+      await dependencies.repo.withReviewTransaction(analysisId, async (transaction) => {
+        const before = await transaction.getSnapshot();
+        const transactionSheets = await transaction.listSheets();
+        for (const candidateId of selected) await transaction.updateCandidate(candidateId, { action: "classify", itemId: input.itemId });
+        for (const candidateId of separatedIds) await transaction.updateCandidate(candidateId, { action: "separate" });
+        for (const candidateId of rejectedIds) await transaction.updateCandidate(candidateId, { action: "reject", discardReasonCode: "not_security_item", discardReasonNote: "Grupo marcado como não pertencente aos itens de incêndio" });
+        for (const duplicate of duplicateLinks) await transaction.updateCandidate(duplicate.candidateId, {
+          action: "reject", discardReasonCode: "duplicate", discardReasonNote: `duplicata de ${duplicate.mergedIntoCandidateId}`
+        });
+        const after = await transaction.getSnapshot();
+        const feedback = [...selected.map((candidateId) => ({ candidateId, action: "classify_candidate" as const, reasonCode: undefined as DiscardReasonCode | undefined, reasonNote: undefined as string | undefined })),
+          ...rejectedIds.map((candidateId) => ({ candidateId, action: "reject_candidate" as const, reasonCode: "not_security_item" as const, reasonNote: "Grupo marcado como não pertencente aos itens de incêndio" })),
+          ...duplicateLinks.map(({ candidateId, mergedIntoCandidateId }) => ({ candidateId, action: "reject_candidate" as const, reasonCode: "duplicate" as const, reasonNote: `duplicata de ${mergedIntoCandidateId}` }))]
+          .map(({ candidateId, action, reasonCode, reasonNote }) => buildReviewFeedbackDraft({
+            action, targetType: "candidate", targetId: candidateId, before, after,
+            pageNumbersBySheetId: new Map(transactionSheets.map((sheet) => [sheet.id, sheet.pageNumber])),
+            discardReasonCode: reasonCode,
+            discardReasonNote: reasonNote
+          })).filter((draft): draft is NonNullable<typeof draft> => Boolean(draft));
+        for (const draft of feedback) draft.actorUserId = principalFrom(res)?.id;
+        await transaction.recordHistory(input.action === "confirm" ? `Confirmar grupo: ${group.title}` : `Marcar grupo como não é item: ${group.title}`, before, after, feedback, principalFrom(res)?.id);
+      });
+      await finalizeReports(analysisId, dependencies.repo, dependencies.storage, dependencies.catalog);
+      const [nextCandidates, nextFindings, nextSheets, nextCatalog] = await Promise.all([
+        dependencies.repo.listCandidates(analysisId), dependencies.repo.listFindings(analysisId),
+        dependencies.repo.listSheets(analysisId), dependencies.repo.getCatalogForAnalysis(analysisId)
+      ]);
+      res.json({ pages: buildReviewGroups({ analysisId, sheets: nextSheets, candidates: nextCandidates, findings: nextFindings, catalog: nextCatalog }), history: await dependencies.repo.getReviewHistory(analysisId) });
+    } catch (error) { sendError(res, error); }
+  });
+
+  app.post("/api/v1/analyses/:id/review-groups/:groupId/members/:candidateId/separate", async (req, res) => {
+    try {
+      const analysisId = routeParam(req.params.id);
+      const groupId = routeParam(req.params.groupId);
+      const candidateId = routeParam(req.params.candidateId);
+      const [sheets, candidates, findings, catalog] = await Promise.all([
+        dependencies.repo.listSheets(analysisId), dependencies.repo.listCandidates(analysisId),
+        dependencies.repo.listFindings(analysisId), dependencies.repo.getCatalogForAnalysis(analysisId)
+      ]);
+      const { pages, duplicates } = buildReviewGroupsDetailed({ analysisId, sheets, candidates, findings, catalog });
+      const group = pages.flatMap((page) => page.groups).find((entry) => entry.groupId === groupId);
+      if (!group || group.kind === "removed" || !group.members.some((member) => member.candidateId === candidateId)) {
+        throw new PlanvisionError("REVIEW_GROUP_MEMBER_INVALID", "O candidato não pertence a este grupo", 404);
+      }
+      const duplicateLinks = duplicates.filter((duplicate) => duplicate.groupId === groupId && duplicate.mergedIntoCandidateId === candidateId);
+      await dependencies.repo.withReviewTransaction(analysisId, async (transaction) => {
+        const before = await transaction.getSnapshot();
+        await transaction.updateCandidate(candidateId, { action: "separate" });
+        for (const duplicate of duplicateLinks) await transaction.updateCandidate(duplicate.candidateId, {
+          action: "reject", discardReasonCode: "duplicate", discardReasonNote: `duplicata de ${candidateId}`
+        });
+        await transaction.recordHistory(`Separar item do grupo: ${candidateId}`, before, await transaction.getSnapshot(), undefined, principalFrom(res)?.id);
+      });
+      const [nextSheets, nextCandidates, nextFindings, nextCatalog] = await Promise.all([
+        dependencies.repo.listSheets(analysisId), dependencies.repo.listCandidates(analysisId),
+        dependencies.repo.listFindings(analysisId), dependencies.repo.getCatalogForAnalysis(analysisId)
+      ]);
+      res.json({ pages: buildReviewGroups({ analysisId, sheets: nextSheets, candidates: nextCandidates, findings: nextFindings, catalog: nextCatalog }), history: await dependencies.repo.getReviewHistory(analysisId) });
+    } catch (error) { sendError(res, error); }
+  });
+
+  app.post("/api/v1/analyses/:id/review-groups/undo", async (req, res) => {
+    try {
+      const analysisId = routeParam(req.params.id);
+      const history = await dependencies.repo.undoReviewHistory(analysisId, principalFrom(res)?.id);
+      await finalizeReports(analysisId, dependencies.repo, dependencies.storage, dependencies.catalog);
+      const [sheets, candidates, findings, catalog] = await Promise.all([
+        dependencies.repo.listSheets(analysisId), dependencies.repo.listCandidates(analysisId),
+        dependencies.repo.listFindings(analysisId), dependencies.repo.getCatalogForAnalysis(analysisId)
+      ]);
+      res.json({ pages: buildReviewGroups({ analysisId, sheets, candidates, findings, catalog }), history });
     } catch (error) { sendError(res, error); }
   });
 
@@ -1445,6 +1586,22 @@ export function createApp(dependencies: ServerDependencies): express.Express {
     } catch (error) { sendError(res, error); }
   });
 
+  app.patch("/api/v1/analyses/:id/candidates/:candidateId/bbox", async (req, res) => {
+    try {
+      const analysisId = routeParam(req.params.id);
+      const candidateId = routeParam(req.params.candidateId);
+      const { bbox } = candidateBboxUpdateSchema.parse(req.body);
+      const candidate = await withReviewHistory(
+        dependencies.repo, analysisId, "Ajustar caixa do candidato",
+        { action: "resize", targetType: "candidate", targetId: candidateId },
+        (transaction) => transaction.updateCandidate(candidateId, { action: "resize", bbox }),
+        { actorUserId: principalFrom(res)?.id }
+      );
+      await finalizeReports(analysisId, dependencies.repo, dependencies.storage, dependencies.catalog);
+      res.json({ candidate, history: await dependencies.repo.getReviewHistory(analysisId) });
+    } catch (error) { sendError(res, error); }
+  });
+
   app.patch("/api/v1/analyses/:id/findings/:findingId", async (req, res) => {
     try {
       const input = updateFindingSchema.parse(req.body);
@@ -1546,7 +1703,21 @@ export function createApp(dependencies: ServerDependencies): express.Express {
       const analysis = await dependencies.repo.approveAnalysis(req.params.id, principalFrom(res)?.id);
       await finalizeReports(req.params.id, dependencies.repo, dependencies.storage, dependencies.catalog);
       res.json({ analysis });
-    } catch (error) { sendError(res, error); }
+    } catch (error) {
+      if (error instanceof PlanvisionError && error.code === "CANDIDATE_REVIEW_REQUIRED") {
+        try {
+          const [sheets, candidates, findings, catalog] = await Promise.all([
+            dependencies.repo.listSheets(req.params.id), dependencies.repo.listCandidates(req.params.id),
+            dependencies.repo.listFindings(req.params.id), dependencies.repo.getCatalogForAnalysis(req.params.id)
+          ]);
+          const pendingCandidateIds = candidates.filter((candidate) => candidate.status === "unclassified" || candidate.status === "ambiguous").map((candidate) => candidate.candidateId);
+          const pendingIds = new Set(pendingCandidateIds);
+          const pendingGroupIds = buildReviewGroups({ analysisId: req.params.id, sheets, candidates, findings, catalog })
+            .flatMap((page) => page.groups).filter((group) => group.members.some((member) => pendingIds.has(member.candidateId))).map((group) => group.groupId);
+          throw new PlanvisionError(error.code, error.message, error.status, { pendingCandidateIds, pendingGroupIds });
+        } catch (enrichedError) { sendError(res, enrichedError); }
+      } else sendError(res, error);
+    }
   });
 
   app.get("/api/v1/analyses/:id/artifacts/:kind", async (req, res) => {

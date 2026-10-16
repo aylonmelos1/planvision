@@ -1129,17 +1129,27 @@ export class PostgresRepository implements AnalysisRepository {
       [id, candidate.sheetId, candidate.candidateId]
     );
     const findingId = linked.rowCount ? String(linked.rows[0].id) : undefined;
-    if (input.action === "reject") {
+    if (input.action === "move" || input.action === "resize") {
+      if (!input.bbox) throw new PlanvisionError("BBOX_REQUIRED", "Informe a área corrigida do candidato");
+      await this.pool.query("UPDATE analysis_candidates SET bbox=$3::jsonb,updated_at=$4 WHERE analysis_id=$1 AND candidate_id=$2", [id, candidateId, JSON.stringify(input.bbox), now()]);
+      if (findingId) await this.pool.query("UPDATE findings SET bbox=$3::jsonb,updated_at=$4 WHERE analysis_id=$1 AND id=$2", [id, findingId, JSON.stringify(input.bbox), now()]);
+    } else if (input.action === "separate") {
+      const evidence = JSON.stringify({ ...candidate.evidence, reviewGroupState: "separated" });
+      await this.pool.query("UPDATE analysis_candidates SET status='unclassified',selected_item_id=NULL,evidence=$3::jsonb,discard_reason_code=NULL,discard_reason_note=NULL,updated_at=$4 WHERE analysis_id=$1 AND candidate_id=$2", [id, candidateId, evidence, now()]);
+      if (findingId) await this.pool.query("UPDATE findings SET review_status='suggested',confidence='baixa',discard_reason_code=NULL,discard_reason_note=NULL,updated_at=$3 WHERE analysis_id=$1 AND id=$2", [id, findingId, now()]);
+    } else if (input.action === "reject") {
       const discardReasonCode = input.discardReasonCode ?? null;
       const discardReasonNote = input.discardReasonNote?.trim() || null;
-      await this.pool.query("UPDATE analysis_candidates SET status='rejected',selected_item_id=NULL,discard_reason_code=$3,discard_reason_note=$4,updated_at=$5 WHERE analysis_id=$1 AND candidate_id=$2", [id, candidateId, discardReasonCode, discardReasonNote, now()]);
+      const { reviewGroupState: _reviewGroupState, ...evidence } = candidate.evidence;
+      await this.pool.query("UPDATE analysis_candidates SET status='rejected',selected_item_id=NULL,evidence=$5::jsonb,discard_reason_code=$3,discard_reason_note=$4,updated_at=$6 WHERE analysis_id=$1 AND candidate_id=$2", [id, candidateId, discardReasonCode, discardReasonNote, JSON.stringify(evidence), now()]);
       if (findingId) await this.pool.query("UPDATE findings SET review_status='rejected',discard_reason_code=$3,discard_reason_note=$4,updated_at=$5 WHERE analysis_id=$1 AND id=$2", [id, findingId, discardReasonCode, discardReasonNote, now()]);
     } else {
       if (!input.itemId) throw new PlanvisionError("ITEM_REQUIRED", "Escolha o item que corresponde ao candidato");
       catalogItemById(await this.getCatalogForAnalysis(id), input.itemId);
       const bbox = input.bbox || candidate.bbox;
       const alternatives = JSON.stringify([{ itemId: input.itemId, confidence: "alta", reason: "Classificado durante a conferência" }]);
-      await this.pool.query("UPDATE analysis_candidates SET status='classified',selected_item_id=$3,bbox=$4::jsonb,alternatives=$5::jsonb,discard_reason_code=NULL,discard_reason_note=NULL,updated_at=$6 WHERE analysis_id=$1 AND candidate_id=$2", [id, candidateId, input.itemId, JSON.stringify(bbox), alternatives, now()]);
+      const { reviewGroupState: _reviewGroupState, ...evidence } = candidate.evidence;
+      await this.pool.query("UPDATE analysis_candidates SET status='classified',selected_item_id=$3,bbox=$4::jsonb,alternatives=$5::jsonb,evidence=$6::jsonb,discard_reason_code=NULL,discard_reason_note=NULL,updated_at=$7 WHERE analysis_id=$1 AND candidate_id=$2", [id, candidateId, input.itemId, JSON.stringify(bbox), alternatives, JSON.stringify(evidence), now()]);
       if (findingId) {
         await this.pool.query("UPDATE findings SET item_id=$3,bbox=$4::jsonb,confidence='alta',review_status='corrected',discard_reason_code=NULL,discard_reason_note=NULL,updated_at=$5 WHERE analysis_id=$1 AND id=$2", [id, findingId, input.itemId, JSON.stringify(bbox), now()]);
       } else {
@@ -1153,7 +1163,7 @@ export class PostgresRepository implements AnalysisRepository {
     }
     await this.pool.query("UPDATE analyses SET status='ready_for_review',requires_review=TRUE,approved_at=NULL,updated_at=$2 WHERE id=$1 AND status='approved'", [id, now()]);
     await this.pool.query("INSERT INTO review_events (analysis_id,finding_id,action,payload) VALUES ($1,$2,$3,$4::jsonb)", [id, findingId || null, `candidate_${input.action}`, JSON.stringify(input)]);
-    const updated = await this.listCandidates(id, { status: input.action === "reject" ? "rejected" : "classified" });
+    const updated = await this.listCandidates(id);
     const result = updated.find((entry) => entry.candidateId === candidateId);
     if (!result) throw new PlanvisionError("CANDIDATE_NOT_FOUND", "Candidato visual não encontrado", 404);
     return result;
@@ -1253,7 +1263,7 @@ export class PostgresRepository implements AnalysisRepository {
     };
   }
 
-  async recordReviewHistory(id: string, label: string, before: ReviewSnapshot, after: ReviewSnapshot, feedback?: ReviewFeedbackDraft, actorUserId?: string): Promise<void> {
+  async recordReviewHistory(id: string, label: string, before: ReviewSnapshot, after: ReviewSnapshot, feedback?: ReviewFeedbackDraft | ReviewFeedbackDraft[], actorUserId?: string): Promise<void> {
     if (JSON.stringify(before) === JSON.stringify(after)) return;
     const analysis = await this.getAnalysis(id);
     if (!analysis) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
@@ -1273,10 +1283,11 @@ export class PostgresRepository implements AnalysisRepository {
         [id, actorUserId ?? null, label, JSON.stringify(before), JSON.stringify(after)]
       );
       const historyId = Number(history.rows[0].id);
-      if (feedback) {
+      const feedbackItems = feedback ? (Array.isArray(feedback) ? feedback : [feedback]) : [];
+      for (const feedbackItem of feedbackItems) {
         await client.query(
           "UPDATE review_feedback SET effective=FALSE WHERE analysis_id=$1 AND target_type=$2 AND target_id=$3 AND effective=TRUE",
-          [id, feedback.targetType, feedback.targetId]
+          [id, feedbackItem.targetType, feedbackItem.targetId]
         );
         await client.query(
           `INSERT INTO review_feedback (
@@ -1288,14 +1299,14 @@ export class PostgresRepository implements AnalysisRepository {
              $20,$21,$22,$23,$24,$25,$26,TRUE,FALSE
            )`,
           [
-            randomUUID(), id, historyId, feedback.action, feedback.targetType, feedback.targetId,
-            feedback.sheetId ?? null, feedback.pageNumber ?? null,
-            feedback.findingId ?? null, feedback.candidateId ?? null, feedback.label,
-            feedback.proposedItemId ?? null, feedback.confirmedItemId ?? null, feedback.rejectedItemId ?? null,
-            feedback.discardReasonCode ?? null, feedback.discardReasonNote?.trim() || null,
-            JSON.stringify(feedback.proposedBbox ?? null), JSON.stringify(feedback.correctedBbox ?? null), JSON.stringify(feedback.features),
-            analysis.catalogVersion, analysis.inputSha256, analysis.provider ?? null, feedback.features.jevChoice ?? null,
-            feedback.features.modelConfidence ?? null, feedback.features.confidenceScore ?? null, actorUserId ?? null
+            randomUUID(), id, historyId, feedbackItem.action, feedbackItem.targetType, feedbackItem.targetId,
+            feedbackItem.sheetId ?? null, feedbackItem.pageNumber ?? null,
+            feedbackItem.findingId ?? null, feedbackItem.candidateId ?? null, feedbackItem.label,
+            feedbackItem.proposedItemId ?? null, feedbackItem.confirmedItemId ?? null, feedbackItem.rejectedItemId ?? null,
+            feedbackItem.discardReasonCode ?? null, feedbackItem.discardReasonNote?.trim() || null,
+            JSON.stringify(feedbackItem.proposedBbox ?? null), JSON.stringify(feedbackItem.correctedBbox ?? null), JSON.stringify(feedbackItem.features),
+            analysis.catalogVersion, analysis.inputSha256, analysis.provider ?? null, feedbackItem.features.jevChoice ?? null,
+            feedbackItem.features.modelConfidence ?? null, feedbackItem.features.confidenceScore ?? null, actorUserId ?? null
           ]
         );
       }
@@ -1304,8 +1315,8 @@ export class PostgresRepository implements AnalysisRepository {
         label,
         before: dossierSnapshot(before),
         after: dossierSnapshot(after),
-        feedback: feedback ? JSON.parse(JSON.stringify(feedback)) as Record<string, unknown> : null
-      }, actorUserId, feedback?.targetType, feedback?.targetId);
+        feedback: feedbackItems.length ? JSON.parse(JSON.stringify(feedbackItems)) as Record<string, unknown> : null
+      }, actorUserId, feedbackItems[0]?.targetType, feedbackItems[0]?.targetId);
       await client.query(
         `DELETE FROM review_history
          WHERE analysis_id=$1
@@ -1429,8 +1440,10 @@ export class PostgresRepository implements AnalysisRepository {
       if (analysisResult.rows[0].status !== "ready_for_review") throw new PlanvisionError("ANALYSIS_NOT_READY", "A análise ainda não está pronta para aprovação", 409);
       const pending = await client.query("SELECT count(*)::int AS count FROM findings WHERE analysis_id=$1 AND review_status='suggested' AND confidence <> 'alta'", [id]);
       if (Number(pending.rows[0].count) > 0) throw new PlanvisionError("REVIEW_REQUIRED", "Ainda há ocorrências que precisam de conferência");
-      const pendingCandidates = await client.query("SELECT count(*)::int AS count FROM analysis_candidates WHERE analysis_id=$1 AND status IN ('unclassified','ambiguous')", [id]);
-      if (Number(pendingCandidates.rows[0].count) > 0) throw new PlanvisionError("CANDIDATE_REVIEW_REQUIRED", "Ainda há candidatos visuais sem classificação ou com conflito");
+      const pendingCandidates = await client.query("SELECT candidate_id FROM analysis_candidates WHERE analysis_id=$1 AND status IN ('unclassified','ambiguous') ORDER BY candidate_id", [id]);
+      if (pendingCandidates.rows.length > 0) throw new PlanvisionError("CANDIDATE_REVIEW_REQUIRED", "Ainda há candidatos visuais sem classificação ou com conflito", 409, {
+        pendingCandidateIds: pendingCandidates.rows.map((row: Record<string, unknown>) => String(row.candidate_id))
+      });
       await client.query("UPDATE findings SET review_status='accepted',updated_at=$2 WHERE analysis_id=$1 AND review_status='suggested'", [id, now()]);
       const approvedAt = now();
       await client.query("UPDATE analyses SET status='approved',progress_stage='Análise aprovada',requires_review=FALSE,approved_at=$2,updated_at=$2 WHERE id=$1", [id, approvedAt]);

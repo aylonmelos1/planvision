@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import path from "node:path";
 import { mkdir } from "node:fs/promises";
-import { AnalysisProvenance, AnalysisRepository, BBox, CandidateAlternative, Catalog, CatalogItem, Evidence, Finding, HumanReviewedOccurrenceExample, PageRegionKind, PipelineOutput, PipelinePage, ProgressUpdate, VisionTile } from "../../domain/types";
+import { AnalysisProvenance, AnalysisRepository, BBox, CandidateAlternative, Catalog, CatalogItem, Confidence, Evidence, Finding, HumanReviewedOccurrenceExample, LegendRow, LegendRowDecision, PageRegionKind, PipelineOutput, PipelinePage, ProgressUpdate, VisionTile } from "../../domain/types";
 import { AppConfig } from "../../config/index";
 import { Storage } from "../../infrastructure/storage";
 import { buildCsv, buildMarkdown } from "../reports";
@@ -10,9 +10,17 @@ import { hasReliablePlanRegion, isReliablePageLayout, MuseSparkProvider, museCon
 import { GeminiFlashProvider, geminiConfigurationError } from "../../adapters/ai/gemini";
 import { jevConfigurationError, JevSystemOneProvider, type JevBatchProgress } from "../../adapters/ai/jev";
 import { eligibleItemsForCandidate, matchProjectCode } from "../../adapters/ai/jev-context";
+import { AUTO_APPROVE_MIN_CONFIDENCE_SCORE } from "../../domain/confidence";
 import { PlanvisionError } from "../../domain/errors";
 import { AnalysisTraceLogger, LoggerLike, persistAnalysisTrace } from "../../infrastructure/logger";
-import { normalizeProgressUpdate } from "./progress";
+import {
+  legendClassificationHeartbeatStage,
+  legendClassificationPercent,
+  legendClassificationProgressStage,
+  normalizeProgressUpdate,
+  vectorMatchHeartbeatStage,
+  vectorMatchInspectionStage
+} from "./progress";
 import { buildAnalysisProvenance } from "../dossier/analysis-provenance";
 
 const execFileAsync = promisify(execFile);
@@ -23,6 +31,7 @@ type Inspection = {
   activeItemIds: string[];
   warnings: string[];
   provider: string;
+  vectorLegendMatchEnabled?: boolean;
 };
 
 type InspectionOptions = {
@@ -30,6 +39,8 @@ type InspectionOptions = {
   pageNumbers?: number[];
   forcePlanPages?: number[];
   artifactName?: string;
+  /** Runs the worker's legend-guided vector matcher (`--vector-legend-match`) on every selected page. */
+  vectorLegendMatch?: boolean;
 };
 
 export function planDetectionTargets(
@@ -88,6 +99,12 @@ function sameCandidateLocation(left: Finding["bbox"], right: Finding["bbox"]): b
   return (overlap && Math.hypot(lx - rx, ly - ry) < 0.008) || Math.hypot(lx - rx, ly - ry) < 0.0045;
 }
 
+function vectorBoxesOverlapEnough(left: BBox, right: BBox): boolean {
+  const intersection = bboxIntersectionArea(left, right);
+  const smaller = Math.min(left.width * left.height, right.width * right.height);
+  return smaller > 0 && intersection / smaller >= 0.5;
+}
+
 function normalizedAnchor(value: string | undefined): string | undefined {
   const normalized = value?.trim().toUpperCase().replace(/\s+/g, "");
   return normalized || undefined;
@@ -106,6 +123,13 @@ function sameVisionCandidate(left: VisionCandidate, right: VisionCandidate): boo
   const leftId = left.evidence.candidateId;
   const rightId = right.evidence.candidateId;
   if (leftId && rightId && leftId === rightId) return true;
+  const leftVector = left.evidence.detectionMethod === "vector_legend_match";
+  const rightVector = right.evidence.detectionMethod === "vector_legend_match";
+  if (leftVector && rightVector) {
+    const intersection = bboxIntersectionArea(left.bbox, right.bbox);
+    const smaller = Math.min(left.bbox.width * left.bbox.height, right.bbox.width * right.bbox.height);
+    return smaller > 0 && intersection / smaller >= 0.5;
+  }
   if (!candidateAnchorsAreCompatible(left, right)) return false;
   return sameCandidateLocation(left.bbox, right.bbox);
 }
@@ -126,6 +150,12 @@ export function deduplicateVisionCandidates(candidates: VisionCandidate[]): Visi
   }
 
   return clusters.flatMap((cluster) => {
+    const vectorMatches = cluster.filter((candidate) => candidate.evidence.detectionMethod === "vector_legend_match");
+    if (vectorMatches.length > 0) {
+      const rank = (candidate: VisionCandidate): number => candidate.evidence.matchMethod === "vector-match" ? 3 : candidate.evidence.matchMethod === "red-text-code" ? 2 : 1;
+      const priority = Math.max(...vectorMatches.map(rank));
+      cluster = vectorMatches.filter((candidate) => rank(candidate) === priority);
+    }
     const byItem = new Map<string, VisionCandidate[]>();
     for (const candidate of cluster) {
       if (!candidate.itemId) continue;
@@ -235,7 +265,9 @@ export function mergeFindings(
           if (finding.evidence.candidateId === classifiedCandidate.evidence.candidateId) return true;
           const findingAnchor = normalizedAnchor(finding.evidence.anchorText);
           const candidateAnchor = normalizedAnchor(classifiedCandidate.evidence.anchorText);
-          return (!findingAnchor || !candidateAnchor || findingAnchor === candidateAnchor) && sameCandidateLocation(finding.bbox, classifiedCandidate.bbox);
+          const bothVector = finding.evidence.detectionMethod === "vector_legend_match" && classifiedCandidate.evidence.detectionMethod === "vector_legend_match";
+          return (!findingAnchor || !candidateAnchor || findingAnchor === candidateAnchor)
+            && (bothVector ? vectorBoxesOverlapEnough(finding.bbox, classifiedCandidate.bbox) : sameCandidateLocation(finding.bbox, classifiedCandidate.bbox));
         }
         return closeEnough(finding.bbox, classifiedCandidate.bbox);
       });
@@ -273,7 +305,11 @@ export function mergeFindings(
         && finding.source !== "jev"
         && (!normalizedAnchor(finding.evidence.anchorText) || !normalizedAnchor(classifiedCandidate.evidence.anchorText)
           || normalizedAnchor(finding.evidence.anchorText) === normalizedAnchor(classifiedCandidate.evidence.anchorText))
-        && (classifiedCandidate.evidence.candidateId ? sameCandidateLocation(finding.bbox, classifiedCandidate.bbox) : samePhysicalSymbol(finding.bbox, classifiedCandidate.bbox))
+        && (classifiedCandidate.evidence.candidateId
+          ? finding.evidence.detectionMethod === "vector_legend_match" && classifiedCandidate.evidence.detectionMethod === "vector_legend_match"
+            ? vectorBoxesOverlapEnough(finding.bbox, classifiedCandidate.bbox)
+            : sameCandidateLocation(finding.bbox, classifiedCandidate.bbox)
+          : samePhysicalSymbol(finding.bbox, classifiedCandidate.bbox))
       );
       if (strongerEvidence) continue;
       result.push(classifiedCandidate);
@@ -288,6 +324,9 @@ function keepUnscopedFindingsForReview(
   const unresolvedPages = new Set(pages.filter((page) => page.scopeApplied === false).map((page) => page.pageNumber));
   return findings.map((finding) => {
     if (!unresolvedPages.has(finding.pageNumber) || !finding.evidence.candidateId) return finding;
+    // The vector matcher's own legend/exclusion regions are authoritative for
+    // its lane; an uncertain Muse/Gemini scope must not demote it.
+    if (finding.source === "vector-legend") return finding;
     return {
       ...finding,
       confidence: finding.confidence === "alta" ? "media" as const : finding.confidence,
@@ -319,6 +358,14 @@ function pageScopeRegions(page: PipelinePage) {
 function regionContainsPoint(region: NonNullable<PipelinePage["scopeRegions"]>[number], x: number, y: number): boolean {
   return x >= region.bbox.x && x <= region.bbox.x + region.bbox.width
     && y >= region.bbox.y && y <= region.bbox.y + region.bbox.height;
+}
+
+function tileInMuseExclusion(page: PipelinePage, tile: VisionTile): boolean {
+  const { exclusions } = pageScopeRegions(page);
+  const box = tileBbox(tile);
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  return exclusions.some((region) => regionContainsPoint(region, x, y));
 }
 
 function pointIsInConfirmedPlan(page: PipelinePage, x: number, y: number): boolean {
@@ -393,7 +440,11 @@ function tileEvidence(tile: VisionTile): Evidence {
     visualEmbeddingMethod: tile.visualEmbeddingMethod,
     visualScoreType: tile.visualScoreType,
     visualMatches: tile.visualMatches,
-    visualMatchMargin: tile.visualMatchMargin
+    visualMatchMargin: tile.visualMatchMargin,
+    // Vector-lane provenance only exists with VECTOR_LEGEND_MATCH_ENABLED.
+    ...(tile.legendId ? { legendId: tile.legendId } : {}),
+    ...(typeof tile.legendMatchScore === "number" ? { legendMatchScore: tile.legendMatchScore } : {}),
+    ...(tile.clusterGroupId ? { clusterGroupId: tile.clusterGroupId } : {})
   };
 }
 
@@ -508,7 +559,9 @@ export function applyVisionToCandidates(pages: PipelinePage[], model: VisionCand
   const byKey = new Map(normalizedModel.map((candidate) => [`${candidate.pageNumber}:${candidate.candidateId}`, candidate]));
   const output = base.map((candidate) => {
     const decision = byKey.get(`${candidate.pageNumber}:${candidate.candidateId}`);
-    if (unresolvedPages.has(candidate.pageNumber)) {
+    // Vector-legend decisions keep their own outcome on pages whose useful
+    // area the visual model could not confirm (matcher regions are authoritative).
+    if (unresolvedPages.has(candidate.pageNumber) && decision?.source !== "vector-legend") {
       const suggestions = [
         ...candidate.alternatives,
         ...(candidate.selectedItemId ? [{
@@ -632,6 +685,684 @@ export function applyVisionToCandidates(pages: PipelinePage[], model: VisionCand
   return output;
 }
 
+// ---------------------------------------------------------------------------
+// Vector legend lane (VECTOR_LEGEND_MATCH_ENABLED)
+//
+// The worker's deterministic matcher pairs plan geometry with the plan's own
+// legend. Jev classifies each legend row (and each red code without a row)
+// once per page, and every occurrence inherits that row decision. Occurrences
+// whose row failed, or that have no row, keep today's per-candidate path.
+// ---------------------------------------------------------------------------
+
+type VectorLaneEvidence = VisionCandidate["evidence"] & Pick<Evidence,
+  "detectionMethod" | "matchMethod" | "legendId" | "legendText" | "legendMatchScore" | "legendClassSource" | "clusterGroupId" | "propagatedFromCandidateId">;
+
+/** Minimum geometric match score for the vector lane to keep the "alta" band. */
+export const VECTOR_LEGEND_HIGH_MATCH_SCORE = AUTO_APPROVE_MIN_CONFIDENCE_SCORE;
+
+/** Detection emitted by the worker's legend-guided vector matcher (`--vector-legend-match`). */
+export function isVectorLegendTile(tile: Pick<VisionTile, "detectionMethod">): boolean {
+  return tile.detectionMethod === "vector_legend_match";
+}
+
+/** Canonical red project code (E5, S1, HID19…) used to group occurrences that have no legend row. */
+export function canonicalLegendCode(value: string | undefined): string | undefined {
+  const normalized = value?.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9]+/g, "");
+  return normalized && /^[A-Z]{1,6}\d{1,4}[A-Z]?$/.test(normalized) ? normalized : undefined;
+}
+
+/** Row a vector occurrence inherits from: its matched legend row, or the pseudo-row of its red code. */
+export function legendRowIdForTile(tile: VisionTile): string | undefined {
+  if (tile.legendId) return tile.legendId;
+  if (!isVectorLegendTile(tile)) return undefined;
+  const code = canonicalLegendCode(tile.anchorText);
+  return code ? `code:${code}` : undefined;
+}
+
+/**
+ * Red codes printed on the plan without a legend row (E1, S1, HID-19…) become
+ * one pseudo-row per code, decided by Jev once per page in the same call as the
+ * legend rows. The bbox is the first occurrence's box, as [x0, y0, x1, y1].
+ */
+export function buildCodePseudoRows(tiles: VisionTile[], existingRowIds: Iterable<string> = []): LegendRow[] {
+  const reserved = new Set(existingRowIds);
+  const groups = new Map<string, VisionTile[]>();
+  for (const tile of tiles) {
+    if (tile.legendId || !isVectorLegendTile(tile)) continue;
+    const code = canonicalLegendCode(tile.anchorText);
+    if (!code || reserved.has(`code:${code}`)) continue;
+    groups.set(code, [...(groups.get(code) || []), tile]);
+  }
+  return [...groups.entries()].map(([code, occurrences]) => {
+    const first = occurrences[0];
+    const printed = (first.anchorText || code).replace(/\s+/g, "").toUpperCase().slice(0, 24);
+    const description = occurrences
+      .map((tile) => tile.codeDescription?.replace(/\s+/g, " ").trim().slice(0, 300))
+      .find((value): value is string => Boolean(value));
+    const box = tileBbox(first);
+    return {
+      legendId: `code:${code}`,
+      text: `Código de projeto ${printed} marcado na planta${description ? `: ${description}` : ""}`,
+      code: printed,
+      bbox: [box.x, box.y, box.x + box.width, box.y + box.height] as [number, number, number, number],
+      kind: "code" as const
+    };
+  });
+}
+
+/** Same thresholds as Jev's band (0.75 = automatic-approval minimum, 0.5). */
+function confidenceBand(value: number): Confidence {
+  if (value >= AUTO_APPROVE_MIN_CONFIDENCE_SCORE) return "alta";
+  if (value >= 0.5) return "media";
+  return "baixa";
+}
+
+function capConfidence(value: Confidence, ceiling: Confidence): Confidence {
+  return confidenceRank(value) > confidenceRank(ceiling) ? ceiling : value;
+}
+
+function finiteUnitScore(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : undefined;
+}
+
+function projectCodeItemIn(code: string, items: CatalogItem[]): CatalogItem | undefined {
+  return items.find((item) => item.category === "Sinalizações do projeto" && (
+    item.id === `sinalizacao_${code.toLowerCase()}`
+    || item.aliases.some((alias) => normalizeProjectCode(alias) === code)
+  ));
+}
+
+function quotedLegendText(text: string | undefined, legendId: string): string {
+  const value = text?.replace(/\s+/g, " ").trim().slice(0, 160);
+  return value ? `"${value}" (${legendId})` : legendId;
+}
+
+function vectorLaneEvidence(tile: VisionTile, extra: Partial<VectorLaneEvidence> & Pick<VectorLaneEvidence, "source" | "reason">): VectorLaneEvidence {
+  return {
+    tileId: tile.id,
+    candidateId: tile.id,
+    candidateKind: tile.candidateKind,
+    candidateFamily: tile.candidateFamily,
+    detectionMethod: tile.detectionMethod,
+    matchMethod: tile.matchMethod,
+    vectorMatch: tile.vectorMatch,
+    anchorText: tile.anchorText,
+    nearbyCodeTexts: tile.nearbyCodeTexts,
+    shapeDescription: tile.shapeDescription,
+    spatialTextRelations: tile.spatialTextRelations,
+    colorSignal: tile.colorSignal,
+    redRatio: tile.redRatio,
+    greenRatio: tile.greenRatio,
+    ...extra
+  };
+}
+
+export type LegendDecisionApplication = {
+  /** Inherited classes (autoAccepted rows) and suggestion-only candidates (ambiguous). */
+  candidates: VisionCandidate[];
+  /** Occurrences of manual_review rows: unclassified, outside the total, never re-sent per candidate. */
+  reviewCandidates: VisionCandidate[];
+  /** Failed rows, rows without a decision, and tiles without a row: keep the per-candidate path. */
+  remainingTiles: VisionTile[];
+};
+
+/**
+ * Applies Jev's legend-row decisions to the page's vector occurrences.
+ * - classified + autoAccepted → inherits the class (source "vector-legend",
+ *   confidenceScore = min(probability, legendMatchScore); band "alta" only with
+ *   a high match score — an occurrence tied to a code pseudo-row by its own
+ *   printed code counts as an exact link, 1.0, when the worker reports none);
+ * - classified below the thresholds → ambiguous candidate carrying the suggestion;
+ * - manual_review → unclassified review candidate, never counted;
+ * - failed / missing decision / no row → remaining tiles (per-candidate path).
+ * A project code printed on the occurrence that maps to another catalog item
+ * turns the occurrence ambiguous, as in applyVisionToCandidates.
+ */
+export function applyLegendDecisionsToTiles(
+  page: Pick<PipelinePage, "pageNumber">,
+  tiles: VisionTile[],
+  decisions: Map<string, LegendRowDecision>,
+  options: { catalogItems: CatalogItem[]; rows?: LegendRow[]; highMatchScore?: number }
+): LegendDecisionApplication {
+  const rowsById = new Map((options.rows || []).map((row) => [row.legendId, row] as const));
+  const itemsById = new Map(options.catalogItems.map((item) => [item.id, item] as const));
+  const highMatchScore = options.highMatchScore ?? VECTOR_LEGEND_HIGH_MATCH_SCORE;
+  const result: LegendDecisionApplication = { candidates: [], reviewCandidates: [], remainingTiles: [] };
+  for (const tile of tiles) {
+    const legendId = legendRowIdForTile(tile);
+    const decision = legendId ? decisions.get(legendId) : undefined;
+    if (!legendId || !decision || decision.outcome === "failed" || (decision.outcome === "classified" && !decision.itemId)) {
+      result.remainingTiles.push(tile);
+      continue;
+    }
+    const row = rowsById.get(legendId);
+    const legendText = row?.text.replace(/\s+/g, " ").trim().slice(0, 300) || undefined;
+    const rowLabel = quotedLegendText(legendText, legendId);
+    const reportedMatchScore = finiteUnitScore(tile.legendMatchScore);
+    // Only a printed red code with an explicit balloon is an exact pseudo-row link.
+    const codePseudoRowLink = !tile.legendId && tile.matchMethod === "red-text-code" && Boolean(tile.vectorMatch?.balloon || tile.anchorText) && legendId.startsWith("code:");
+    const matchScore = reportedMatchScore ?? finiteUnitScore(tile.vectorMatch?.score) ?? (codePseudoRowLink ? 1 : undefined);
+    const common = {
+      pageNumber: page.pageNumber,
+      candidateId: tile.id,
+      bbox: tileBbox(tile),
+      contextBbox: tileContextBbox(tile),
+      source: "vector-legend" as const
+    };
+    const legendEvidence = {
+      legendId,
+      ...(legendText ? { legendText } : {}),
+      ...(reportedMatchScore !== undefined ? { legendMatchScore: reportedMatchScore } : {}),
+      legendClassSource: "jev" as const,
+      modelConfidence: decision.confidence
+    };
+    if (decision.outcome === "manual_review") {
+      result.reviewCandidates.push({
+        ...common,
+        itemId: undefined,
+        alternatives: [],
+        confidence: "baixa",
+        evidence: vectorLaneEvidence(tile, {
+          ...legendEvidence,
+          source: "vector-legend",
+          jevChoice: "manual_review",
+          autoApproved: false,
+          reason: `Jev encaminhou a linha da legenda ${rowLabel} para revisão humana (manual_review); ocorrência mantida para conferência, fora do total.`
+        })
+      });
+      continue;
+    }
+    const itemId = decision.itemId!;
+    const itemLabel = itemsById.get(itemId)?.name || itemId;
+    const confidenceScore = Math.min(decision.confidence, decision.probability, matchScore ?? 1);
+    if ((matchScore !== undefined && matchScore < 0.5) || tile.vectorMatch?.conflict === true) {
+      result.reviewCandidates.push({ ...common, itemId: undefined, alternatives: [{ itemId, confidence: "media", reason: decision.reason }], confidence: "baixa", evidence: vectorLaneEvidence(tile, { ...legendEvidence, source: "vector-legend", autoApproved: false, reason: `Vínculo vetorial fraco ou conflitante para ${rowLabel}; requer conferência humana.` }) });
+      continue;
+    }
+    const highMatch = matchScore !== undefined && matchScore >= highMatchScore;
+    const band = capConfidence(confidenceBand(confidenceScore), highMatch ? "alta" : "media");
+    const scoreEvidence = { ...legendEvidence, rawScore: decision.probability, confidenceScore, jevChoice: itemId };
+    const jevAlternatives: CandidateAlternative[] = decision.alternatives
+      .filter((alternative) => alternative.itemId !== itemId)
+      .map((alternative) => ({
+        itemId: alternative.itemId,
+        confidence: confidenceBand(alternative.probability),
+        reason: `Probabilidade do Jev para a linha da legenda: ${alternative.probability.toFixed(3)}`
+      }));
+    const code = normalizeProjectCode(tile.anchorText);
+    const codeItem = code ? projectCodeItemIn(code, options.catalogItems) : undefined;
+    const rowCodeItem = row?.code ? projectCodeItemIn(normalizeProjectCode(row.code) || "", options.catalogItems) : undefined;
+    if (itemsById.get(itemId)?.category === "Sinalizações do projeto" && (row?.kind === "code" ? rowCodeItem?.id !== itemId : !codeItem && rowCodeItem?.id !== itemId)) {
+      result.reviewCandidates.push({ ...common, itemId: undefined, alternatives: [], confidence: "baixa", evidence: vectorLaneEvidence(tile, { ...scoreEvidence, source: "vector-legend", autoApproved: false, reason: `A linha da legenda não confirma exatamente o código da sinalização ${itemLabel}; requer revisão humana.` }) });
+      continue;
+    }
+    if (row?.kind === "code" && (!codeItem || codeItem.id !== itemId)) {
+      result.reviewCandidates.push({ ...common, itemId: undefined, alternatives: [], confidence: "baixa", evidence: vectorLaneEvidence(tile, { ...scoreEvidence, source: "vector-legend", autoApproved: false, reason: `O código ${code || row.code || "impresso"} não corresponde exatamente a um item de sinalização ativo; requer revisão humana.` }) });
+      continue;
+    }
+    if (code && codeItem && codeItem.id !== itemId) {
+      const match = matchProjectCode(tile, options.catalogItems);
+      const directCode = match?.itemId === codeItem.id && match.association === "direct";
+      result.candidates.push({
+        ...common,
+        itemId: undefined,
+        alternatives: [...new Map([
+          { itemId: codeItem.id, confidence: directCode ? "alta" as const : "media" as const, reason: `Código vetorial ${code} da planta` },
+          { itemId, confidence: capConfidence(band, "media"), reason: decision.reason }
+        ].map((alternative) => [alternative.itemId, alternative])).values()],
+        confidence: "baixa",
+        evidence: vectorLaneEvidence(tile, {
+          ...scoreEvidence,
+          source: "vector-legend",
+          autoApproved: false,
+          reason: `Divergência: código vetorial ${code} e a classe da linha da legenda ${rowLabel} (${itemLabel}) indicam itens diferentes. Nenhum foi contado automaticamente.`
+        })
+      });
+      continue;
+    }
+    if (decision.autoAccepted) {
+      const matchLabel = reportedMatchScore !== undefined ? `nota de casamento ${reportedMatchScore.toFixed(2)}`
+        : codePseudoRowLink ? "vínculo exato pelo código impresso" : "sem nota de casamento";
+      result.candidates.push({
+        ...common,
+        itemId,
+        // Row-level alternatives only inform; a weak geometric match lowers the
+        // band but must not make Jev's weaker options look competitive.
+        alternatives: jevAlternatives.filter((alternative) => confidenceRank(alternative.confidence) < confidenceRank(band)),
+        confidence: band,
+        evidence: vectorLaneEvidence(tile, {
+          ...scoreEvidence,
+          source: "vector-legend",
+          reason: `Classe herdada da linha da legenda ${rowLabel}: Jev classificou a linha como ${itemLabel} (confiança ${decision.confidence.toFixed(3)}, probabilidade ${decision.probability.toFixed(3)}); casamento vetorial com ${matchLabel}.`
+        })
+      });
+      continue;
+    }
+    result.candidates.push({
+      ...common,
+      itemId: undefined,
+      alternatives: [...new Map([
+        { itemId, confidence: capConfidence(band, "media"), reason: decision.reason },
+        ...jevAlternatives
+      ].map((alternative) => [alternative.itemId, alternative])).values()],
+      confidence: "baixa",
+      evidence: vectorLaneEvidence(tile, {
+        ...scoreEvidence,
+        source: "vector-legend",
+        autoApproved: false,
+        reason: `Jev sugeriu ${itemLabel} para a linha da legenda ${rowLabel}, abaixo dos limiares de aceitação automática; ocorrência encaminhada para conferência com a sugestão.`
+      })
+    });
+  }
+  return result;
+}
+
+export type ClusterGroupPlan = {
+  pageNumber: number;
+  clusterGroupId: string;
+  /** The only member sent through describe/Jev/fallback. */
+  representative: VisionTile;
+  /** Every other member; inherits the representative's outcome. */
+  members: VisionTile[];
+};
+
+function bboxIntersectionArea(left: BBox, right: BBox): number {
+  const width = Math.min(left.x + left.width, right.x + right.width) - Math.max(left.x, right.x);
+  const height = Math.min(left.y + left.height, right.y + right.height) - Math.max(left.y, right.y);
+  return width > 0 && height > 0 ? width * height : 0;
+}
+
+function compareTileIds(left: string, right: string): number {
+  return left.localeCompare(right, "en", { numeric: true });
+}
+
+/**
+ * Repeated identical unmatched geometry (worker `clusterGroupId`, not
+ * `singleton`) sends a single representative through the per-candidate path:
+ * the member whose context crop overlaps other detections the least, ties
+ * broken by the lowest id. Groups need at least two members on the page.
+ */
+export function planClusterRepresentatives(
+  page: Pick<PipelinePage, "pageNumber" | "visionTiles">,
+  candidates: VisionTile[] = page.visionTiles || []
+): ClusterGroupPlan[] {
+  const groups = new Map<string, VisionTile[]>();
+  for (const tile of candidates) {
+    if (!isVectorLegendTile(tile) || tile.singleton === true || !tile.clusterGroupId || legendRowIdForTile(tile)) continue;
+    groups.set(tile.clusterGroupId, [...(groups.get(tile.clusterGroupId) || []), tile]);
+  }
+  const pageTiles = page.visionTiles || [];
+  return [...groups.entries()]
+    .filter(([, tiles]) => tiles.length >= 2)
+    .sort(([left], [right]) => compareTileIds(left, right))
+    .map(([clusterGroupId, tiles]) => {
+      const ranked = tiles
+        .map((tile) => {
+          const crop = tileContextBbox(tile);
+          const overlap = pageTiles.reduce((sum, other) => other === tile ? sum : sum + bboxIntersectionArea(crop, tileBbox(other)), 0);
+          return { tile, overlap };
+        })
+        .sort((left, right) => Math.abs(left.overlap - right.overlap) > 1e-12
+          ? left.overlap - right.overlap
+          : compareTileIds(left.tile.id, right.tile.id));
+      const representative = ranked[0].tile;
+      return { pageNumber: page.pageNumber, clusterGroupId, representative, members: tiles.filter((tile) => tile !== representative) };
+    });
+}
+
+/**
+ * Copies each representative's resulting class, band and suggestions to the
+ * other members of its group. A representative that ended without a usable
+ * decision leaves every member unclassified (returned as review candidates).
+ */
+export function propagateClusterDecisions(
+  groups: ClusterGroupPlan[],
+  decisions: VisionCandidate[],
+  options: { source: VisionCandidate["source"] }
+): { candidates: VisionCandidate[]; reviewCandidates: VisionCandidate[] } {
+  const output = { candidates: [] as VisionCandidate[], reviewCandidates: [] as VisionCandidate[] };
+  for (const group of groups) {
+    const own = decisions.filter((decision) => decision.pageNumber === group.pageNumber && decision.candidateId === group.representative.id);
+    // Resolve the representative alone (e.g. a Jev answer plus a fallback
+    // suggestion); copies keep the shared list free of in-place updates.
+    const resolved = own.length > 1 ? deduplicateVisionCandidates(own.map((decision) => ({ ...decision })))[0] : own[0];
+    const usable = Boolean(resolved && (resolved.itemId || resolved.alternatives.length > 0));
+    const size = group.members.length + 1;
+    const header = `Classe propagada do representante do grupo ${group.clusterGroupId} (${group.representative.id}) — ${size} ocorrências semelhantes agrupadas pelo detector vetorial`;
+    for (const member of group.members) {
+      const common = {
+        pageNumber: group.pageNumber,
+        candidateId: member.id,
+        bbox: tileBbox(member),
+        contextBbox: tileContextBbox(member)
+      };
+      const link = {
+        ...(member.legendId ? { legendId: member.legendId } : {}),
+        clusterGroupId: group.clusterGroupId,
+        propagatedFromCandidateId: group.representative.id
+      };
+      if (resolved && usable) {
+        output.candidates.push({
+          ...common,
+          itemId: resolved.itemId,
+          alternatives: resolved.alternatives.map((alternative) => ({ ...alternative })),
+          source: resolved.source,
+          confidence: resolved.confidence === "baixa" ? "baixa" : "media",
+          evidence: vectorLaneEvidence(member, {
+            ...link,
+            source: resolved.evidence.source,
+            rawScore: resolved.evidence.rawScore,
+            jevChoice: resolved.evidence.jevChoice,
+            modelConfidence: resolved.evidence.modelConfidence,
+            confidenceScore: Math.min(resolved.evidence.confidenceScore ?? 0.65, 0.65),
+            autoApproved: false,
+            ...(resolved.evidence.autoApproved === false ? { autoApproved: false } : {}),
+            reason: resolved.itemId
+              ? `${header}. ${resolved.evidence.reason}`
+              : `${header}; o representante ficou sem classe definida e todas seguem para conferência. ${resolved.evidence.reason}`
+          })
+        });
+        continue;
+      }
+      output.reviewCandidates.push({
+        ...common,
+        itemId: undefined,
+        alternatives: [],
+        source: resolved?.source || options.source,
+        confidence: "baixa",
+        evidence: vectorLaneEvidence(member, {
+          ...link,
+          source: resolved?.evidence.source || options.source,
+          autoApproved: false,
+          reason: `O representante do grupo ${group.clusterGroupId} (${group.representative.id}) não recebeu classificação utilizável; as ${size} ocorrências com geometria idêntica seguem para conferência manual.`
+        })
+      });
+    }
+  }
+  return output;
+}
+
+/** Adds review-only (unclassified) decisions after deduplication without replacing existing ones. */
+function withReviewOnlyCandidates(candidates: VisionCandidate[], reviewCandidates: VisionCandidate[]): VisionCandidate[] {
+  const known = new Set(candidates.map((candidate) => `${candidate.pageNumber}:${candidate.candidateId}`));
+  return [...candidates, ...reviewCandidates.filter((candidate) => !known.has(`${candidate.pageNumber}:${candidate.candidateId}`))];
+}
+
+/** Keeps the matcher's provenance on per-candidate decisions about vector occurrences. */
+function withVectorTileProvenance(decisions: VisionCandidate[], tilesByKey: Map<string, VisionTile>): VisionCandidate[] {
+  return decisions.map((decision) => {
+    const tile = tilesByKey.get(`${decision.pageNumber}:${decision.candidateId}`);
+    if (!tile || !isVectorLegendTile(tile)) return decision;
+    const evidence: VectorLaneEvidence = {
+      ...decision.evidence,
+      detectionMethod: tile.detectionMethod,
+      matchMethod: tile.matchMethod,
+      vectorMatch: tile.vectorMatch,
+      ...(tile.legendId ? { legendId: tile.legendId } : {}),
+      ...(typeof tile.legendMatchScore === "number" ? { legendMatchScore: tile.legendMatchScore } : {}),
+      ...(tile.clusterGroupId ? { clusterGroupId: tile.clusterGroupId } : {})
+    };
+    return { ...decision, evidence };
+  });
+}
+
+/** Vector-lane page data comes from the candidate inspection that ran the matcher. */
+function adoptVectorPageData(page: PipelinePage, detectedPage: PipelinePage): void {
+  if (detectedPage.vectorLegend !== undefined) page.vectorLegend = detectedPage.vectorLegend;
+  if (detectedPage.vectorLegendAvailable !== undefined) page.vectorLegendAvailable = detectedPage.vectorLegendAvailable;
+  if (detectedPage.vectorContent !== undefined) page.vectorContent = detectedPage.vectorContent;
+}
+
+function discardLegacyTilesInVectorLegendRegions(page: PipelinePage): number {
+  if (page.vectorLegendAvailable !== true || !page.vectorLegend?.regions || !page.visionTiles) return 0;
+  const boxes = [page.vectorLegend.regions.legend, ...page.vectorLegend.regions.excluded].filter((box): box is [number, number, number, number] => Boolean(box));
+  const before = page.visionTiles.length;
+  page.visionTiles = page.visionTiles.filter((tile) => {
+    if (isVectorLegendTile(tile)) return true;
+    const x = tile.candidateBbox ? tile.candidateBbox.x + tile.candidateBbox.width / 2 : tile.x + tile.width / 2;
+    const y = tile.candidateBbox ? tile.candidateBbox.y + tile.candidateBbox.height / 2 : tile.y + tile.height / 2;
+    return !boxes.some(([x0, y0, x1, y1]) => x >= x0 && x <= x1 && y >= y0 && y <= y1);
+  });
+  return before - page.visionTiles.length;
+}
+
+/** How many vector occurrences the visual-model layout scope would have discarded (trace only). */
+function vectorTilesOutsideLayoutScope(page: PipelinePage, vectorTiles: VisionTile[]): number {
+  if (vectorTiles.length === 0) return 0;
+  const scope = applyPageLayoutScope({ ...page, visionTiles: [...vectorTiles] });
+  return scope.before - scope.after;
+}
+
+function summarizeVectorPages(pages: PipelinePage[]) {
+  const kinds = { vector: 0, mixed: 0, raster: 0, unreported: 0 };
+  for (const page of pages) {
+    const kind = page.vectorContent?.kind;
+    if (kind === "vector" || kind === "mixed" || kind === "raster") kinds[kind] += 1;
+    else kinds.unreported += 1;
+  }
+  const legendPages = pages.filter((page) => page.vectorLegendAvailable === true);
+  const tiles = pages.flatMap((page) => (page.visionTiles || []).filter(isVectorLegendTile));
+  return {
+    // "mixed" pages still carry usable vector geometry; only raster pages
+    // (typically scanned sheets) count as non-vector.
+    vectorPages: kinds.vector + kinds.mixed,
+    nonVectorPages: kinds.raster,
+    kinds,
+    legendPages: legendPages.length,
+    legendRowsDetected: legendPages.reduce((total, page) => total + (page.vectorLegend?.rows.length || 0), 0),
+    vectorCandidates: tiles.length,
+    candidatesLinkedToLegendRow: tiles.filter((tile) => Boolean(tile.legendId)).length,
+    candidatesWithCodeOnly: tiles.filter((tile) => !tile.legendId && Boolean(legendRowIdForTile(tile))).length,
+    candidatesInClusterGroups: tiles.filter((tile) => !legendRowIdForTile(tile) && Boolean(tile.clusterGroupId) && tile.singleton !== true).length
+  };
+}
+
+/** Serializes progress writes coming from trace flushes and heartbeats. */
+function serialProgress(update: (value: ProgressUpdate) => Promise<void>): (value: ProgressUpdate) => Promise<void> {
+  let chain: Promise<void> = Promise.resolve();
+  return (value) => {
+    const next = chain.then(() => update(value));
+    chain = next.catch(() => undefined);
+    return next;
+  };
+}
+
+/** Emits a progress beat while a long step has no events of its own; beats never fail the step. */
+async function withProgressHeartbeat<T>(task: Promise<T>, intervalMs: number, beat: (elapsedMs: number) => Promise<void>): Promise<T> {
+  const startedAt = Date.now();
+  let pending: Promise<void> = Promise.resolve();
+  const timer = setInterval(() => {
+    pending = pending.then(() => beat(Date.now() - startedAt)).catch(() => undefined);
+  }, intervalMs);
+  try {
+    return await task;
+  } finally {
+    clearInterval(timer);
+    await pending;
+  }
+}
+
+const VECTOR_LANE_HEARTBEAT_MS = 15_000;
+/** Progress band used by legend classification; the per-candidate loop starts after it. */
+const LEGEND_STAGE_START_PERCENT = 45;
+const LEGEND_STAGE_SPAN_PERCENT = 4;
+
+type VectorLegendLaneResult = {
+  candidates: VisionCandidate[];
+  reviewCandidates: VisionCandidate[];
+  /** `${pageNumber}:${tileId}` of occurrences resolved by their row decision. */
+  handledTileKeys: Set<string>;
+  /** classifyLegendRows returned at least once. */
+  invoked: boolean;
+  /** The legend progress band was used; the per-candidate loop starts after it. */
+  stageRan: boolean;
+};
+
+/**
+ * Classifies, once per page, the legend rows (plus red-code pseudo-rows)
+ * referenced by the page's vector occurrences. Independent of Muse/Gemini:
+ * runs on every page that the matcher processed, whatever its sheet type.
+ */
+async function classifyVectorLegendPages(input: {
+  pages: PipelinePage[];
+  jev: JevSystemOneProvider | undefined;
+  catalogItems: CatalogItem[];
+  trace: AnalysisTraceLogger;
+  persistTrace: () => Promise<void>;
+  updateProgress: (update: ProgressUpdate) => Promise<void>;
+  metrics: NonNullable<AnalysisProvenance["execution"]>;
+  warnings: string[];
+}): Promise<VectorLegendLaneResult> {
+  const { trace, metrics, warnings } = input;
+  const result: VectorLegendLaneResult = { candidates: [], reviewCandidates: [], handledTileKeys: new Set(), invoked: false, stageRan: false };
+  const work = input.pages.flatMap((page) => {
+    const vectorTiles = (page.visionTiles || []).filter(isVectorLegendTile);
+    const legendRows = page.vectorLegendAvailable === true ? (page.vectorLegend?.rows || []).filter((row) => Boolean(row.legendId)) : [];
+    const codeRows = buildCodePseudoRows(vectorTiles, legendRows.map((row) => row.legendId));
+    const rows = [...legendRows, ...codeRows];
+    const rowIds = new Set(rows.map((row) => row.legendId));
+    const referenced = vectorTiles.some((tile) => {
+      const legendId = legendRowIdForTile(tile);
+      return Boolean(legendId && rowIds.has(legendId));
+    });
+    if (!referenced) {
+      if (legendRows.length > 0) trace.info("vector_legend_classification_skipped", { page: page.pageNumber, legendRows: legendRows.length, vectorCandidates: vectorTiles.length, cause: "no_occurrence_linked_to_legend" });
+      return [];
+    }
+    return [{ page, vectorTiles, legendRows, codeRows, rows }];
+  });
+  if (work.length === 0) return result;
+  if (!input.jev) {
+    const rows = work.reduce((total, entry) => total + entry.rows.length, 0);
+    warnings.push(`A comparação vetorial associou ocorrências a ${rows} linha(s) de legenda ou código, mas o Jev não está ativo para classificá-las; essas ocorrências seguem a avaliação individual por candidato.`);
+    trace.warn("vector_legend_classification_unavailable", { pages: work.length, rows, cause: "jev_not_active" });
+    await input.persistTrace();
+    return result;
+  }
+  const jev = input.jev;
+  result.stageRan = true;
+  // Legend rows describe countable symbols; line/area items cannot be
+  // inherited by point occurrences.
+  const pointItems = input.catalogItems.filter((item) => item.measurementType === "point");
+  const progress = serialProgress(input.updateProgress);
+  const rowDecisionCache = new Map<string, LegendRowDecision>();
+  const rowCacheKey = (row: LegendRow): string => `${row.text.normalize("NFKC").trim().replace(/\s+/g, " ").toLocaleLowerCase("pt-BR")}\u0000${(row.code || "").toUpperCase().replace(/[^A-Z0-9]/g, "")}`;
+  for (const [pageIndex, entry] of work.entries()) {
+    const { page, vectorTiles, legendRows, codeRows, rows } = entry;
+    const percentFor = (batchesDone: number, batchCount: number): number => legendClassificationPercent({
+      pageIndex, pageCount: work.length, batchesDone, batchCount, start: LEGEND_STAGE_START_PERCENT, span: LEGEND_STAGE_SPAN_PERCENT
+    });
+    let lastPercent = percentFor(0, 1);
+    let pendingStage: ProgressUpdate | undefined;
+    const observe = (args: unknown[]): void => {
+      const [event, context] = args;
+      if (typeof event !== "string" || !event.startsWith("jev_legend_")) return;
+      const fields = context && typeof context === "object" && !Array.isArray(context) ? context as Record<string, unknown> : {};
+      const stage = legendClassificationProgressStage(event, fields);
+      if (!stage) return;
+      const batchCount = typeof fields.batchCount === "number" ? fields.batchCount : 1;
+      const batchIndex = typeof fields.batchIndex === "number" ? fields.batchIndex : 0;
+      const batchesDone = event === "jev_legend_batch_started" ? batchIndex - 1
+        : event === "jev_legend_batch_completed" || event === "jev_legend_batch_failed" ? batchIndex
+          : event === "jev_legend_batches_planned" ? 0 : batchCount;
+      lastPercent = percentFor(batchesDone, batchCount);
+      pendingStage = { status: "detecting", stage, percent: lastPercent };
+    };
+    const legendLogger: LoggerLike = {
+      info: (...args: unknown[]) => { trace.info(...args); observe(args); },
+      warn: (...args: unknown[]) => { trace.warn(...args); observe(args); },
+      error: (...args: unknown[]) => { trace.error(...args); }
+    };
+    const flushLegendTrace = async (): Promise<void> => {
+      const next = pendingStage;
+      pendingStage = undefined;
+      if (next) await progress(next);
+      else await input.persistTrace();
+    };
+    trace.info("vector_legend_classification_started", {
+      page: page.pageNumber,
+      legendRows: legendRows.length,
+      codeRows: codeRows.length,
+      vectorCandidates: vectorTiles.length,
+      catalogOptions: pointItems.length
+    });
+    await progress({
+      status: "detecting",
+      stage: `Preparando a legenda da prancha ${page.pageNumber} para o Jev · ${legendRows.length} linha(s) e ${codeRows.length} código(s) de projeto`,
+      percent: lastPercent
+    });
+    const startedAt = Date.now();
+    let decisions = new Map<string, LegendRowDecision>();
+    let failed = false;
+    try {
+      const pendingRows = rows.filter((row) => !rowDecisionCache.has(rowCacheKey(row)));
+      for (const row of rows) {
+        const cached = rowDecisionCache.get(rowCacheKey(row));
+        if (cached) decisions.set(row.legendId, cached);
+      }
+      if (pendingRows.length > 0) {
+        const fresh = await withProgressHeartbeat(
+          jev.classifyLegendRows(page, pendingRows, pointItems, legendLogger, flushLegendTrace),
+          VECTOR_LANE_HEARTBEAT_MS,
+          (elapsedMs) => progress({ status: "detecting", stage: legendClassificationHeartbeatStage(page.pageNumber, elapsedMs), percent: lastPercent })
+        );
+        for (const row of pendingRows) {
+          const decision = fresh.get(row.legendId);
+          if (!decision) continue;
+          decisions.set(row.legendId, decision);
+          if (decision.outcome !== "failed") rowDecisionCache.set(rowCacheKey(row), decision);
+        }
+        result.invoked = true;
+      }
+    } catch (error) {
+      failed = true;
+      metrics.stageFailures!.legendClassification = (metrics.stageFailures!.legendClassification || 0) + 1;
+      const message = error instanceof Error ? error.message : "erro desconhecido";
+      warnings.push(`Jev não classificou a legenda da prancha ${page.pageNumber}: ${message}. As ocorrências casadas com a legenda seguem a avaliação individual por candidato.`);
+      trace.warn("vector_legend_classification_failed", { page: page.pageNumber, rows: rows.length, durationMs: Date.now() - startedAt, message });
+    }
+    metrics.stageDurationsMs!.legendClassification = (metrics.stageDurationsMs!.legendClassification || 0) + Date.now() - startedAt;
+    const applied = applyLegendDecisionsToTiles(page, vectorTiles, decisions, { catalogItems: input.catalogItems, rows });
+    const remaining = new Set(applied.remainingTiles);
+    for (const tile of vectorTiles) if (!remaining.has(tile)) result.handledTileKeys.add(`${page.pageNumber}:${tile.id}`);
+    result.candidates.push(...applied.candidates.map((candidate) => {
+      const tile = vectorTiles.find((entry) => entry.id === candidate.candidateId);
+      if (!tile || !tileInMuseExclusion(page, tile)) return candidate;
+      return {
+        ...candidate,
+        confidence: candidate.confidence === "baixa" ? "baixa" as const : "media" as const,
+        evidence: { ...candidate.evidence, autoApproved: false, reason: `Ocorrência dentro de região excluída pelo Muse; mantida somente para conferência. ${candidate.evidence.reason || ""}` }
+      };
+    }));
+    result.reviewCandidates.push(...applied.reviewCandidates);
+    const outcomeOf = (row: LegendRow) => decisions.get(row.legendId)?.outcome || "failed";
+    metrics.legendRowsClassified = (metrics.legendRowsClassified || 0) + legendRows.filter((row) => outcomeOf(row) === "classified").length;
+    trace.info("vector_legend_classification_completed", {
+      page: page.pageNumber,
+      durationMs: Date.now() - startedAt,
+      legendRows: legendRows.length,
+      legendRowsClassified: legendRows.filter((row) => outcomeOf(row) === "classified").length,
+      legendRowsManualReview: legendRows.filter((row) => outcomeOf(row) === "manual_review").length,
+      legendRowsFailed: legendRows.filter((row) => outcomeOf(row) === "failed").length,
+      codeRows: codeRows.length,
+      codeRowsClassified: codeRows.filter((row) => outcomeOf(row) === "classified").length,
+      codeRowsManualReview: codeRows.filter((row) => outcomeOf(row) === "manual_review").length,
+      codeRowsFailed: codeRows.filter((row) => outcomeOf(row) === "failed").length,
+      rowsAutoAccepted: rows.filter((row) => decisions.get(row.legendId)?.autoAccepted === true).length,
+      candidatesInherited: applied.candidates.filter((candidate) => Boolean(candidate.itemId)).length,
+      candidatesWithSuggestion: applied.candidates.filter((candidate) => !candidate.itemId).length,
+      candidatesForReview: applied.reviewCandidates.length,
+      candidatesBackToPerCandidatePath: applied.remainingTiles.length
+    });
+    await progress({
+      status: "detecting",
+      stage: `Jev avaliou a legenda da prancha ${page.pageNumber} · ${vectorTiles.length - applied.remainingTiles.length}/${vectorTiles.length} ocorrência(s) vetorial(is) resolvida(s) pela linha`,
+      percent: percentFor(1, 1)
+    });
+  }
+  return result;
+}
+
 function choosePython(config: AppConfig, storage: Storage): string {
   return config.pythonBinary && config.pythonBinary !== "python3" ? config.pythonBinary : "python3";
 }
@@ -655,21 +1386,30 @@ async function runInspection(analysisId: string, inputPath: string, storage: Sto
     selectedPages: options.pageNumbers,
     maxPages: config.maxPages,
     previewDpi: config.previewDpi,
-    visionDpi: config.visionDpi
+    visionDpi: config.visionDpi,
+    ...(options.vectorLegendMatch ? { vectorLegendMatch: true } : {})
   });
   await flushTrace?.();
   const args = [workerPath, "--input", inputPath, "--output", outputPath, "--preview-dir", previewDir, "--catalog", catalogPath, "--max-pages", String(config.maxPages), "--preview-dpi", String(config.previewDpi), "--vision-dpi", String(config.visionDpi)];
   if (options.layoutOnly) args.push("--layout-only");
   if (options.pageNumbers?.length) args.push("--only-pages", options.pageNumbers.join(","));
   if (options.forcePlanPages?.length) args.push("--force-plan-pages", options.forcePlanPages.join(","));
-  await execFileAsync(binary, args, {
-    timeout: config.analysisTimeoutMs,
-    maxBuffer: 10 * 1024 * 1024
-  });
+  if (options.vectorLegendMatch) args.push("--vector-legend-match");
+  let vectorFlagEffective = options.vectorLegendMatch === true;
+  try {
+    await execFileAsync(binary, args, { timeout: config.analysisTimeoutMs, maxBuffer: 10 * 1024 * 1024 });
+  } catch (error) {
+    if (!options.vectorLegendMatch || options.layoutOnly) throw error;
+    vectorFlagEffective = false;
+    logger.warn("vector_legend_worker_retry_without_flag", { analysisId, message: error instanceof Error ? error.message : "falha desconhecida" });
+    await execFileAsync(binary, args.filter((argument) => argument !== "--vector-legend-match"), { timeout: config.analysisTimeoutMs, maxBuffer: 10 * 1024 * 1024 });
+  }
   const inspection = await storage.readJson<Inspection>(outputPath);
   if (!inspection || !Array.isArray(inspection.pages) || !Array.isArray(inspection.findings)) {
     throw new PlanvisionError("INSPECTION_INVALID", "O utilitário de leitura retornou um resultado inválido", 422);
   }
+  if (options.vectorLegendMatch && !vectorFlagEffective) inspection.warnings.push("A comparação vetorial falhou; a análise foi repetida sem o recurso e segue o fluxo habitual por imagens.");
+  inspection.vectorLegendMatchEnabled = vectorFlagEffective;
   logger.info("pdf_inspection_completed", {
     analysisId,
     durationMs: Date.now() - startedAt,
@@ -690,7 +1430,12 @@ async function runInspection(analysisId: string, inputPath: string, storage: Sto
       return counts;
     }, {}),
     baselineFindings: inspection.findings.length,
-    warnings: inspection.warnings.length
+    warnings: inspection.warnings.length,
+    ...(options.vectorLegendMatch ? {
+      vectorLegendMatch: true,
+      vectorLegendPages: inspection.pages.filter((page) => page.vectorLegendAvailable === true).length,
+      vectorCandidates: inspection.pages.reduce((total, page) => total + (page.visionTiles || []).filter(isVectorLegendTile).length, 0)
+    } : {})
   });
   return inspection;
 }
@@ -836,8 +1581,8 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
       usingGemini,
       museForPageSegmentation: Boolean(layoutVision && visualProviderKey === "muse"),
       geminiForPageSegmentation: Boolean(layoutVision && visualProviderKey === "gemini"),
-      museAvailableForCandidateDescription: Boolean(usingJev && layoutVision && visualProviderKey === "muse"),
-      geminiAvailableForCandidateDescription: Boolean(usingJev && layoutVision && visualProviderKey === "gemini")
+      museAvailableForCandidateDescription: Boolean(usingJev && !config.jev?.imagesEnabled && layoutVision && visualProviderKey === "muse"),
+      geminiAvailableForCandidateDescription: Boolean(usingJev && !config.jev?.imagesEnabled && layoutVision && visualProviderKey === "gemini")
     });
     await repo.recordAnalysisExecutionStarted(id, provenance, executionAttempt);
     const executionMetrics: NonNullable<AnalysisProvenance["execution"]> = {
@@ -871,7 +1616,8 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
         legacyVisualFallback: 0,
         geminiVisualDescription: 0,
         geminiClassification: 0,
-        geminiFallback: 0
+        geminiFallback: 0,
+        ...(config.vectorLegendMatchEnabled === true ? { legendClassification: 0 } : {})
       },
       stageFailures: {
         pageSegmentation: 0,
@@ -879,9 +1625,26 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
         museClassification: 0,
         legacyVisualFallback: 0,
         geminiClassification: 0,
-        geminiFallback: 0
+        geminiFallback: 0,
+        ...(config.vectorLegendMatchEnabled === true ? { legendClassification: 0 } : {})
       }
     };
+    // The vector legend lane is opt-in; with the flag off nothing below
+    // changes the worker call, the progress stages or the metrics.
+    const vectorLaneEnabled = config.vectorLegendMatchEnabled === true;
+    if (vectorLaneEnabled) {
+      Object.assign(executionMetrics, {
+        legendRowsDetected: 0,
+        legendRowsClassified: 0,
+        vectorCandidates: 0,
+        candidatesFallbackToImages: 0,
+        vectorPages: 0,
+        nonVectorPages: 0,
+        clusterGroups: 0,
+        propagatedCandidates: 0
+      });
+      executionMetrics.stageDurationsMs!.legendClassification = 0;
+    }
     trace.info("analysis_execution_provenance_recorded", {
       decisionProvider: provenance.models.decisionProvider,
       catalogVersion: provenance.catalog.version,
@@ -889,15 +1652,22 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
       geminiForPageSegmentation: provenance.models.gemini.usedForPageSegmentation,
       jevModel: provenance.models.jev.model,
       museModel: provenance.models.muse.model,
-      geminiModel: provenance.models.gemini.model
+      geminiModel: provenance.models.gemini.model,
+      ...(vectorLaneEnabled ? { vectorLegendMatch: true } : {})
     });
+    // Without page segmentation the first worker call already produces the
+    // candidates, so it is the one that runs the vector matcher.
+    const firstInspectionMatchesLegend = vectorLaneEnabled && !layoutVision;
+    const firstInspectionStage = firstInspectionMatchesLegend
+      ? vectorMatchInspectionStage({ layoutSegmentation: false })
+      : layoutVision ? "Preparando páginas para identificar planta, legenda e informações" : "Lendo estrutura do PDF";
     await updateProgress({
       status: "inspecting",
-      stage: layoutVision ? "Preparando páginas para identificar planta, legenda e informações" : "Lendo estrutura do PDF",
+      stage: firstInspectionStage,
       percent: 15
     });
     const inspectionStartedAt = Date.now();
-    const inspection = await runInspection(
+    const firstInspection = runInspection(
       id,
       inputPath,
       storage,
@@ -905,9 +1675,22 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
       catalog,
       trace,
       () => persistAnalysisTrace(trace, id, storage, logger),
-      { layoutOnly: Boolean(layoutVision) }
+      { layoutOnly: Boolean(layoutVision), ...(firstInspectionMatchesLegend ? { vectorLegendMatch: true } : {}) }
     );
+    const inspection = firstInspectionMatchesLegend
+      ? await withProgressHeartbeat(firstInspection, VECTOR_LANE_HEARTBEAT_MS, (elapsedMs) => updateProgress({
+        status: "inspecting",
+        stage: vectorMatchHeartbeatStage(firstInspectionStage, elapsedMs),
+        percent: 15
+      }))
+      : await firstInspection;
     executionMetrics.stageDurationsMs!.pdfInspection! += Date.now() - inspectionStartedAt;
+    if (firstInspectionMatchesLegend) {
+      for (const page of inspection.pages) {
+        const excludedLegacy = discardLegacyTilesInVectorLegendRegions(page);
+        if (excludedLegacy > 0) trace.info("vector_legend_legacy_tiles_excluded", { page: page.pageNumber, candidates: excludedLegacy });
+      }
+    }
     const localSheetTypes = new Map(inspection.pages.map((page) => [page.pageNumber, page.sheetType]));
     await persistAnalysisTrace(trace, id, storage, logger);
     const warnings = [...inspection.warnings];
@@ -1036,10 +1819,26 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
         pagesSkippedAsInformational: inspection.pages.length - targets.pageNumbers.length
       });
       await persistAnalysisTrace(trace, id, storage, logger);
-      if (targets.pageNumbers.length > 0) {
-        await updateProgress({ status: "detecting", stage: `Detector local procurando símbolos em ${targets.pageNumbers.length} prancha(s) delimitada(s)`, percent: 43 });
+      // With the vector lane every inspected page goes through the matcher
+      // exactly once, whatever the segmentation decided. Legacy detection
+      // keeps targeting only the delimited pages.
+      const vectorMatchPages = vectorLaneEnabled
+        ? [...new Set([...targets.pageNumbers, ...inspection.pages.map((page) => page.pageNumber)])].sort((left, right) => left - right)
+        : [];
+      if (vectorLaneEnabled) {
+        trace.info("vector_legend_match_pages_ready", {
+          pages: vectorMatchPages.length,
+          delimitedPages: targets.pageNumbers.length,
+          pagesOutsideDelimitedTargets: vectorMatchPages.filter((pageNumber) => !targets.pageNumbers.includes(pageNumber)).length
+        });
+      }
+      if (targets.pageNumbers.length > 0 || vectorMatchPages.length > 0) {
+        const detectionStage = vectorLaneEnabled
+          ? vectorMatchInspectionStage({ layoutSegmentation: true, totalPages: vectorMatchPages.length, delimitedPages: targets.pageNumbers.length })
+          : `Detector local procurando símbolos em ${targets.pageNumbers.length} prancha(s) delimitada(s)`;
+        await updateProgress({ status: "detecting", stage: detectionStage, percent: 43 });
         const localDetectionStartedAt = Date.now();
-        const detected = await runInspection(
+        const detection = runInspection(
           id,
           inputPath,
           storage,
@@ -1047,20 +1846,69 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
           catalog,
           trace,
           () => persistAnalysisTrace(trace, id, storage, logger),
-          { pageNumbers: targets.pageNumbers, forcePlanPages: targets.forcePlanPages, artifactName: "layout-detection" }
+          vectorLaneEnabled
+            ? { pageNumbers: vectorMatchPages, forcePlanPages: targets.forcePlanPages, artifactName: "layout-detection", vectorLegendMatch: true }
+            : { pageNumbers: targets.pageNumbers, forcePlanPages: targets.forcePlanPages, artifactName: "layout-detection" }
         );
+        const detected = vectorLaneEnabled
+          ? await withProgressHeartbeat(detection, VECTOR_LANE_HEARTBEAT_MS, (elapsedMs) => updateProgress({
+            status: "detecting",
+            stage: vectorMatchHeartbeatStage(detectionStage, elapsedMs),
+            percent: 43
+          }))
+          : await detection;
         executionMetrics.stageDurationsMs!.localDetection! += Date.now() - localDetectionStartedAt;
         const detectedPages = new Map(detected.pages.map((page) => [page.pageNumber, page]));
+        const vectorOnlyPageNumbers = new Set<number>();
         for (const page of inspection.pages) {
           const detectedPage = detectedPages.get(page.pageNumber);
           if (!detectedPage) continue;
+          if (vectorLaneEnabled) {
+            adoptVectorPageData(page, detectedPage);
+            if (!targets.pageNumbers.includes(page.pageNumber)) {
+              // The legacy detector did not target this page; only the vector
+              // lane is adopted, and the layout scope cannot discard it.
+              vectorOnlyPageNumbers.add(page.pageNumber);
+              const vectorTiles = (detectedPage.visionTiles || []).filter(isVectorLegendTile);
+              page.visionTiles = vectorTiles;
+              trace.info("vector_legend_scope_bypassed", {
+                page: page.pageNumber,
+                legacyDetectorRan: false,
+                layoutModel: visualProviderKey,
+                vectorCandidates: vectorTiles.length,
+                candidatesOutsideLayoutScope: vectorTilesOutsideLayoutScope(page, vectorTiles)
+              });
+              continue;
+            }
+          }
           page.previewPath = detectedPage.previewPath || page.previewPath;
           page.visionTiles = detectedPage.visionTiles || [];
           page.projectLegendPath = detectedPage.projectLegendPath;
           page.projectLegendItems = detectedPage.projectLegendItems;
           page.countRegion = detectedPage.countRegion || page.countRegion;
           page.excludedRegions = detectedPage.excludedRegions || page.excludedRegions;
+          const legacyInLegendRegions = vectorLaneEnabled ? discardLegacyTilesInVectorLegendRegions(page) : 0;
+          if (legacyInLegendRegions > 0) trace.info("vector_legend_legacy_tiles_excluded", { page: page.pageNumber, candidates: legacyInLegendRegions });
           const scope = applyPageLayoutScope(page);
+          if (vectorLaneEnabled) {
+            // The matcher's own regions are authoritative for its lane: put
+            // back vector occurrences the layout scope dropped and record them.
+            const detectedTiles = detectedPage.visionTiles || [];
+            const vectorTiles = detectedTiles.filter(isVectorLegendTile);
+            if (vectorTiles.length > 0) {
+              const kept = new Set(page.visionTiles || []);
+              const outside = vectorTiles.filter((tile) => !kept.has(tile)).length;
+              if (outside > 0) page.visionTiles = detectedTiles.filter((tile) => kept.has(tile) || isVectorLegendTile(tile));
+              trace.info("vector_legend_scope_bypassed", {
+                page: page.pageNumber,
+                legacyDetectorRan: true,
+                layoutModel: visualProviderKey,
+                vectorCandidates: vectorTiles.length,
+                candidatesOutsideLayoutScope: outside,
+                scopeApplied: scope.applied
+              });
+            }
+          }
           trace.info("local_page_candidates_detected", {
             page: page.pageNumber,
             detectionCount: scope.before,
@@ -1069,7 +1917,11 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
             forcedByVisionModel: targets.forcePlanPages.includes(page.pageNumber)
           });
         }
-        inspection.findings.push(...detected.findings);
+        // Baseline findings of pages only scanned for the vector lane stay out,
+        // as they would without the flag.
+        inspection.findings.push(...(vectorOnlyPageNumbers.size > 0
+          ? detected.findings.filter((finding) => !vectorOnlyPageNumbers.has(finding.pageNumber))
+          : detected.findings));
         warnings.push(...detected.warnings);
         inspection.activeItemIds = [...new Set([...inspection.activeItemIds, ...detected.activeItemIds])];
         provider = detected.provider || provider;
@@ -1078,13 +1930,18 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
       executionMetrics.layoutScopesApplied = layoutPages.filter((page) => page.scopeApplied === true).length;
       for (const page of layoutPages) {
         if (page.scopeApplied !== false) continue;
-        const candidateCount = page.visionTiles?.length || 0;
+        // Vector occurrences are not "preserved on uncertainty": the matcher's
+        // regions decide them, so they stay out of this count and warning.
+        const candidateCount = (page.visionTiles || []).filter((tile) => !vectorLaneEnabled || !isVectorLegendTile(tile)).length;
         executionMetrics.layoutCandidatesPreservedOnUncertainty += candidateCount;
         const reason = layoutFailureReasons.get(page.pageNumber);
         if (!targets.pageNumbers.includes(page.pageNumber)) {
-          warnings.push(reason
-            ? `${visualProviderLabel} não conseguiu delimitar a prancha ${page.pageNumber}; o detector local não analisou esta página. Defina a área útil antes de iniciar a análise de itens. Motivo: ${reason}`
-            : `${visualProviderLabel} não confirmou uma área útil na prancha ${page.pageNumber}; o detector local não analisou esta página. Defina a área útil antes de iniciar a análise de itens.`);
+          const vectorCovered = vectorLaneEnabled && page.vectorLegendAvailable === true;
+          warnings.push(vectorCovered
+            ? `A segmentação visual não confirmou a área útil na prancha ${page.pageNumber}; o detector local não analisou esta página, mas a legenda vetorial foi processada. Confira as ocorrências vetoriais e os itens não cobertos pela legenda.`
+            : reason
+              ? `${visualProviderLabel} não conseguiu delimitar a prancha ${page.pageNumber}; o detector local não analisou esta página. Defina a área útil antes de iniciar a análise de itens. Motivo: ${reason}`
+              : `${visualProviderLabel} não confirmou uma área útil na prancha ${page.pageNumber}; o detector local não analisou esta página. Defina a área útil antes de iniciar a análise de itens.`);
         } else if (candidateCount > 0) {
           warnings.push(`${visualProviderLabel} não delimitou com confiança a área útil da prancha ${page.pageNumber}; ${candidateCount} candidato(s) fora das regiões identificadas como legenda, notas ou carimbo foram mantidos para conferência e não entram na contagem automática.`);
         } else {
@@ -1101,6 +1958,26 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
     }
     executionMetrics.pagesInspected = inspection.pages.length;
     executionMetrics.candidatesDetected = inspection.pages.reduce((sum, page) => sum + (page.visionTiles?.length || 0), 0);
+    if (vectorLaneEnabled) {
+      const vectorSummary = summarizeVectorPages(inspection.pages);
+      executionMetrics.vectorPages = vectorSummary.vectorPages;
+      executionMetrics.nonVectorPages = vectorSummary.nonVectorPages;
+      executionMetrics.legendRowsDetected = vectorSummary.legendRowsDetected;
+      executionMetrics.vectorCandidates = vectorSummary.vectorCandidates;
+      trace.info("vector_legend_inspection_summary", {
+        pages: inspection.pages.length,
+        vectorPages: vectorSummary.vectorPages,
+        nonVectorPages: vectorSummary.nonVectorPages,
+        pagesByContentKind: vectorSummary.kinds,
+        legendPages: vectorSummary.legendPages,
+        legendRowsDetected: vectorSummary.legendRowsDetected,
+        vectorCandidates: vectorSummary.vectorCandidates,
+        candidatesLinkedToLegendRow: vectorSummary.candidatesLinkedToLegendRow,
+        candidatesWithCodeOnly: vectorSummary.candidatesWithCodeOnly,
+        candidatesInClusterGroups: vectorSummary.candidatesInClusterGroups
+      });
+      await persistAnalysisTrace(trace, id, storage, logger);
+    }
     inspection.findings = inspection.findings.filter((finding) => {
       const page = inspection.pages.find((entry) => entry.pageNumber === finding.pageNumber);
       if (!page?.scopeApplied) return true;
@@ -1209,15 +2086,64 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
       } else if (jev) {
         trace.info("human_review_examples_disabled", { setting: "JEV_USE_REVIEWED_EXAMPLES" });
       }
+      // Vector legend lane: one text-only Jev decision per legend row (and per
+      // red code without a row) on every page the matcher processed, before
+      // and independently of the per-candidate path.
+      const vectorLane = vectorLaneEnabled
+        ? await classifyVectorLegendPages({
+          pages: inspection.pages,
+          jev,
+          catalogItems: decisionItems,
+          trace,
+          persistTrace: () => persistAnalysisTrace(trace, id, storage, logger),
+          updateProgress,
+          metrics: executionMetrics,
+          warnings
+        })
+        : undefined;
+      if (vectorLane?.invoked) jevWasInvoked = true;
+      const clusterGroups: ClusterGroupPlan[] = [];
+      const detectionStartPercent = vectorLane?.stageRan ? LEGEND_STAGE_START_PERCENT + LEGEND_STAGE_SPAN_PERCENT : 45;
+      const detectionSpanPercent = 75 - detectionStartPercent;
       for (const [pageIndex, page] of planPages.entries()) {
-        const pageSpan = 30 / Math.max(1, planPages.length);
-        const pageStartPercent = 45 + pageIndex * pageSpan;
+        const pageSpan = detectionSpanPercent / Math.max(1, planPages.length);
+        const pageStartPercent = detectionStartPercent + pageIndex * pageSpan;
+        const pageDonePercent = detectionStartPercent + Math.floor(((pageIndex + 1) / Math.max(1, planPages.length)) * detectionSpanPercent);
+        // Occurrences resolved by their legend row, and the non-representative
+        // members of repeated clusters, never reach describe/Jev/fallback.
+        let modelPage = page;
+        if (vectorLaneEnabled) {
+          const pageTiles = page.visionTiles || [];
+          const resolvedByRow = new Set(pageTiles.filter((tile) => vectorLane?.handledTileKeys.has(`${page.pageNumber}:${tile.id}`)));
+      const groups = planClusterRepresentatives(page, pageTiles.filter((tile) => !resolvedByRow.has(tile) && !vectorLane?.reviewCandidates.some((candidate) => candidate.candidateId === tile.id)));
+          clusterGroups.push(...groups);
+          const propagatedMembers = new Set(groups.flatMap((group) => group.members));
+          const perCandidateTiles = pageTiles.filter((tile) => !resolvedByRow.has(tile) && !propagatedMembers.has(tile));
+          if (perCandidateTiles.length !== pageTiles.length) modelPage = { ...page, visionTiles: perCandidateTiles };
+          trace.info("vector_legend_page_routing", {
+            page: page.pageNumber,
+            candidates: pageTiles.length,
+            resolvedByLegendRow: resolvedByRow.size,
+            clusterGroups: groups.length,
+            membersPropagated: propagatedMembers.size,
+            perCandidatePath: perCandidateTiles.length,
+            vectorCandidatesPerCandidatePath: perCandidateTiles.filter(isVectorLegendTile).length
+          });
+          if (pageTiles.length > 0 && perCandidateTiles.length === 0) {
+            await updateProgress({
+              status: "detecting",
+              stage: `Jev avaliou a prancha ${page.pageNumber} pela legenda vetorial · ${resolvedByRow.size} ocorrência(s) resolvida(s) sem envio individual`,
+              percent: pageDonePercent
+            });
+            continue;
+          }
+        }
         const pageEligibleTiles = jev
-          ? (page.visionTiles || []).filter((tile) =>
+          ? (modelPage.visionTiles || []).filter((tile) =>
             !resolvedCandidateIds.has(tile.id) && eligibleItemsForCandidate(tile, decisionItems).length > 0
           )
           : [];
-        const visualDescriptionEnabled = Boolean(jev && vision && pageEligibleTiles.length > 0);
+        const visualDescriptionEnabled = Boolean(jev && vision && !config.jev?.imagesEnabled && pageEligibleTiles.length > 0);
         const visualProgressSpan = visualDescriptionEnabled ? pageSpan * 0.18 : 0;
         const jevPageStartPercent = pageStartPercent + visualProgressSpan;
         const onJevProgress = async (progress: JevBatchProgress): Promise<void> => {
@@ -1259,7 +2185,7 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
             percent: pageStartPercent
           });
           const descriptionStartedAt = Date.now();
-          const visualProfiles = await vision.describeCandidates(page, pageEligibleTiles, trace, async (progress) => {
+          const visualProfiles = await vision.describeCandidates(modelPage, pageEligibleTiles, trace, async (progress) => {
             const stage = progress.phase === "batch_started"
               ? `${visualProviderLabel} lendo o lote ${progress.batchIndex} de ${progress.batchCount} · ${progress.processedCandidates}/${progress.totalCandidates} candidato(s)`
               : progress.phase === "batch_failed"
@@ -1301,25 +2227,28 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
         });
         if (jev && pageEligibleTiles.length === 0) {
           const jevEmptyPageStartedAt = Date.now();
-          await jev.detect(page, decisionItems, trace, () => persistAnalysisTrace(trace, id, storage, logger), resolvedCandidateIds, onJevProgress, reviewedOccurrenceExamples, reviewedRejectionExamples);
+          await jev.detect(modelPage, decisionItems, trace, () => persistAnalysisTrace(trace, id, storage, logger), resolvedCandidateIds, onJevProgress, reviewedOccurrenceExamples, reviewedRejectionExamples);
           executionMetrics.stageDurationsMs!.jevClassification! += Date.now() - jevEmptyPageStartedAt;
-          await updateProgress({ status: "detecting", stage: `Prancha ${page.pageNumber} concluída`, percent: 45 + Math.floor(((pageIndex + 1) / Math.max(1, planPages.length)) * 30) });
+          await updateProgress({ status: "detecting", stage: `Prancha ${page.pageNumber} concluída`, percent: pageDonePercent });
           continue;
         }
         if (jev) executionMetrics.candidatesSentToJev += pageEligibleTiles.length;
-        else if (usingGemini) executionMetrics.candidatesSentToGeminiClassification! += page.visionTiles?.length || 0;
-        else executionMetrics.candidatesSentToMuseClassification += page.visionTiles?.length || 0;
+        else if (usingGemini) executionMetrics.candidatesSentToGeminiClassification! += modelPage.visionTiles?.length || 0;
+        else executionMetrics.candidatesSentToMuseClassification += modelPage.visionTiles?.length || 0;
+        if (vectorLaneEnabled) {
+          executionMetrics.candidatesFallbackToImages! += (jev ? pageEligibleTiles : modelPage.visionTiles || []).filter(isVectorLegendTile).length;
+        }
         if (jev) jevWasInvoked = true;
         const pageStartedAt = Date.now();
         const providerName = usingJev ? "jev" : visualProviderKey;
-        trace.info(`${providerName}_page_started`, { page: page.pageNumber, tiles: page.visionTiles?.length || 0 });
+        trace.info(`${providerName}_page_started`, { page: page.pageNumber, tiles: modelPage.visionTiles?.length || 0 });
         await persistAnalysisTrace(trace, id, storage, logger);
         let pageFindings: VisionCandidate[] = [];
         let pageFailed = false;
         try {
           pageFindings = jev
-            ? await jev.detect(page, decisionItems, trace, () => persistAnalysisTrace(trace, id, storage, logger), resolvedCandidateIds, onJevProgress, reviewedOccurrenceExamples, reviewedRejectionExamples)
-            : await vision!.detect(page, decisionItems, references, trace, () => persistAnalysisTrace(trace, id, storage, logger), resolvedCandidateIds);
+            ? await jev.detect(modelPage, decisionItems, trace, () => persistAnalysisTrace(trace, id, storage, logger), resolvedCandidateIds, onJevProgress, reviewedOccurrenceExamples, reviewedRejectionExamples)
+            : await vision!.detect(modelPage, decisionItems, references, trace, () => persistAnalysisTrace(trace, id, storage, logger), resolvedCandidateIds);
           if (jev) executionMetrics.jevDecisionsReturned += pageFindings.length;
           else if (usingGemini) executionMetrics.geminiDecisionsReturned! += pageFindings.length;
           else executionMetrics.museDecisionsReturned += pageFindings.length;
@@ -1367,11 +2296,11 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
             await updateProgress({
               status: "detecting",
               stage: `${visualProviderLabel} aplicando o classificador visual como fallback a ${fallbackTiles.length} candidato(s) sem decisão utilizável do Jev`,
-              percent: Math.min(79, 45 + Math.floor(((pageIndex + 0.9) / Math.max(1, planPages.length)) * 30))
+              percent: Math.min(79, detectionStartPercent + Math.floor(((pageIndex + 0.9) / Math.max(1, planPages.length)) * detectionSpanPercent))
             });
             const fallbackStartedAt = Date.now();
             try {
-              const fallbackPage = { ...page, visionTiles: fallbackTiles };
+              const fallbackPage = { ...modelPage, visionTiles: fallbackTiles };
               const legacySuggestions = await vision.detect(
                 fallbackPage,
                 decisionItems,
@@ -1407,15 +2336,46 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
           await updateProgress({
             status: "detecting",
             stage: `Prancha ${page.pageNumber} concluída com Jev`,
-            percent: 45 + Math.floor(((pageIndex + 1) / Math.max(1, planPages.length)) * 30)
+            percent: pageDonePercent
           });
         }
       }
-      modelCandidates = deduplicateVisionCandidates(modelFindings);
+      // Review-only (unclassified) vector decisions carry no class and no
+      // suggestion, so deduplication would drop them; they are added after it.
+      let reviewOnlyCandidates: VisionCandidate[] = [];
+      const propagatedMemberKeys = new Set(clusterGroups.flatMap((group) => group.members.map((member) => `${group.pageNumber}:${member.id}`)));
+      const clusterSource: VisionCandidate["source"] = usingJev ? "jev" : visualProviderKey;
+      if (vectorLaneEnabled) {
+        const tilesByKey = new Map(inspection.pages.flatMap((page) =>
+          (page.visionTiles || []).map((tile) => [`${page.pageNumber}:${tile.id}`, tile] as const)));
+        const perCandidateDecisions = withVectorTileProvenance(modelFindings, tilesByKey);
+        const propagation = propagateClusterDecisions(clusterGroups, perCandidateDecisions, { source: clusterSource });
+        reviewOnlyCandidates = [...(vectorLane?.reviewCandidates || []), ...propagation.reviewCandidates];
+        executionMetrics.clusterGroups = clusterGroups.length;
+        executionMetrics.propagatedCandidates = propagatedMemberKeys.size;
+        if (clusterGroups.length > 0) {
+          trace.info("vector_cluster_propagation_completed", {
+            clusterGroups: clusterGroups.length,
+            representatives: clusterGroups.length,
+            propagated: propagatedMemberKeys.size,
+            propagatedWithClass: propagation.candidates.filter((candidate) => Boolean(candidate.itemId)).length,
+            propagatedWithSuggestion: propagation.candidates.filter((candidate) => !candidate.itemId).length,
+            propagatedUnclassified: propagation.reviewCandidates.length
+          });
+        }
+        // The vector lane enters before deduplication, so a physical symbol
+        // seen by more than one lane is still counted once (or sent to review).
+        modelCandidates = deduplicateVisionCandidates([...(vectorLane?.candidates || []), ...perCandidateDecisions, ...propagation.candidates]);
+      } else {
+        modelCandidates = deduplicateVisionCandidates(modelFindings);
+      }
       if ((usingMuse || usingGemini) && vision) {
         for (const page of planPages) {
+          // Propagated cluster members follow their representative; only the
+          // representative is adjudicated.
           const conflicts = modelCandidates.filter((candidate) =>
             candidate.pageNumber === page.pageNumber && !candidate.itemId && candidate.alternatives.length > 1
+            && !propagatedMemberKeys.has(`${candidate.pageNumber}:${candidate.candidateId}`)
           );
           if (conflicts.length === 0) continue;
           trace.info(visualEvent("muse_conflict_adjudication_requested"), { page: page.pageNumber, candidates: conflicts.length });
@@ -1437,6 +2397,14 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
             modelCandidates = modelCandidates.map((candidate) =>
               candidate.pageNumber === page.pageNumber ? byCandidateId.get(candidate.candidateId) || candidate : candidate
             );
+            const adjudicatedGroups = clusterGroups.filter((group) => group.pageNumber === page.pageNumber && byCandidateId.has(group.representative.id));
+            if (adjudicatedGroups.length > 0) {
+              // Members inherit the representative's adjudicated outcome.
+              const refreshedKeys = new Set(adjudicatedGroups.flatMap((group) => group.members.map((member) => `${group.pageNumber}:${member.id}`)));
+              const refreshed = propagateClusterDecisions(adjudicatedGroups, adjudicatedGroups.map((group) => byCandidateId.get(group.representative.id)!), { source: clusterSource });
+              modelCandidates = [...modelCandidates.filter((candidate) => !refreshedKeys.has(`${candidate.pageNumber}:${candidate.candidateId}`)), ...refreshed.candidates];
+              reviewOnlyCandidates = [...reviewOnlyCandidates.filter((candidate) => !refreshedKeys.has(`${candidate.pageNumber}:${candidate.candidateId}`)), ...refreshed.reviewCandidates];
+            }
             trace.info(visualEvent("muse_conflict_adjudication_result"), {
               page: page.pageNumber,
               requested: conflicts.length,
@@ -1452,6 +2420,11 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
           }
         }
         modelCandidates = deduplicateVisionCandidates(modelCandidates);
+      }
+      if (reviewOnlyCandidates.length > 0) modelCandidates = withReviewOnlyCandidates(modelCandidates, reviewOnlyCandidates);
+      const legendReviewOccurrences = vectorLane?.reviewCandidates.length || 0;
+      if (legendReviewOccurrences > 0) {
+        warnings.push(`${legendReviewOccurrences} ocorrência(s) vetorial(is) de linhas da legenda ou códigos que o Jev encaminhou para revisão humana ficaram fora do total; confira-as na planta.`);
       }
       findings = mergeFindings(findings, modelCandidates);
       findings = keepUnscopedFindingsForReview(findings, inspection.pages);
@@ -1481,7 +2454,11 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
     });
     executionMetrics.findingsReturned = findings.length;
     executionMetrics.candidatesReturned = candidates.length;
-    const completedProvenance: AnalysisProvenance = { ...provenance, execution: executionMetrics };
+    const completedProvenance: AnalysisProvenance = {
+      ...provenance,
+      ...(vectorLaneEnabled ? { pipeline: { ...provenance.pipeline, vectorLegendMatch: { enabled: inspection.vectorLegendMatchEnabled !== false } } } : {}),
+      execution: executionMetrics
+    };
     const output: PipelineOutput = { pages: inspection.pages, findings, candidates, activeItemIds: inspection.activeItemIds, warnings: [...new Set(warnings)], provider, provenance: completedProvenance };
     trace.info("pipeline_output_saving_started", { pages: output.pages.length, findings: output.findings.length, candidates: output.candidates?.length || 0 });
     await persistAnalysisTrace(trace, id, storage, logger);

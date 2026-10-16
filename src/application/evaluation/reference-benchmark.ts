@@ -68,6 +68,8 @@ type Prediction = {
   autoApproved: boolean;
   detectionMethod: string;
   classificationSource: string;
+  legendId?: string;
+  legendText?: string;
 };
 
 type Match = { predictionIndex: number; referenceIndex: number; iou: number; correctClass: boolean };
@@ -106,6 +108,46 @@ export type ReferenceEvaluation = {
   }>;
   byDetectionMethod: Record<string, { predictions: number; localized: number; precision: number; recall: number; f1: number }>;
   byClassificationSource: Record<string, { predictions: number; correctClass: number; precision: number; recall: number; f1: number }>;
+  /** Present only when at least one prediction carries evidence.legendId. */
+  byLegendRow?: Record<string, LegendRowMetrics>;
+  /** Quantity accuracy per class, independent of spatial matching. */
+  countAccuracy: CountAccuracy;
+};
+
+export type LegendRowMetrics = {
+  legendText?: string;
+  predictions: number;
+  /** Predictions spatially matched to a reference occurrence. */
+  matched: number;
+  /** Matched predictions whose class equals the reference class. */
+  correctClass: number;
+  /** matched / predictions (localization precision). */
+  precision: number;
+  /** correctClass / predictions. */
+  classPrecision: number;
+  /** Most frequent itemId predicted for this row. */
+  assignedItemId?: string;
+  /** Most frequent true itemId among matched reference occurrences. */
+  dominantTrueItemId?: string;
+  dominantTrueItemShare: number;
+  /** True when the row's assigned class differs from the dominant true class (whole row likely mapped wrong). */
+  suspectedWrongClass: boolean;
+};
+
+export type CountAccuracyRow = {
+  referenceCount: number;
+  predictedCount: number;
+  /** predictedCount - referenceCount (signed). */
+  delta: number;
+  absoluteError: number;
+  /** absoluteError / referenceCount; undefined when referenceCount is 0. */
+  percentError?: number;
+};
+export type CountAccuracy = {
+  byClass: Record<string, CountAccuracyRow>;
+  total: CountAccuracyRow;
+  /** Sum of per-class absolute errors / total reference count; undefined when no references. */
+  weightedPercentError?: number;
 };
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -206,6 +248,13 @@ function operationMetrics(
   };
 }
 
+function legendOf(evidence: Record<string, unknown>): { legendId?: string; legendText?: string } {
+  const legendId = text(evidence.legendId, "");
+  if (!legendId) return {};
+  const legendText = text(evidence.legendText, "");
+  return { legendId, ...(legendText ? { legendText } : {}) };
+}
+
 function extractPredictions(dossier: unknown): {
   analysis: Record<string, unknown>;
   predictions: Prediction[];
@@ -273,7 +322,8 @@ function extractPredictions(dossier: unknown): {
       confidenceScore: finite01(evidence.confidenceScore),
       autoApproved: evidence.autoApproved === true || finding?.reviewStatus === "accepted" && evidence.autoApproved === true,
       detectionMethod: text(evidence.detectionMethod, "unknown"),
-      classificationSource: text(evidence.source, "unknown")
+      classificationSource: text(evidence.source, "unknown"),
+      ...legendOf(evidence)
     });
   }
   for (const finding of findings) {
@@ -290,7 +340,8 @@ function extractPredictions(dossier: unknown): {
       confidenceScore: finite01(evidence.confidenceScore),
       autoApproved: evidence.autoApproved === true,
       detectionMethod: text(evidence.detectionMethod, "unknown"),
-      classificationSource: text(evidence.source, "unknown")
+      classificationSource: text(evidence.source, "unknown"),
+      ...legendOf(evidence)
     });
   }
   return {
@@ -400,6 +451,64 @@ function classCounts(keys: string[], predictions: Prediction[], references: Refe
   return result;
 }
 
+function dominant(values: string[]): { value?: string; share: number } {
+  const counts = new Map<string, number>();
+  for (const value of values) counts.set(value, (counts.get(value) || 0) + 1);
+  let best: string | undefined; let bestCount = 0;
+  for (const [value, count] of [...counts].sort((a, b) => a[0].localeCompare(b[0]))) if (count > bestCount) { best = value; bestCount = count; }
+  return { value: best, share: values.length ? bestCount / values.length : 0 };
+}
+
+function legendRowMetrics(predictions: Prediction[], references: ReferenceOccurrence[], matches: Match[]): ReferenceEvaluation["byLegendRow"] {
+  const ids = [...new Set(predictions.map((prediction) => prediction.legendId).filter((id): id is string => Boolean(id)))].sort();
+  if (!ids.length) return undefined;
+  const result: Record<string, LegendRowMetrics> = {};
+  for (const id of ids) {
+    const rowPredictions = predictions.filter((prediction) => prediction.legendId === id);
+    const rowMatches = matches.filter((match) => predictions[match.predictionIndex].legendId === id);
+    const assigned = dominant(rowPredictions.map((prediction) => prediction.itemId).filter((item): item is string => Boolean(item)));
+    const trueDominant = dominant(rowMatches.map((match) => references[match.referenceIndex].itemId));
+    const correct = rowMatches.filter((match) => match.correctClass).length;
+    result[id] = {
+      legendText: rowPredictions.find((prediction) => prediction.legendText)?.legendText,
+      predictions: rowPredictions.length,
+      matched: rowMatches.length,
+      correctClass: correct,
+      precision: rowPredictions.length ? rowMatches.length / rowPredictions.length : 0,
+      classPrecision: rowPredictions.length ? correct / rowPredictions.length : 0,
+      assignedItemId: assigned.value,
+      dominantTrueItemId: trueDominant.value,
+      dominantTrueItemShare: trueDominant.share,
+      suspectedWrongClass: Boolean(assigned.value && trueDominant.value && assigned.value !== trueDominant.value)
+    };
+  }
+  return result;
+}
+
+function countRow(referenceCount: number, predictedCount: number): CountAccuracyRow {
+  const absoluteError = Math.abs(predictedCount - referenceCount);
+  return {
+    referenceCount,
+    predictedCount,
+    delta: predictedCount - referenceCount,
+    absoluteError,
+    percentError: referenceCount ? absoluteError / referenceCount : undefined
+  };
+}
+
+function countAccuracy(classes: string[], predictions: Prediction[], references: ReferenceOccurrence[]): CountAccuracy {
+  const byClass: Record<string, CountAccuracyRow> = {};
+  for (const key of classes) {
+    byClass[key] = countRow(
+      references.filter((reference) => reference.itemId === key).length,
+      predictions.filter((prediction) => prediction.itemId === key).length
+    );
+  }
+  const total = countRow(references.length, predictions.filter((prediction) => Boolean(prediction.itemId)).length);
+  const errorSum = Object.values(byClass).reduce((sum, row) => sum + row.absoluteError, 0);
+  return { byClass, total, weightedPercentError: references.length ? errorSum / references.length : undefined };
+}
+
 function groupedQuality(
   keys: string[],
   predictions: Prediction[],
@@ -464,6 +573,8 @@ export function evaluateDossierAgainstReference(input: {
   const byClass = classCounts(classes, extracted.predictions, references, matches);
   const byDetectionMethod = groupedQuality(methods, extracted.predictions, references, matches, (prediction) => prediction.detectionMethod, false) as ReferenceEvaluation["byDetectionMethod"];
   const byClassificationSource = groupedQuality(sources, extracted.predictions, references, matches, (prediction) => prediction.classificationSource, true) as ReferenceEvaluation["byClassificationSource"];
+  const byLegendRow = legendRowMetrics(extracted.predictions, references, matches);
+  const counting = countAccuracy(classes, extracted.predictions, references);
   const classMetricCounts = { truePositive: correctClass, falsePositive: extracted.predictions.length - correctClass, falseNegative: references.length - correctClass };
   const classPrecision = classMetricCounts.truePositive + classMetricCounts.falsePositive ? classMetricCounts.truePositive / (classMetricCounts.truePositive + classMetricCounts.falsePositive) : 0;
   const classRecall = classMetricCounts.truePositive + classMetricCounts.falseNegative ? classMetricCounts.truePositive / (classMetricCounts.truePositive + classMetricCounts.falseNegative) : 0;
@@ -497,7 +608,9 @@ export function evaluateDossierAgainstReference(input: {
     operation: extracted.operation,
     byClass,
     byDetectionMethod,
-    byClassificationSource
+    byClassificationSource,
+    ...(byLegendRow ? { byLegendRow } : {}),
+    countAccuracy: counting
   };
 }
 
@@ -747,6 +860,25 @@ export function evaluationMarkdown(runs: ReferenceEvaluation[]): string {
       "| Origem | Previsões | Classe correta | Precisão | Recall global de referências |",
       "|---|---:|---:|---:|---:|",
       ...Object.entries(run.byClassificationSource).map(([source, metrics]) => `| ${source} | ${metrics.predictions} | ${metrics.correctClass} | ${pct(metrics.precision)} | ${pct(metrics.recall)} |`),
+      ...(run.countAccuracy ? [
+        "",
+        "#### Acurácia de contagem por classe",
+        "",
+        "| ID da classe | Referência | Previsto | Diferença | Erro absoluto | Erro % |",
+        "|---|---:|---:|---:|---:|---:|",
+        ...Object.entries(run.countAccuracy.byClass).map(([itemId, row]) => `| ${itemId} | ${row.referenceCount} | ${row.predictedCount} | ${row.delta} | ${row.absoluteError} | ${row.percentError === undefined ? "n/a" : pct(row.percentError)} |`),
+        `| **Total** | ${run.countAccuracy.total.referenceCount} | ${run.countAccuracy.total.predictedCount} | ${run.countAccuracy.total.delta} | ${run.countAccuracy.total.absoluteError} | ${run.countAccuracy.total.percentError === undefined ? "n/a" : pct(run.countAccuracy.total.percentError)} |`,
+        "",
+        `Erro ponderado (soma dos erros absolutos por classe / total de referências): ${run.countAccuracy.weightedPercentError === undefined ? "n/a" : pct(run.countAccuracy.weightedPercentError)}.`
+      ] : []),
+      ...(run.byLegendRow ? [
+        "",
+        "#### Por linha de legenda",
+        "",
+        "| Linha | Texto | Previsões | Pareadas | Precisão | Classe atribuída | Classe verdadeira dominante | Suspeita de classe errada |",
+        "|---|---|---:|---:|---:|---|---|---|",
+        ...Object.entries(run.byLegendRow).map(([id, row]) => `| ${id} | ${(row.legendText || "").replace(/\|/g, "\\|")} | ${row.predictions} | ${row.matched} | ${pct(row.precision)} | ${row.assignedItemId || "-"} | ${row.dominantTrueItemId ? `${row.dominantTrueItemId} (${pct(row.dominantTrueItemShare)})` : "-"} | ${row.suspectedWrongClass ? "SIM" : "não"} |`)
+      ] : []),
       ""
     ]),
     "## Limites",

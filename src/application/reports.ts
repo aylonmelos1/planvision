@@ -157,7 +157,9 @@ export function buildMarkdown(input: ReportInput): string {
     "- Elementos de legenda, detalhes construtivos e carimbo são excluídos da contagem sempre que identificados.",
     input.findings.some((finding) => finding.source === "jev")
       ? "- Mesmo após até duas avaliações, Jev só libera uma sugestão para contagem automática quando confiança e probabilidade superam os limiares configurados; esses limiares ainda precisam de calibração com pranchas revisadas."
-      : "- Uma sugestão exclusiva do Muse não recebe confiança alta antes da conferência humana ou de uma segunda evidência.",
+      : input.findings.some((finding) => finding.source === "vector-legend")
+        ? "- A legenda vetorial associa símbolos às descrições da prancha; confira as ocorrências preservadas para revisão humana."
+        : "- Uma sugestão exclusiva do Muse não recebe confiança alta antes da conferência humana ou de uma segunda evidência.",
     "- Classificações conflitantes para o mesmo candidato físico são mantidas como ambíguas e não entram na contagem até a decisão do responsável.",
     "- A confiança é uma indicação operacional da evidência encontrada, não uma garantia de conformidade do projeto.",
     "",

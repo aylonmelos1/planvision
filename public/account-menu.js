@@ -3,6 +3,7 @@
 
   const root = document.querySelector("[data-account-menu]");
   if (!root) return;
+  const nextRedirectStorageKey = "planvision-auth-next-redirect";
 
   root.innerHTML = `
     <button class="account-menu-trigger" type="button" aria-label="Abrir menu da conta" aria-expanded="false">
@@ -139,6 +140,7 @@
           applyPrincipal(null);
           return null;
         }
+        try { sessionStorage.removeItem(nextRedirectStorageKey); } catch { /* session storage can be unavailable */ }
         applyPrincipal(payload.principal);
         return payload;
       } catch {

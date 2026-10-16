@@ -1,0 +1,6195 @@
+{
+  "visionTiles": [
+    {
+      "id": "p001-v001",
+      "x": 0.27359050445103855,
+      "y": 0.2545302013422819,
+      "width": 0.028961424332344214,
+      "height": 0.0401006711409396,
+      "referencePages": [
+        4
+      ],
+      "candidateBbox": {
+        "x": 0.2858160237388724,
+        "y": 0.27181208053691275,
+        "width": 0.004510385756676558,
+        "height": 0.0055369127516778525,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [
+        "E5",
+        "S1"
+      ],
+      "shapeDescription": "símbolo vetorial casado com a linha L2 da legenda (EXTINTOR PORTÁTIL DE PÓ DO TIPO ABC - CAP. 4Kg); escala 1.03, rotação 0°; 13.2 × 11.4 pt",
+      "spatialTextRelations": [
+        {
+          "text": "200",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "200",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2606,
+      "greenRatio": 0,
+      "cropScale": 2.623,
+      "detailScale": 4,
+      "matchMethod": "vector-match",
+      "legendId": "L2",
+      "legendMatchScore": 1,
+      "layer": "0",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "mirrored": false,
+        "scale": 1.029,
+        "recall": 1,
+        "precision": 1,
+        "linkedBy": "geometry"
+      }
+    },
+    {
+      "id": "p001-v002",
+      "x": 0.5335311572700296,
+      "y": 0.2545302013422819,
+      "width": 0.028961424332344214,
+      "height": 0.0401006711409396,
+      "referencePages": [
+        4
+      ],
+      "candidateBbox": {
+        "x": 0.5457566765578635,
+        "y": 0.27181208053691275,
+        "width": 0.004510385756676558,
+        "height": 0.0055369127516778525,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [
+        "E5",
+        "S2"
+      ],
+      "shapeDescription": "símbolo vetorial casado com a linha L2 da legenda (EXTINTOR PORTÁTIL DE PÓ DO TIPO ABC - CAP. 4Kg); escala 1.03, rotação 0°; 13.2 × 11.4 pt",
+      "spatialTextRelations": [
+        {
+          "text": "200",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "200",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2485,
+      "greenRatio": 0,
+      "cropScale": 2.623,
+      "detailScale": 4,
+      "matchMethod": "vector-match",
+      "legendId": "L2",
+      "legendMatchScore": 1,
+      "layer": "0",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "mirrored": false,
+        "scale": 1.029,
+        "recall": 1,
+        "precision": 1,
+        "linkedBy": "geometry"
+      }
+    },
+    {
+      "id": "p001-v003",
+      "x": 0.3487240356083086,
+      "y": 0.44161073825503355,
+      "width": 0.028367952522255192,
+      "height": 0.040771812080536915,
+      "referencePages": [
+        4
+      ],
+      "candidateBbox": {
+        "x": 0.36094955489614244,
+        "y": 0.4588926174496644,
+        "width": 0.003916913946587537,
+        "height": 0.006208053691275168,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [
+        "E5",
+        "S1"
+      ],
+      "shapeDescription": "símbolo vetorial casado com a linha L2 da legenda (EXTINTOR PORTÁTIL DE PÓ DO TIPO ABC - CAP. 4Kg); escala 1.00, rotação 90°; 11.0 × 12.8 pt",
+      "spatialTextRelations": [
+        {
+          "text": "E5",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [],
+      "colorSignal": "red",
+      "redRatio": 0.2299,
+      "greenRatio": 0,
+      "cropScale": 2.634,
+      "detailScale": 4,
+      "matchMethod": "vector-match",
+      "legendId": "L2",
+      "legendMatchScore": 1,
+      "layer": "0",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 90,
+        "mirrored": false,
+        "scale": 1,
+        "recall": 1,
+        "precision": 1,
+        "linkedBy": "geometry"
+      }
+    },
+    {
+      "id": "p001-v004",
+      "x": 0.3487240356083086,
+      "y": 0.727013422818792,
+      "width": 0.028367952522255192,
+      "height": 0.040771812080536915,
+      "referencePages": [
+        4
+      ],
+      "candidateBbox": {
+        "x": 0.36094955489614244,
+        "y": 0.7442953020134229,
+        "width": 0.003916913946587537,
+        "height": 0.006208053691275168,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [
+        "E5",
+        "S1"
+      ],
+      "shapeDescription": "símbolo vetorial casado com a linha L2 da legenda (EXTINTOR PORTÁTIL DE PÓ DO TIPO ABC - CAP. 4Kg); escala 1.01, rotação 90°; 11.2 × 13.0 pt",
+      "spatialTextRelations": [
+        {
+          "text": "E5",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [],
+      "colorSignal": "red",
+      "redRatio": 0.2288,
+      "greenRatio": 0,
+      "cropScale": 2.634,
+      "detailScale": 4,
+      "matchMethod": "vector-match",
+      "legendId": "L2",
+      "legendMatchScore": 1,
+      "layer": "0",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 90,
+        "mirrored": false,
+        "scale": 1.014,
+        "recall": 1,
+        "precision": 1,
+        "linkedBy": "geometry"
+      }
+    },
+    {
+      "id": "p001-v005",
+      "x": 0.30468842729970325,
+      "y": 0.2535234899328859,
+      "width": 0.030741839762611276,
+      "height": 0.04161073825503356,
+      "referencePages": [
+        4,
+        5,
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.3169139465875371,
+        "y": 0.2708053691275168,
+        "width": 0.00629080118694362,
+        "height": 0.007046979865771812,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "HID",
+      "anchorText": "HID-19",
+      "nearbyCodeTexts": [
+        "HID-19",
+        "E9",
+        "E1",
+        "E2",
+        "S1"
+      ],
+      "shapeDescription": "símbolo vetorial casado com a linha L3 da legenda (HIDRANTE SIMPLES); escala 1.52, rotação 0°; 18.9 × 14.9 pt",
+      "spatialTextRelations": [
+        {
+          "text": "E9",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "HID-19",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "E",
+          "position": "left",
+          "source": "vector"
+        },
+        {
+          "text": "200/200",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 1 contorno poligonal acima do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "E",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.1316,
+      "greenRatio": 0,
+      "cropScale": 2.471,
+      "detailScale": 3.412,
+      "matchMethod": "vector-match",
+      "legendId": "L3",
+      "legendMatchScore": 0.963,
+      "layer": "-LO-incendio",
+      "vectorMatch": {
+        "score": 0.963,
+        "rotationDeg": 0,
+        "mirrored": false,
+        "scale": 1.516,
+        "recall": 0.954,
+        "precision": 0.972,
+        "linkedBy": "geometry"
+      }
+    },
+    {
+      "id": "p001-v006",
+      "x": 0.49792284866468844,
+      "y": 0.2535234899328859,
+      "width": 0.030623145400593473,
+      "height": 0.04161073825503356,
+      "referencePages": [
+        4,
+        5,
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.5101483679525223,
+        "y": 0.2708053691275168,
+        "width": 0.006172106824925816,
+        "height": 0.007046979865771812,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "HID",
+      "anchorText": "HID-20",
+      "nearbyCodeTexts": [
+        "HID-20",
+        "E9",
+        "E1",
+        "E2",
+        "S2"
+      ],
+      "shapeDescription": "símbolo vetorial casado com a linha L3 da legenda (HIDRANTE SIMPLES); escala 1.52, rotação 0°; 18.9 × 14.9 pt",
+      "spatialTextRelations": [
+        {
+          "text": "E9",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "HID-20",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "E",
+          "position": "left",
+          "source": "vector"
+        },
+        {
+          "text": "200/200",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "E",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.1376,
+      "greenRatio": 0,
+      "cropScale": 2.481,
+      "detailScale": 3.429,
+      "matchMethod": "vector-match",
+      "legendId": "L3",
+      "legendMatchScore": 0.963,
+      "layer": "-LO-incendio",
+      "vectorMatch": {
+        "score": 0.963,
+        "rotationDeg": 0,
+        "mirrored": false,
+        "scale": 1.516,
+        "recall": 0.954,
+        "precision": 0.972,
+        "linkedBy": "geometry"
+      }
+    },
+    {
+      "id": "p001-v007",
+      "x": 0.348486646884273,
+      "y": 0.4818791946308725,
+      "width": 0.02943620178041543,
+      "height": 0.043288590604026844,
+      "referencePages": [
+        4,
+        5
+      ],
+      "candidateBbox": {
+        "x": 0.36071216617210683,
+        "y": 0.49916107382550334,
+        "width": 0.004985163204747774,
+        "height": 0.0087248322147651,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "HID",
+      "anchorText": "HID-18",
+      "nearbyCodeTexts": [
+        "HID-18",
+        "E9",
+        "E2",
+        "E1"
+      ],
+      "shapeDescription": "símbolo vetorial casado com a linha L3 da legenda (HIDRANTE SIMPLES); escala 1.52, rotação 90°; 14.9 × 18.9 pt",
+      "spatialTextRelations": [
+        {
+          "text": "E",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "E2",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "HID-18",
+          "position": "left",
+          "source": "vector"
+        },
+        {
+          "text": "E9",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 1 contorno poligonal abaixo do centro; 1 contorno irregular à direita do centro; 1 contorno poligonal à direita do centro; 1 contorno poligonal à esquerda do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "E",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "200/200",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.1239,
+      "greenRatio": 0,
+      "cropScale": 2.481,
+      "detailScale": 3.429,
+      "matchMethod": "vector-match",
+      "legendId": "L3",
+      "legendMatchScore": 0.982,
+      "layer": "-LO-incendio",
+      "vectorMatch": {
+        "score": 0.982,
+        "rotationDeg": 90,
+        "mirrored": false,
+        "scale": 1.516,
+        "recall": 0.986,
+        "precision": 0.977,
+        "linkedBy": "geometry"
+      }
+    },
+    {
+      "id": "p001-v008",
+      "x": 0.348486646884273,
+      "y": 0.7672818791946309,
+      "width": 0.02943620178041543,
+      "height": 0.043288590604026844,
+      "referencePages": [
+        4,
+        5
+      ],
+      "candidateBbox": {
+        "x": 0.36071216617210683,
+        "y": 0.7845637583892617,
+        "width": 0.004985163204747774,
+        "height": 0.0087248322147651,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "HID",
+      "anchorText": "HID-17",
+      "nearbyCodeTexts": [
+        "HID-17",
+        "E9",
+        "E2",
+        "E1"
+      ],
+      "shapeDescription": "símbolo vetorial casado com a linha L3 da legenda (HIDRANTE SIMPLES); escala 1.52, rotação 90°; 14.9 × 18.9 pt",
+      "spatialTextRelations": [
+        {
+          "text": "E",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "E2",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "HID-17",
+          "position": "left",
+          "source": "vector"
+        },
+        {
+          "text": "E9",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 1 contorno poligonal à esquerda do centro; 1 contorno poligonal à direita do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "E",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "200/200",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.1261,
+      "greenRatio": 0,
+      "cropScale": 2.481,
+      "detailScale": 3.429,
+      "matchMethod": "vector-match",
+      "legendId": "L3",
+      "legendMatchScore": 0.982,
+      "layer": "-LO-incendio",
+      "vectorMatch": {
+        "score": 0.982,
+        "rotationDeg": 90,
+        "mirrored": false,
+        "scale": 1.516,
+        "recall": 0.986,
+        "precision": 0.977,
+        "linkedBy": "geometry"
+      }
+    },
+    {
+      "id": "p001-v009",
+      "x": 0.3118100890207715,
+      "y": 0.2570469798657718,
+      "width": 0.02706231454005935,
+      "height": 0.037751677852348994,
+      "referencePages": [
+        4,
+        5,
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.32403560830860534,
+        "y": 0.27432885906040266,
+        "width": 0.002611275964391691,
+        "height": 0.0031879194630872482,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [
+        "E1",
+        "E2",
+        "HID-19",
+        "E9",
+        "S1"
+      ],
+      "shapeDescription": "símbolo vetorial casado com a linha L10 da legenda (ACIONADOR MANUAL DO SISTEMA DE DETECÇÃO E ALARME); escala 0.53, rotação 0°, espelhado; 6.7 × 5.6 pt",
+      "spatialTextRelations": [],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "100/150",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "200/200",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "E",
+          "position": "left",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.1704,
+      "greenRatio": 0,
+      "cropScale": 2.807,
+      "detailScale": 4,
+      "matchMethod": "vector-match",
+      "legendId": "L10",
+      "legendMatchScore": 0.846,
+      "layer": "BOMBEIRO",
+      "vectorMatch": {
+        "score": 0.846,
+        "rotationDeg": 0,
+        "mirrored": true,
+        "scale": 0.529,
+        "recall": 0.9,
+        "precision": 0.798,
+        "linkedBy": "geometry"
+      }
+    },
+    {
+      "id": "p001-v010",
+      "x": 0.5050445103857567,
+      "y": 0.2570469798657718,
+      "width": 0.02694362017804154,
+      "height": 0.03758389261744966,
+      "referencePages": [
+        4,
+        5
+      ],
+      "candidateBbox": {
+        "x": 0.5172700296735905,
+        "y": 0.27432885906040266,
+        "width": 0.002492581602373887,
+        "height": 0.0030201342281879194,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [
+        "E1",
+        "E2",
+        "HID-20",
+        "E9"
+      ],
+      "shapeDescription": "símbolo vetorial casado com a linha L10 da legenda (ACIONADOR MANUAL DO SISTEMA DE DETECÇÃO E ALARME); escala 0.52, rotação 0°; 6.6 × 5.5 pt",
+      "spatialTextRelations": [],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 1 contorno poligonal acima do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "100/150",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "200/200",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "E",
+          "position": "left",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.1849,
+      "greenRatio": 0,
+      "cropScale": 2.819,
+      "detailScale": 4,
+      "matchMethod": "vector-match",
+      "legendId": "L10",
+      "legendMatchScore": 0.85,
+      "layer": "BOMBEIRO",
+      "vectorMatch": {
+        "score": 0.85,
+        "rotationDeg": 0,
+        "mirrored": false,
+        "scale": 0.524,
+        "recall": 0.909,
+        "precision": 0.798,
+        "linkedBy": "geometry"
+      }
+    },
+    {
+      "id": "p001-v011",
+      "x": 0.3488427299703264,
+      "y": 0.4919463087248322,
+      "width": 0.026706231454005934,
+      "height": 0.03825503355704698,
+      "referencePages": [
+        4,
+        5
+      ],
+      "candidateBbox": {
+        "x": 0.3610682492581602,
+        "y": 0.5092281879194631,
+        "width": 0.002255192878338279,
+        "height": 0.003691275167785235,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [
+        "HID-18",
+        "E2",
+        "E1",
+        "E9",
+        "S1"
+      ],
+      "shapeDescription": "símbolo vetorial casado com a linha L10 da legenda (ACIONADOR MANUAL DO SISTEMA DE DETECÇÃO E ALARME); escala 0.53, rotação 90°, espelhado; 5.6 × 6.7 pt",
+      "spatialTextRelations": [],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "100/150",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.1852,
+      "greenRatio": 0,
+      "cropScale": 2.807,
+      "detailScale": 4,
+      "matchMethod": "vector-match",
+      "legendId": "L10",
+      "legendMatchScore": 0.835,
+      "layer": "BOMBEIRO",
+      "vectorMatch": {
+        "score": 0.835,
+        "rotationDeg": 90,
+        "mirrored": true,
+        "scale": 0.53,
+        "recall": 0.895,
+        "precision": 0.782,
+        "linkedBy": "geometry"
+      }
+    },
+    {
+      "id": "p001-v012",
+      "x": 0.3488427299703264,
+      "y": 0.7773489932885906,
+      "width": 0.026706231454005934,
+      "height": 0.03808724832214765,
+      "referencePages": [
+        4,
+        5
+      ],
+      "candidateBbox": {
+        "x": 0.3610682492581602,
+        "y": 0.7946308724832215,
+        "width": 0.002255192878338279,
+        "height": 0.003523489932885906,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [
+        "HID-17",
+        "E2",
+        "E1",
+        "E9",
+        "S1"
+      ],
+      "shapeDescription": "símbolo vetorial casado com a linha L10 da legenda (ACIONADOR MANUAL DO SISTEMA DE DETECÇÃO E ALARME); escala 0.53, rotação 90°; 5.6 × 6.7 pt",
+      "spatialTextRelations": [],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "100/150",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2078,
+      "greenRatio": 0,
+      "cropScale": 2.819,
+      "detailScale": 4,
+      "matchMethod": "vector-match",
+      "legendId": "L10",
+      "legendMatchScore": 0.835,
+      "layer": "BOMBEIRO",
+      "vectorMatch": {
+        "score": 0.835,
+        "rotationDeg": 90,
+        "mirrored": false,
+        "scale": 0.53,
+        "recall": 0.895,
+        "precision": 0.782,
+        "linkedBy": "geometry"
+      }
+    },
+    {
+      "id": "p001-v013",
+      "x": 0.3450445103857567,
+      "y": 0.18909395973154364,
+      "width": 0.0286053412462908,
+      "height": 0.040436241610738256,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.3572700296735905,
+        "y": 0.2063758389261745,
+        "width": 0.004154302670623145,
+        "height": 0.00587248322147651,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "S",
+      "anchorText": "S3",
+      "nearbyCodeTexts": [
+        "S3"
+      ],
+      "shapeDescription": "balão circular com o código S3; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "S3",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "252/126",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 1 contorno poligonal abaixo do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2622,
+      "greenRatio": 0,
+      "cropScale": 2.656,
+      "detailScale": 3.85,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v014",
+      "x": 0.3458753709198813,
+      "y": 0.22231543624161074,
+      "width": 0.0286053412462908,
+      "height": 0.040436241610738256,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.35810089020771513,
+        "y": 0.2395973154362416,
+        "width": 0.004154302670623145,
+        "height": 0.00587248322147651,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "S",
+      "anchorText": "S3",
+      "nearbyCodeTexts": [
+        "S3"
+      ],
+      "shapeDescription": "balão circular com o código S3; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "S3",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "252/126",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 1 contorno poligonal abaixo do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2529,
+      "greenRatio": 0,
+      "cropScale": 2.656,
+      "detailScale": 3.85,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v015",
+      "x": 0.21115727002967358,
+      "y": 0.24228187919463087,
+      "width": 0.028486646884272996,
+      "height": 0.040436241610738256,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.2233827893175074,
+        "y": 0.25956375838926177,
+        "width": 0.004035608308605341,
+        "height": 0.00587248322147651,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "S",
+      "anchorText": "S1",
+      "nearbyCodeTexts": [
+        "S1"
+      ],
+      "shapeDescription": "balão circular com o código S1; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "S1",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "252/126",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [],
+      "colorSignal": "red",
+      "redRatio": 0.243,
+      "greenRatio": 0,
+      "cropScale": 2.656,
+      "detailScale": 3.85,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v016",
+      "x": 0.2675370919881306,
+      "y": 0.24228187919463087,
+      "width": 0.028486646884272996,
+      "height": 0.040436241610738256,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.2797626112759644,
+        "y": 0.25956375838926177,
+        "width": 0.004035608308605341,
+        "height": 0.00587248322147651,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "S",
+      "anchorText": "S1",
+      "nearbyCodeTexts": [
+        "S1",
+        "E5"
+      ],
+      "shapeDescription": "balão circular com o código S1; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "S1",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "252/126",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [],
+      "colorSignal": "red",
+      "redRatio": 0.2312,
+      "greenRatio": 0,
+      "cropScale": 2.656,
+      "detailScale": 3.85,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v017",
+      "x": 0.31192878338278934,
+      "y": 0.24228187919463087,
+      "width": 0.028486646884272996,
+      "height": 0.040436241610738256,
+      "referencePages": [
+        4,
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.3241543026706231,
+        "y": 0.25956375838926177,
+        "width": 0.004035608308605341,
+        "height": 0.00587248322147651,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "S",
+      "anchorText": "S1",
+      "nearbyCodeTexts": [
+        "S1",
+        "E2",
+        "E1",
+        "E9"
+      ],
+      "shapeDescription": "balão circular com o código S1; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "S1",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "252/126",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "100/150",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2355,
+      "greenRatio": 0,
+      "cropScale": 2.656,
+      "detailScale": 3.85,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v018",
+      "x": 0.394540059347181,
+      "y": 0.24228187919463087,
+      "width": 0.028486646884272996,
+      "height": 0.040436241610738256,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.40676557863501484,
+        "y": 0.25956375838926177,
+        "width": 0.004035608308605341,
+        "height": 0.00587248322147651,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "S",
+      "anchorText": "S2",
+      "nearbyCodeTexts": [
+        "S2"
+      ],
+      "shapeDescription": "balão circular com o código S2; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "S2",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "252/126",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [],
+      "colorSignal": "red",
+      "redRatio": 0.2441,
+      "greenRatio": 0,
+      "cropScale": 2.656,
+      "detailScale": 3.85,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v019",
+      "x": 0.43905044510385755,
+      "y": 0.24228187919463087,
+      "width": 0.028486646884272996,
+      "height": 0.040436241610738256,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.4512759643916914,
+        "y": 0.25956375838926177,
+        "width": 0.004035608308605341,
+        "height": 0.00587248322147651,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "S",
+      "anchorText": "S2",
+      "nearbyCodeTexts": [
+        "S2"
+      ],
+      "shapeDescription": "balão circular com o código S2; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "S2",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "252/126",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [],
+      "colorSignal": "red",
+      "redRatio": 0.2462,
+      "greenRatio": 0,
+      "cropScale": 2.656,
+      "detailScale": 3.85,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v020",
+      "x": 0.4954302670623145,
+      "y": 0.24228187919463087,
+      "width": 0.028486646884272996,
+      "height": 0.040436241610738256,
+      "referencePages": [
+        4,
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.5076557863501484,
+        "y": 0.25956375838926177,
+        "width": 0.004035608308605341,
+        "height": 0.00587248322147651,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "S",
+      "anchorText": "S2",
+      "nearbyCodeTexts": [
+        "S2",
+        "E9",
+        "E1",
+        "E2"
+      ],
+      "shapeDescription": "balão circular com o código S2; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "S2",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "252/126",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [],
+      "colorSignal": "red",
+      "redRatio": 0.2505,
+      "greenRatio": 0,
+      "cropScale": 2.656,
+      "detailScale": 3.85,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v021",
+      "x": 0.5399406528189911,
+      "y": 0.24228187919463087,
+      "width": 0.028486646884272996,
+      "height": 0.040436241610738256,
+      "referencePages": [
+        4,
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.552166172106825,
+        "y": 0.25956375838926177,
+        "width": 0.004035608308605341,
+        "height": 0.00587248322147651,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "S",
+      "anchorText": "S2",
+      "nearbyCodeTexts": [
+        "S2",
+        "E5"
+      ],
+      "shapeDescription": "balão circular com o código S2; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "S2",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "252/126",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [],
+      "colorSignal": "red",
+      "redRatio": 0.2516,
+      "greenRatio": 0,
+      "cropScale": 2.656,
+      "detailScale": 3.85,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v022",
+      "x": 0.5964391691394659,
+      "y": 0.24228187919463087,
+      "width": 0.028486646884272996,
+      "height": 0.040436241610738256,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.6086646884272997,
+        "y": 0.25956375838926177,
+        "width": 0.004035608308605341,
+        "height": 0.00587248322147651,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "S",
+      "anchorText": "S2",
+      "nearbyCodeTexts": [
+        "S2"
+      ],
+      "shapeDescription": "balão circular com o código S2; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "S2",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "252/126",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [],
+      "colorSignal": "red",
+      "redRatio": 0.2452,
+      "greenRatio": 0,
+      "cropScale": 2.656,
+      "detailScale": 3.85,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v023",
+      "x": 0.31311572700296736,
+      "y": 0.24949664429530202,
+      "width": 0.028367952522255192,
+      "height": 0.0401006711409396,
+      "referencePages": [
+        4,
+        5,
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.3253412462908012,
+        "y": 0.26677852348993286,
+        "width": 0.003916913946587537,
+        "height": 0.0055369127516778525,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "E",
+      "anchorText": "E2",
+      "nearbyCodeTexts": [
+        "E2",
+        "E1",
+        "S1",
+        "E9",
+        "HID-19"
+      ],
+      "shapeDescription": "balão circular com o código E2; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "E2",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "100/150",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "E1",
+          "position": "left",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "200/200",
+          "position": "left",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2782,
+      "greenRatio": 0,
+      "cropScale": 2.678,
+      "detailScale": 3.892,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v024",
+      "x": 0.5063501483679526,
+      "y": 0.24949664429530202,
+      "width": 0.02824925816023739,
+      "height": 0.0401006711409396,
+      "referencePages": [
+        4,
+        5
+      ],
+      "candidateBbox": {
+        "x": 0.5185756676557863,
+        "y": 0.26677852348993286,
+        "width": 0.003798219584569733,
+        "height": 0.0055369127516778525,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "E",
+      "anchorText": "E2",
+      "nearbyCodeTexts": [
+        "E2",
+        "E1",
+        "E9",
+        "HID-20",
+        "S1",
+        "S2"
+      ],
+      "shapeDescription": "balão circular com o código E2; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "E2",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "100/150",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "E1",
+          "position": "left",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 1 contorno poligonal abaixo do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "200/200",
+          "position": "left",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2906,
+      "greenRatio": 0,
+      "cropScale": 2.678,
+      "detailScale": 3.892,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v025",
+      "x": 0.3091988130563798,
+      "y": 0.24949664429530202,
+      "width": 0.028367952522255192,
+      "height": 0.0401006711409396,
+      "referencePages": [
+        4,
+        5,
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.32142433234421364,
+        "y": 0.26677852348993286,
+        "width": 0.003916913946587537,
+        "height": 0.0055369127516778525,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "E",
+      "anchorText": "E1",
+      "nearbyCodeTexts": [
+        "E1",
+        "E2",
+        "E9",
+        "S1",
+        "HID-19"
+      ],
+      "shapeDescription": "balão circular com o código E1; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "E1",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "200/200",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "E9",
+          "position": "left",
+          "source": "vector"
+        },
+        {
+          "text": "100/150",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "100/150",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2794,
+      "greenRatio": 0,
+      "cropScale": 2.678,
+      "detailScale": 3.892,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v026",
+      "x": 0.502433234421365,
+      "y": 0.24949664429530202,
+      "width": 0.028367952522255192,
+      "height": 0.0401006711409396,
+      "referencePages": [
+        4,
+        5,
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.5146587537091988,
+        "y": 0.26677852348993286,
+        "width": 0.003916913946587537,
+        "height": 0.0055369127516778525,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "E",
+      "anchorText": "E1",
+      "nearbyCodeTexts": [
+        "E1",
+        "E2",
+        "E9",
+        "HID-20",
+        "S2"
+      ],
+      "shapeDescription": "balão circular com o código E1; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "E1",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "200/200",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "E9",
+          "position": "left",
+          "source": "vector"
+        },
+        {
+          "text": "100/150",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 1 contorno poligonal à esquerda do centro; 1 contorno poligonal abaixo do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "100/150",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2794,
+      "greenRatio": 0,
+      "cropScale": 2.678,
+      "detailScale": 3.892,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v027",
+      "x": 0.30456973293768547,
+      "y": 0.24983221476510067,
+      "width": 0.02824925816023739,
+      "height": 0.0401006711409396,
+      "referencePages": [
+        4,
+        5,
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.3167952522255193,
+        "y": 0.26711409395973157,
+        "width": 0.003798219584569733,
+        "height": 0.0055369127516778525,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "E",
+      "anchorText": "E9",
+      "nearbyCodeTexts": [
+        "E9",
+        "E1",
+        "HID-19",
+        "E2",
+        "S1"
+      ],
+      "shapeDescription": "balão circular com o código E9; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "E9",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "E",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "200/200",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 1 contorno poligonal abaixo do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "E",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "200/200",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2857,
+      "greenRatio": 0,
+      "cropScale": 2.678,
+      "detailScale": 3.892,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v028",
+      "x": 0.4978041543026706,
+      "y": 0.24983221476510067,
+      "width": 0.02824925816023739,
+      "height": 0.0401006711409396,
+      "referencePages": [
+        4,
+        5,
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.5100296735905044,
+        "y": 0.26711409395973157,
+        "width": 0.003798219584569733,
+        "height": 0.0055369127516778525,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "E",
+      "anchorText": "E9",
+      "nearbyCodeTexts": [
+        "E9",
+        "E1",
+        "S2",
+        "HID-20",
+        "E2"
+      ],
+      "shapeDescription": "balão circular com o código E9; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "E9",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "E",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "200/200",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "E",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "200/200",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2882,
+      "greenRatio": 0,
+      "cropScale": 2.678,
+      "detailScale": 3.892,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v029",
+      "x": 0.4167359050445104,
+      "y": 0.2523489932885906,
+      "width": 0.0286053412462908,
+      "height": 0.040268456375838924,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.4289614243323442,
+        "y": 0.2696308724832215,
+        "width": 0.004154302670623145,
+        "height": 0.005704697986577181,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "S",
+      "anchorText": "S1",
+      "nearbyCodeTexts": [
+        "S1"
+      ],
+      "shapeDescription": "balão circular com o código S1; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "S1",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "252/126",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "left",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 1 contorno poligonal abaixo do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2441,
+      "greenRatio": 0,
+      "cropScale": 2.656,
+      "detailScale": 3.85,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v030",
+      "x": 0.5177448071216617,
+      "y": 0.2523489932885906,
+      "width": 0.028486646884272996,
+      "height": 0.040268456375838924,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.5299703264094956,
+        "y": 0.2696308724832215,
+        "width": 0.004035608308605341,
+        "height": 0.005704697986577181,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "S",
+      "anchorText": "S1",
+      "nearbyCodeTexts": [
+        "S1",
+        "E2"
+      ],
+      "shapeDescription": "balão circular com o código S1; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "S1",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "252/126",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "left",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 1 contorno poligonal abaixo do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2611,
+      "greenRatio": 0,
+      "cropScale": 2.667,
+      "detailScale": 3.871,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v031",
+      "x": 0.6186350148367953,
+      "y": 0.2523489932885906,
+      "width": 0.028486646884272996,
+      "height": 0.040268456375838924,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.6308605341246291,
+        "y": 0.2696308724832215,
+        "width": 0.004035608308605341,
+        "height": 0.005704697986577181,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "S",
+      "anchorText": "S1",
+      "nearbyCodeTexts": [
+        "S1"
+      ],
+      "shapeDescription": "balão circular com o código S1; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "S1",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "252/126",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "left",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 1 contorno poligonal abaixo do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2433,
+      "greenRatio": 0,
+      "cropScale": 2.667,
+      "detailScale": 3.871,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v032",
+      "x": 0.18896142433234422,
+      "y": 0.2523489932885906,
+      "width": 0.028486646884272996,
+      "height": 0.040268456375838924,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.20118694362017805,
+        "y": 0.2696308724832215,
+        "width": 0.004035608308605341,
+        "height": 0.005704697986577181,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "S",
+      "anchorText": "S2",
+      "nearbyCodeTexts": [
+        "S2"
+      ],
+      "shapeDescription": "balão circular com o código S2; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "S2",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "252/126",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "left",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 1 contorno poligonal abaixo do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2644,
+      "greenRatio": 0,
+      "cropScale": 2.667,
+      "detailScale": 3.871,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v033",
+      "x": 0.28997032640949555,
+      "y": 0.2523489932885906,
+      "width": 0.028486646884272996,
+      "height": 0.040268456375838924,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.3021958456973294,
+        "y": 0.2696308724832215,
+        "width": 0.004035608308605341,
+        "height": 0.005704697986577181,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "S",
+      "anchorText": "S2",
+      "nearbyCodeTexts": [
+        "S2"
+      ],
+      "shapeDescription": "balão circular com o código S2; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "S2",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "252/126",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "left",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 1 contorno poligonal abaixo do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2711,
+      "greenRatio": 0,
+      "cropScale": 2.667,
+      "detailScale": 3.871,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v034",
+      "x": 0.2771513353115727,
+      "y": 0.2540268456375839,
+      "width": 0.02824925816023739,
+      "height": 0.03993288590604027,
+      "referencePages": [
+        4
+      ],
+      "candidateBbox": {
+        "x": 0.28937685459940654,
+        "y": 0.27130872483221474,
+        "width": 0.003798219584569733,
+        "height": 0.005369127516778523,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "E",
+      "anchorText": "E5",
+      "nearbyCodeTexts": [
+        "E5"
+      ],
+      "shapeDescription": "balão circular com o código E5; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "E5",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "200",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 1 contorno quadrangular à esquerda do centro.",
+      "retrySpatialTextRelations": [],
+      "colorSignal": "red",
+      "redRatio": 0.2602,
+      "greenRatio": 0,
+      "cropScale": 2.689,
+      "detailScale": 3.913,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v035",
+      "x": 0.5370919881305638,
+      "y": 0.2540268456375839,
+      "width": 0.02824925816023739,
+      "height": 0.03993288590604027,
+      "referencePages": [
+        4,
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.5493175074183976,
+        "y": 0.27130872483221474,
+        "width": 0.003798219584569733,
+        "height": 0.005369127516778523,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "E",
+      "anchorText": "E5",
+      "nearbyCodeTexts": [
+        "E5",
+        "S2"
+      ],
+      "shapeDescription": "balão circular com o código E5; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "E5",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "200",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 1 contorno quadrangular à esquerda do centro.",
+      "retrySpatialTextRelations": [],
+      "colorSignal": "red",
+      "redRatio": 0.25,
+      "greenRatio": 0,
+      "cropScale": 2.689,
+      "detailScale": 3.913,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v036",
+      "x": 0.3437388724035608,
+      "y": 0.2703020134228188,
+      "width": 0.028486646884272996,
+      "height": 0.040268456375838924,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.35596439169139465,
+        "y": 0.28758389261744965,
+        "width": 0.004035608308605341,
+        "height": 0.005704697986577181,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "S",
+      "anchorText": "S2",
+      "nearbyCodeTexts": [
+        "S2"
+      ],
+      "shapeDescription": "balão circular com o código S2; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "S2",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 1 contorno poligonal à esquerda do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2656,
+      "greenRatio": 0,
+      "cropScale": 2.667,
+      "detailScale": 3.871,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v037",
+      "x": 0.36356083086053415,
+      "y": 0.27248322147651005,
+      "width": 0.028486646884272996,
+      "height": 0.040268456375838924,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.375786350148368,
+        "y": 0.2897651006711409,
+        "width": 0.004035608308605341,
+        "height": 0.005704697986577181,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "S",
+      "anchorText": "S8",
+      "nearbyCodeTexts": [
+        "S8"
+      ],
+      "shapeDescription": "balão circular com o código S8; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "S8",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "252/126",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "Desce",
+          "position": "left",
+          "source": "vector"
+        },
+        {
+          "text": "15",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "15",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "16",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "252/126",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "14",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "Desce",
+          "position": "left",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2967,
+      "greenRatio": 0,
+      "cropScale": 2.667,
+      "detailScale": 3.871,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v038",
+      "x": 0.3437388724035608,
+      "y": 0.3409395973154362,
+      "width": 0.028486646884272996,
+      "height": 0.040268456375838924,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.35596439169139465,
+        "y": 0.35822147651006714,
+        "width": 0.004035608308605341,
+        "height": 0.005704697986577181,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "S",
+      "anchorText": "S2",
+      "nearbyCodeTexts": [
+        "S2"
+      ],
+      "shapeDescription": "balão circular com o código S2; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "S2",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 1 contorno poligonal à esquerda do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2589,
+      "greenRatio": 0,
+      "cropScale": 2.667,
+      "detailScale": 3.871,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v039",
+      "x": 0.3576261127596439,
+      "y": 0.43288590604026844,
+      "width": 0.028486646884272996,
+      "height": 0.040268456375838924,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.36985163204747773,
+        "y": 0.4501677852348993,
+        "width": 0.004035608308605341,
+        "height": 0.005704697986577181,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "S",
+      "anchorText": "S1",
+      "nearbyCodeTexts": [
+        "S1",
+        "E5"
+      ],
+      "shapeDescription": "balão circular com o código S1; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "S1",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2667,
+      "greenRatio": 0,
+      "cropScale": 2.667,
+      "detailScale": 3.871,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v040",
+      "x": 0.3510979228486647,
+      "y": 0.4464765100671141,
+      "width": 0.028130563798219585,
+      "height": 0.03976510067114094,
+      "referencePages": [
+        4
+      ],
+      "candidateBbox": {
+        "x": 0.36332344213649853,
+        "y": 0.46375838926174495,
+        "width": 0.0036795252225519286,
+        "height": 0.005201342281879195,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "E",
+      "anchorText": "E5",
+      "nearbyCodeTexts": [
+        "E5",
+        "S1"
+      ],
+      "shapeDescription": "balão circular com o código E5; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "E5",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "200",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 1 contorno poligonal acima do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "200",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2771,
+      "greenRatio": 0,
+      "cropScale": 2.7,
+      "detailScale": 3.934,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v041",
+      "x": 0.35002967359050446,
+      "y": 0.4640939597315436,
+      "width": 0.028486646884272996,
+      "height": 0.040268456375838924,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.3622551928783383,
+        "y": 0.48137583892617447,
+        "width": 0.004035608308605341,
+        "height": 0.005704697986577181,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "S",
+      "anchorText": "S2",
+      "nearbyCodeTexts": [
+        "S2",
+        "E5"
+      ],
+      "shapeDescription": "balão circular com o código S2; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "S2",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "left",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 1 contorno poligonal à esquerda do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "left",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2678,
+      "greenRatio": 0,
+      "cropScale": 2.667,
+      "detailScale": 3.871,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v042",
+      "x": 0.35275964391691395,
+      "y": 0.4817114093959732,
+      "width": 0.028367952522255192,
+      "height": 0.03993288590604027,
+      "referencePages": [
+        4,
+        5
+      ],
+      "candidateBbox": {
+        "x": 0.3649851632047478,
+        "y": 0.49899328859060404,
+        "width": 0.003916913946587537,
+        "height": 0.005369127516778523,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "E",
+      "anchorText": "E9",
+      "nearbyCodeTexts": [
+        "E9",
+        "E2",
+        "HID-18",
+        "E1",
+        "S2",
+        "S1"
+      ],
+      "shapeDescription": "balão circular com o código E9; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "E9",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 1 contorno poligonal abaixo do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "200/200",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "100/150",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "E",
+          "position": "left",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2943,
+      "greenRatio": 0,
+      "cropScale": 2.678,
+      "detailScale": 3.892,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v043",
+      "x": 0.35275964391691395,
+      "y": 0.488758389261745,
+      "width": 0.028367952522255192,
+      "height": 0.0401006711409396,
+      "referencePages": [
+        4,
+        5,
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.3649851632047478,
+        "y": 0.5060402684563758,
+        "width": 0.003916913946587537,
+        "height": 0.0055369127516778525,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "E",
+      "anchorText": "E2",
+      "nearbyCodeTexts": [
+        "E2",
+        "E9",
+        "E1",
+        "HID-18",
+        "S1"
+      ],
+      "shapeDescription": "balão circular com o código E2; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "200/200",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "E2",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 1 contorno poligonal abaixo do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "200/200",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "100/150",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "200/200",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2937,
+      "greenRatio": 0,
+      "cropScale": 2.678,
+      "detailScale": 3.892,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v044",
+      "x": 0.3528783382789317,
+      "y": 0.4942953020134228,
+      "width": 0.028367952522255192,
+      "height": 0.0401006711409396,
+      "referencePages": [
+        4,
+        5,
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.36510385756676556,
+        "y": 0.5115771812080537,
+        "width": 0.003916913946587537,
+        "height": 0.0055369127516778525,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "E",
+      "anchorText": "E1",
+      "nearbyCodeTexts": [
+        "E1",
+        "E2",
+        "S1",
+        "E9",
+        "HID-18"
+      ],
+      "shapeDescription": "balão circular com o código E1; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "100/150",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "E1",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "S1",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "100/150",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "200/200",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "200/200",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2723,
+      "greenRatio": 0,
+      "cropScale": 2.678,
+      "detailScale": 3.892,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v045",
+      "x": 0.3576261127596439,
+      "y": 0.49580536912751677,
+      "width": 0.028486646884272996,
+      "height": 0.040268456375838924,
+      "referencePages": [
+        4,
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.36985163204747773,
+        "y": 0.5130872483221477,
+        "width": 0.004035608308605341,
+        "height": 0.005704697986577181,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "S",
+      "anchorText": "S1",
+      "nearbyCodeTexts": [
+        "S1",
+        "E1",
+        "E2",
+        "E9"
+      ],
+      "shapeDescription": "balão circular com o código S1; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "S1",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "200/200",
+          "position": "left",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "200/200",
+          "position": "left",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2656,
+      "greenRatio": 0,
+      "cropScale": 2.667,
+      "detailScale": 3.871,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v046",
+      "x": 0.3576261127596439,
+      "y": 0.575503355704698,
+      "width": 0.028486646884272996,
+      "height": 0.040268456375838924,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.36985163204747773,
+        "y": 0.5927852348993289,
+        "width": 0.004035608308605341,
+        "height": 0.005704697986577181,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "S",
+      "anchorText": "S1",
+      "nearbyCodeTexts": [
+        "S1"
+      ],
+      "shapeDescription": "balão circular com o código S1; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "S1",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2656,
+      "greenRatio": 0,
+      "cropScale": 2.667,
+      "detailScale": 3.871,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v047",
+      "x": 0.35002967359050446,
+      "y": 0.6068791946308725,
+      "width": 0.028486646884272996,
+      "height": 0.040268456375838924,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.3622551928783383,
+        "y": 0.6241610738255033,
+        "width": 0.004035608308605341,
+        "height": 0.005704697986577181,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "S",
+      "anchorText": "S2",
+      "nearbyCodeTexts": [
+        "S2"
+      ],
+      "shapeDescription": "balão circular com o código S2; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "S2",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "left",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 1 contorno retangular à esquerda do centro; 2 contornos retangulares à direita do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "left",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2611,
+      "greenRatio": 0,
+      "cropScale": 2.667,
+      "detailScale": 3.871,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v048",
+      "x": 0.3576261127596439,
+      "y": 0.6384228187919463,
+      "width": 0.028486646884272996,
+      "height": 0.040268456375838924,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.36985163204747773,
+        "y": 0.6557046979865772,
+        "width": 0.004035608308605341,
+        "height": 0.005704697986577181,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "S",
+      "anchorText": "S1",
+      "nearbyCodeTexts": [
+        "S1"
+      ],
+      "shapeDescription": "balão circular com o código S1; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "S1",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2656,
+      "greenRatio": 0,
+      "cropScale": 2.667,
+      "detailScale": 3.871,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v049",
+      "x": 0.3576261127596439,
+      "y": 0.7182885906040268,
+      "width": 0.028486646884272996,
+      "height": 0.040268456375838924,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.36985163204747773,
+        "y": 0.7355704697986577,
+        "width": 0.004035608308605341,
+        "height": 0.005704697986577181,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "S",
+      "anchorText": "S1",
+      "nearbyCodeTexts": [
+        "S1",
+        "E5"
+      ],
+      "shapeDescription": "balão circular com o código S1; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "S1",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2644,
+      "greenRatio": 0,
+      "cropScale": 2.667,
+      "detailScale": 3.871,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v050",
+      "x": 0.3510979228486647,
+      "y": 0.7317114093959731,
+      "width": 0.028130563798219585,
+      "height": 0.03993288590604027,
+      "referencePages": [
+        4
+      ],
+      "candidateBbox": {
+        "x": 0.36332344213649853,
+        "y": 0.748993288590604,
+        "width": 0.0036795252225519286,
+        "height": 0.005369127516778523,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "E",
+      "anchorText": "E5",
+      "nearbyCodeTexts": [
+        "E5",
+        "S1"
+      ],
+      "shapeDescription": "balão circular com o código E5; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "E5",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "200",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 1 contorno poligonal acima do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "200",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2566,
+      "greenRatio": 0,
+      "cropScale": 2.689,
+      "detailScale": 3.913,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v051",
+      "x": 0.35002967359050446,
+      "y": 0.749496644295302,
+      "width": 0.028486646884272996,
+      "height": 0.040268456375838924,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.3622551928783383,
+        "y": 0.7667785234899329,
+        "width": 0.004035608308605341,
+        "height": 0.005704697986577181,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "S",
+      "anchorText": "S2",
+      "nearbyCodeTexts": [
+        "S2",
+        "E5"
+      ],
+      "shapeDescription": "balão circular com o código S2; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "S2",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "left",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 1 contorno poligonal à esquerda do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "left",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2667,
+      "greenRatio": 0,
+      "cropScale": 2.667,
+      "detailScale": 3.871,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v052",
+      "x": 0.35275964391691395,
+      "y": 0.7669463087248322,
+      "width": 0.028367952522255192,
+      "height": 0.0401006711409396,
+      "referencePages": [
+        4,
+        5
+      ],
+      "candidateBbox": {
+        "x": 0.3649851632047478,
+        "y": 0.7842281879194631,
+        "width": 0.003916913946587537,
+        "height": 0.0055369127516778525,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "E",
+      "anchorText": "E9",
+      "nearbyCodeTexts": [
+        "E9",
+        "E2",
+        "HID-17",
+        "E1",
+        "S2",
+        "S1"
+      ],
+      "shapeDescription": "balão circular com o código E9; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "E9",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 1 contorno poligonal acima do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "200/200",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "100/150",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "E",
+          "position": "left",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2735,
+      "greenRatio": 0,
+      "cropScale": 2.678,
+      "detailScale": 3.892,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v053",
+      "x": 0.35275964391691395,
+      "y": 0.773993288590604,
+      "width": 0.028367952522255192,
+      "height": 0.0401006711409396,
+      "referencePages": [
+        4,
+        5,
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.3649851632047478,
+        "y": 0.7912751677852349,
+        "width": 0.003916913946587537,
+        "height": 0.0055369127516778525,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "E",
+      "anchorText": "E2",
+      "nearbyCodeTexts": [
+        "E2",
+        "E9",
+        "E1",
+        "HID-17",
+        "S1"
+      ],
+      "shapeDescription": "balão circular com o código E2; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "200/200",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "E2",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 1 contorno poligonal abaixo do centro; 1 contorno irregular à esquerda do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "200/200",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "100/150",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "200/200",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2889,
+      "greenRatio": 0,
+      "cropScale": 2.678,
+      "detailScale": 3.892,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v054",
+      "x": 0.3528783382789317,
+      "y": 0.7795302013422819,
+      "width": 0.028367952522255192,
+      "height": 0.0401006711409396,
+      "referencePages": [
+        4,
+        5,
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.36510385756676556,
+        "y": 0.7968120805369128,
+        "width": 0.003916913946587537,
+        "height": 0.0055369127516778525,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "E",
+      "anchorText": "E1",
+      "nearbyCodeTexts": [
+        "E1",
+        "E2",
+        "S1",
+        "HID-17",
+        "E9"
+      ],
+      "shapeDescription": "balão circular com o código E1; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "100/150",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "E1",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "S1",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "100/150",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "200/200",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "200/200",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2735,
+      "greenRatio": 0,
+      "cropScale": 2.678,
+      "detailScale": 3.892,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v055",
+      "x": 0.3576261127596439,
+      "y": 0.7812080536912752,
+      "width": 0.028486646884272996,
+      "height": 0.040268456375838924,
+      "referencePages": [
+        4,
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.36985163204747773,
+        "y": 0.7984899328859061,
+        "width": 0.004035608308605341,
+        "height": 0.005704697986577181,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "S",
+      "anchorText": "S1",
+      "nearbyCodeTexts": [
+        "S1",
+        "E1",
+        "E2",
+        "E9"
+      ],
+      "shapeDescription": "balão circular com o código S1; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "S1",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "200/200",
+          "position": "left",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "200/200",
+          "position": "left",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2644,
+      "greenRatio": 0,
+      "cropScale": 2.667,
+      "detailScale": 3.871,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v056",
+      "x": 0.3408902077151335,
+      "y": 0.8186241610738255,
+      "width": 0.028486646884272996,
+      "height": 0.040436241610738256,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.35311572700296734,
+        "y": 0.8359060402684564,
+        "width": 0.004035608308605341,
+        "height": 0.00587248322147651,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": "S",
+      "anchorText": "S9",
+      "nearbyCodeTexts": [
+        "S9"
+      ],
+      "shapeDescription": "balão circular com o código S9; sem linha correspondente na legenda",
+      "spatialTextRelations": [
+        {
+          "text": "S9",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "252/126",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [],
+      "colorSignal": "red",
+      "redRatio": 0.2602,
+      "greenRatio": 0,
+      "cropScale": 2.656,
+      "detailScale": 3.85,
+      "matchMethod": "red-text-code",
+      "vectorMatch": {
+        "score": 1,
+        "rotationDeg": 0,
+        "balloon": true
+      }
+    },
+    {
+      "id": "p001-v057",
+      "x": 0.34480712166172106,
+      "y": 0.1941275167785235,
+      "width": 0.02824925816023739,
+      "height": 0.03724832214765101,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.3570326409495549,
+        "y": 0.21140939597315436,
+        "width": 0.003798219584569733,
+        "height": 0.0026845637583892616,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [
+        "S3"
+      ],
+      "shapeDescription": "agrupamento vetorial sem par na legenda (grupo U1) na camada INC -, 10.8 × 4.2 pt",
+      "spatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "above",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "above",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.4762,
+      "greenRatio": 0,
+      "cropScale": 2.689,
+      "detailScale": 4,
+      "matchMethod": "layer-cluster",
+      "layer": "INC -",
+      "clusterGroupId": "U1",
+      "vectorMatch": {
+        "score": 0,
+        "rotationDeg": 0,
+        "suggestions": [
+          {
+            "legendId": "L13",
+            "score": 0.84
+          },
+          {
+            "legendId": "L14",
+            "score": 0.813
+          }
+        ]
+      }
+    },
+    {
+      "id": "p001-v058",
+      "x": 0.349080118694362,
+      "y": 0.2035234899328859,
+      "width": 0.026112759643916916,
+      "height": 0.04681208053691275,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.36130563798219584,
+        "y": 0.22080536912751678,
+        "width": 0.0016617210682492581,
+        "height": 0.012248322147651007,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [
+        "S3"
+      ],
+      "shapeDescription": "agrupamento vetorial sem par na legenda (grupo U2) na camada ROTA_DE_FUGA, 3.6 × 27.1 pt",
+      "spatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "S3",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "1.60",
+          "position": "left",
+          "source": "vector"
+        },
+        {
+          "text": "G.U.",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 2 contornos retangulares acima do centro; 2 contornos retangulares abaixo do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "G.U.",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red+green",
+      "redRatio": 0.4391,
+      "greenRatio": 0.2362,
+      "cropScale": 2.294,
+      "detailScale": 4,
+      "matchMethod": "layer-cluster",
+      "layer": "ROTA_DE_FUGA",
+      "clusterGroupId": "U2",
+      "vectorMatch": {
+        "score": 0,
+        "rotationDeg": 0,
+        "suggestions": [
+          {
+            "legendId": "L19",
+            "score": 0.934
+          },
+          {
+            "legendId": "L20",
+            "score": 0.907
+          }
+        ]
+      }
+    },
+    {
+      "id": "p001-v059",
+      "x": 0.3457566765578635,
+      "y": 0.2273489932885906,
+      "width": 0.02824925816023739,
+      "height": 0.03724832214765101,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.35798219584569735,
+        "y": 0.2446308724832215,
+        "width": 0.003798219584569733,
+        "height": 0.0026845637583892616,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [
+        "S3"
+      ],
+      "shapeDescription": "agrupamento vetorial sem par na legenda (grupo U1) na camada INC -, 10.8 × 4.2 pt",
+      "spatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "above",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "above",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.4375,
+      "greenRatio": 0,
+      "cropScale": 2.689,
+      "detailScale": 4,
+      "matchMethod": "layer-cluster",
+      "layer": "INC -",
+      "clusterGroupId": "U1",
+      "vectorMatch": {
+        "score": 0,
+        "rotationDeg": 0,
+        "suggestions": [
+          {
+            "legendId": "L13",
+            "score": 0.84
+          },
+          {
+            "legendId": "L14",
+            "score": 0.813
+          }
+        ]
+      }
+    },
+    {
+      "id": "p001-v060",
+      "x": 0.2086646884272997,
+      "y": 0.24966442953020135,
+      "width": 0.03311572700296736,
+      "height": 0.03691275167785235,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.22089020771513354,
+        "y": 0.2669463087248322,
+        "width": 0.008664688427299703,
+        "height": 0.002348993288590604,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [
+        "S1"
+      ],
+      "shapeDescription": "agrupamento vetorial sem par na legenda (grupo U2) na camada ROTA_DE_FUGA, 27.2 × 3.6 pt",
+      "spatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "above",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 2 contornos retangulares à esquerda do centro; 2 contornos retangulares à direita do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "above",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red+green",
+      "redRatio": 0.3971,
+      "greenRatio": 0.2232,
+      "cropScale": 2.294,
+      "detailScale": 4,
+      "matchMethod": "layer-cluster",
+      "layer": "ROTA_DE_FUGA",
+      "clusterGroupId": "U2",
+      "vectorMatch": {
+        "score": 0,
+        "rotationDeg": 0,
+        "suggestions": [
+          {
+            "legendId": "L19",
+            "score": 0.934
+          },
+          {
+            "legendId": "L20",
+            "score": 0.907
+          }
+        ]
+      }
+    },
+    {
+      "id": "p001-v061",
+      "x": 0.2691988130563798,
+      "y": 0.24966442953020135,
+      "width": 0.03311572700296736,
+      "height": 0.03691275167785235,
+      "referencePages": [
+        4,
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.28142433234421366,
+        "y": 0.2669463087248322,
+        "width": 0.008664688427299703,
+        "height": 0.002348993288590604,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [
+        "S1",
+        "E5"
+      ],
+      "shapeDescription": "agrupamento vetorial sem par na legenda (grupo U2) na camada ROTA_DE_FUGA, 27.1 × 3.6 pt",
+      "spatialTextRelations": [
+        {
+          "text": "S1",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "252/126",
+          "position": "left",
+          "source": "vector"
+        },
+        {
+          "text": "E5",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 2 contornos retangulares à esquerda do centro; 2 contornos retangulares à direita do centro.",
+      "retrySpatialTextRelations": [],
+      "colorSignal": "red+green",
+      "redRatio": 0.3783,
+      "greenRatio": 0.2333,
+      "cropScale": 2.294,
+      "detailScale": 4,
+      "matchMethod": "layer-cluster",
+      "layer": "ROTA_DE_FUGA",
+      "clusterGroupId": "U2",
+      "vectorMatch": {
+        "score": 0,
+        "rotationDeg": 0,
+        "suggestions": [
+          {
+            "legendId": "L19",
+            "score": 0.934
+          },
+          {
+            "legendId": "L20",
+            "score": 0.907
+          }
+        ]
+      }
+    },
+    {
+      "id": "p001-v062",
+      "x": 0.39240356083086053,
+      "y": 0.24966442953020135,
+      "width": 0.03311572700296736,
+      "height": 0.03691275167785235,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.40462908011869436,
+        "y": 0.2669463087248322,
+        "width": 0.008664688427299703,
+        "height": 0.002348993288590604,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [
+        "S2"
+      ],
+      "shapeDescription": "agrupamento vetorial sem par na legenda (grupo U2) na camada ROTA_DE_FUGA, 27.2 × 3.6 pt",
+      "spatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "above",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 2 contornos retangulares à direita do centro; 2 contornos retangulares à esquerda do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "above",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red+green",
+      "redRatio": 0.3464,
+      "greenRatio": 0.2319,
+      "cropScale": 2.294,
+      "detailScale": 4,
+      "matchMethod": "layer-cluster",
+      "layer": "ROTA_DE_FUGA",
+      "clusterGroupId": "U2",
+      "vectorMatch": {
+        "score": 0,
+        "rotationDeg": 0,
+        "suggestions": [
+          {
+            "legendId": "L19",
+            "score": 0.934
+          },
+          {
+            "legendId": "L20",
+            "score": 0.907
+          }
+        ]
+      }
+    },
+    {
+      "id": "p001-v063",
+      "x": 0.4597032640949555,
+      "y": 0.24966442953020135,
+      "width": 0.03311572700296736,
+      "height": 0.03691275167785235,
+      "referencePages": [],
+      "candidateBbox": {
+        "x": 0.4719287833827893,
+        "y": 0.2669463087248322,
+        "width": 0.008664688427299703,
+        "height": 0.002348993288590604,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [],
+      "shapeDescription": "agrupamento vetorial sem par na legenda (grupo U2) na camada ROTA_DE_FUGA, 27.1 × 3.6 pt",
+      "spatialTextRelations": [],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 2 contornos retangulares à direita do centro; 2 contornos retangulares à esquerda do centro.",
+      "retrySpatialTextRelations": [],
+      "colorSignal": "red+green",
+      "redRatio": 0.3478,
+      "greenRatio": 0.2348,
+      "cropScale": 2.294,
+      "detailScale": 4,
+      "matchMethod": "layer-cluster",
+      "layer": "ROTA_DE_FUGA",
+      "clusterGroupId": "U2",
+      "vectorMatch": {
+        "score": 0,
+        "rotationDeg": 0,
+        "suggestions": [
+          {
+            "legendId": "L19",
+            "score": 0.934
+          },
+          {
+            "legendId": "L20",
+            "score": 0.907
+          }
+        ]
+      }
+    },
+    {
+      "id": "p001-v064",
+      "x": 0.5270029673590505,
+      "y": 0.24966442953020135,
+      "width": 0.03311572700296736,
+      "height": 0.03691275167785235,
+      "referencePages": [
+        4
+      ],
+      "candidateBbox": {
+        "x": 0.5392284866468843,
+        "y": 0.2669463087248322,
+        "width": 0.008664688427299703,
+        "height": 0.002348993288590604,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [
+        "E5",
+        "S2",
+        "S1"
+      ],
+      "shapeDescription": "agrupamento vetorial sem par na legenda (grupo U2) na camada ROTA_DE_FUGA, 27.1 × 3.6 pt",
+      "spatialTextRelations": [
+        {
+          "text": "0.70 X 2.10",
+          "position": "left",
+          "source": "vector"
+        },
+        {
+          "text": "E5",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 2 contornos retangulares à direita do centro; 2 contornos retangulares à esquerda do centro.",
+      "retrySpatialTextRelations": [],
+      "colorSignal": "red+green",
+      "redRatio": 0.3478,
+      "greenRatio": 0.2348,
+      "cropScale": 2.294,
+      "detailScale": 4,
+      "matchMethod": "layer-cluster",
+      "layer": "ROTA_DE_FUGA",
+      "clusterGroupId": "U2",
+      "vectorMatch": {
+        "score": 0,
+        "rotationDeg": 0,
+        "suggestions": [
+          {
+            "legendId": "L19",
+            "score": 0.934
+          },
+          {
+            "legendId": "L20",
+            "score": 0.907
+          }
+        ]
+      }
+    },
+    {
+      "id": "p001-v065",
+      "x": 0.5943026706231453,
+      "y": 0.24966442953020135,
+      "width": 0.03311572700296736,
+      "height": 0.03691275167785235,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.6065281899109792,
+        "y": 0.2669463087248322,
+        "width": 0.008664688427299703,
+        "height": 0.002348993288590604,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [
+        "S2"
+      ],
+      "shapeDescription": "agrupamento vetorial sem par na legenda (grupo U2) na camada ROTA_DE_FUGA, 27.2 × 3.6 pt",
+      "spatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "above",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 2 contornos retangulares à direita do centro; 2 contornos retangulares à esquerda do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "above",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red+green",
+      "redRatio": 0.3493,
+      "greenRatio": 0.2362,
+      "cropScale": 2.294,
+      "detailScale": 4,
+      "matchMethod": "layer-cluster",
+      "layer": "ROTA_DE_FUGA",
+      "clusterGroupId": "U2",
+      "vectorMatch": {
+        "score": 0,
+        "rotationDeg": 0,
+        "suggestions": [
+          {
+            "legendId": "L19",
+            "score": 0.934
+          },
+          {
+            "legendId": "L20",
+            "score": 0.907
+          }
+        ]
+      }
+    },
+    {
+      "id": "p001-v066",
+      "x": 0.3488427299703264,
+      "y": 0.25486577181208053,
+      "width": 0.02658753709198813,
+      "height": 0.032214765100671144,
+      "referencePages": [],
+      "candidateBbox": {
+        "x": 0.3575074183976261,
+        "y": 0.26711409395973157,
+        "width": 0.009258160237388725,
+        "height": 0.0077181208053691275,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "line_area",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [],
+      "shapeDescription": "agrupamento vetorial sem par na legenda (ocorrência isolada) na camada ROTA_DE_FUGA, 29.0 × 16.6 pt",
+      "spatialTextRelations": [],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 1 contorno poligonal acima do centro; 1 contorno quadrangular abaixo do centro; 1 contorno circular acima do centro; 1 contorno poligonal à direita do centro.",
+      "retrySpatialTextRelations": [],
+      "colorSignal": "red+green",
+      "redRatio": 0.1338,
+      "greenRatio": 0.0505,
+      "cropScale": 2.857,
+      "detailScale": 4,
+      "matchMethod": "layer-cluster",
+      "layer": "ROTA_DE_FUGA",
+      "singleton": true,
+      "vectorMatch": {
+        "score": 0,
+        "rotationDeg": 0
+      }
+    },
+    {
+      "id": "p001-v067",
+      "x": 0.3113353115727003,
+      "y": 0.2545302013422819,
+      "width": 0.02801186943620178,
+      "height": 0.040268456375838924,
+      "referencePages": [
+        4,
+        5,
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.3235608308605341,
+        "y": 0.27181208053691275,
+        "width": 0.0035608308605341245,
+        "height": 0.005704697986577181,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [
+        "E1",
+        "E2",
+        "HID-19",
+        "E9",
+        "S1"
+      ],
+      "shapeDescription": "agrupamento vetorial sem par na legenda (grupo U3) na camada INC -, 9.8 × 11.6 pt",
+      "spatialTextRelations": [
+        {
+          "text": "100/150",
+          "position": "above",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "100/150",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "200/200",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "E",
+          "position": "left",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2269,
+      "greenRatio": 0,
+      "cropScale": 2.667,
+      "detailScale": 4,
+      "matchMethod": "layer-cluster",
+      "layer": "INC -",
+      "clusterGroupId": "U3",
+      "vectorMatch": {
+        "score": 0,
+        "rotationDeg": 0,
+        "suggestions": [
+          {
+            "legendId": "L18",
+            "score": 0.878
+          },
+          {
+            "legendId": "L10",
+            "score": 0.837
+          }
+        ]
+      }
+    },
+    {
+      "id": "p001-v068",
+      "x": 0.5045697329376855,
+      "y": 0.2545302013422819,
+      "width": 0.027893175074183978,
+      "height": 0.040268456375838924,
+      "referencePages": [
+        4,
+        5
+      ],
+      "candidateBbox": {
+        "x": 0.5167952522255193,
+        "y": 0.27181208053691275,
+        "width": 0.0034421364985163204,
+        "height": 0.005704697986577181,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [
+        "E1",
+        "E2",
+        "HID-20",
+        "E9"
+      ],
+      "shapeDescription": "agrupamento vetorial sem par na legenda (grupo U3) na camada INC -, 9.8 × 11.6 pt",
+      "spatialTextRelations": [
+        {
+          "text": "100/150",
+          "position": "above",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "100/150",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "200/200",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "E",
+          "position": "left",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2813,
+      "greenRatio": 0,
+      "cropScale": 2.667,
+      "detailScale": 4,
+      "matchMethod": "layer-cluster",
+      "layer": "INC -",
+      "clusterGroupId": "U3",
+      "vectorMatch": {
+        "score": 0,
+        "rotationDeg": 0,
+        "suggestions": [
+          {
+            "legendId": "L18",
+            "score": 0.878
+          },
+          {
+            "legendId": "L10",
+            "score": 0.837
+          }
+        ]
+      }
+    },
+    {
+      "id": "p001-v069",
+      "x": 0.18884272997032642,
+      "y": 0.25721476510067115,
+      "width": 0.02824925816023739,
+      "height": 0.03724832214765101,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.20106824925816025,
+        "y": 0.274496644295302,
+        "width": 0.003798219584569733,
+        "height": 0.0026845637583892616,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [
+        "S2"
+      ],
+      "shapeDescription": "agrupamento vetorial sem par na legenda (grupo U1) na camada INC -, 10.8 × 4.2 pt",
+      "spatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "left",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "left",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.503,
+      "greenRatio": 0,
+      "cropScale": 2.689,
+      "detailScale": 4,
+      "matchMethod": "layer-cluster",
+      "layer": "INC -",
+      "clusterGroupId": "U1",
+      "vectorMatch": {
+        "score": 0,
+        "rotationDeg": 0,
+        "suggestions": [
+          {
+            "legendId": "L13",
+            "score": 0.84
+          },
+          {
+            "legendId": "L14",
+            "score": 0.813
+          }
+        ]
+      }
+    },
+    {
+      "id": "p001-v070",
+      "x": 0.28985163204747777,
+      "y": 0.25721476510067115,
+      "width": 0.02824925816023739,
+      "height": 0.03724832214765101,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.3020771513353116,
+        "y": 0.274496644295302,
+        "width": 0.003798219584569733,
+        "height": 0.0026845637583892616,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [
+        "S2"
+      ],
+      "shapeDescription": "agrupamento vetorial sem par na legenda (grupo U1) na camada INC -, 10.8 × 4.2 pt",
+      "spatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "left",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "left",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.5119,
+      "greenRatio": 0,
+      "cropScale": 2.689,
+      "detailScale": 4,
+      "matchMethod": "layer-cluster",
+      "layer": "INC -",
+      "clusterGroupId": "U1",
+      "vectorMatch": {
+        "score": 0,
+        "rotationDeg": 0,
+        "suggestions": [
+          {
+            "legendId": "L13",
+            "score": 0.84
+          },
+          {
+            "legendId": "L14",
+            "score": 0.813
+          }
+        ]
+      }
+    },
+    {
+      "id": "p001-v071",
+      "x": 0.4167359050445104,
+      "y": 0.25721476510067115,
+      "width": 0.02824925816023739,
+      "height": 0.03724832214765101,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.4289614243323442,
+        "y": 0.274496644295302,
+        "width": 0.003798219584569733,
+        "height": 0.0026845637583892616,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [
+        "S1"
+      ],
+      "shapeDescription": "agrupamento vetorial sem par na legenda (grupo U1) na camada INC -, 10.8 × 4.2 pt",
+      "spatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "left",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "left",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.4286,
+      "greenRatio": 0,
+      "cropScale": 2.689,
+      "detailScale": 4,
+      "matchMethod": "layer-cluster",
+      "layer": "INC -",
+      "clusterGroupId": "U1",
+      "vectorMatch": {
+        "score": 0,
+        "rotationDeg": 0,
+        "suggestions": [
+          {
+            "legendId": "L13",
+            "score": 0.84
+          },
+          {
+            "legendId": "L14",
+            "score": 0.813
+          }
+        ]
+      }
+    },
+    {
+      "id": "p001-v072",
+      "x": 0.5176261127596439,
+      "y": 0.25721476510067115,
+      "width": 0.02824925816023739,
+      "height": 0.03724832214765101,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.5298516320474778,
+        "y": 0.274496644295302,
+        "width": 0.003798219584569733,
+        "height": 0.0026845637583892616,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [
+        "S1",
+        "E2"
+      ],
+      "shapeDescription": "agrupamento vetorial sem par na legenda (grupo U1) na camada INC -, 10.8 × 4.2 pt",
+      "spatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "left",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "left",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.4315,
+      "greenRatio": 0,
+      "cropScale": 2.689,
+      "detailScale": 4,
+      "matchMethod": "layer-cluster",
+      "layer": "INC -",
+      "clusterGroupId": "U1",
+      "vectorMatch": {
+        "score": 0,
+        "rotationDeg": 0,
+        "suggestions": [
+          {
+            "legendId": "L13",
+            "score": 0.84
+          },
+          {
+            "legendId": "L14",
+            "score": 0.813
+          }
+        ]
+      }
+    },
+    {
+      "id": "p001-v073",
+      "x": 0.6186350148367953,
+      "y": 0.25721476510067115,
+      "width": 0.02824925816023739,
+      "height": 0.03724832214765101,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.6308605341246291,
+        "y": 0.274496644295302,
+        "width": 0.003798219584569733,
+        "height": 0.0026845637583892616,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [
+        "S1"
+      ],
+      "shapeDescription": "agrupamento vetorial sem par na legenda (grupo U1) na camada INC -, 10.8 × 4.2 pt",
+      "spatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "left",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "left",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.4494,
+      "greenRatio": 0,
+      "cropScale": 2.689,
+      "detailScale": 4,
+      "matchMethod": "layer-cluster",
+      "layer": "INC -",
+      "clusterGroupId": "U1",
+      "vectorMatch": {
+        "score": 0,
+        "rotationDeg": 0,
+        "suggestions": [
+          {
+            "legendId": "L13",
+            "score": 0.84
+          },
+          {
+            "legendId": "L14",
+            "score": 0.813
+          }
+        ]
+      }
+    },
+    {
+      "id": "p001-v074",
+      "x": 0.3425519287833828,
+      "y": 0.2708053691275168,
+      "width": 0.02623145400593472,
+      "height": 0.03993288590604027,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.35477744807121664,
+        "y": 0.28808724832214766,
+        "width": 0.0017804154302670622,
+        "height": 0.005369127516778523,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [
+        "S2"
+      ],
+      "shapeDescription": "agrupamento vetorial sem par na legenda (grupo U1) na camada INC -, 4.2 × 10.7 pt",
+      "spatialTextRelations": [
+        {
+          "text": "S2",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 1 contorno poligonal à direita do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.5422,
+      "greenRatio": 0,
+      "cropScale": 2.689,
+      "detailScale": 4,
+      "matchMethod": "layer-cluster",
+      "layer": "INC -",
+      "clusterGroupId": "U1",
+      "vectorMatch": {
+        "score": 0,
+        "rotationDeg": 0,
+        "suggestions": [
+          {
+            "legendId": "L13",
+            "score": 0.84
+          },
+          {
+            "legendId": "L14",
+            "score": 0.813
+          }
+        ]
+      }
+    },
+    {
+      "id": "p001-v075",
+      "x": 0.3661721068249258,
+      "y": 0.29697986577181207,
+      "width": 0.026350148367952523,
+      "height": 0.03993288590604027,
+      "referencePages": [],
+      "candidateBbox": {
+        "x": 0.3783976261127596,
+        "y": 0.31426174496644294,
+        "width": 0.0018991097922848666,
+        "height": 0.005369127516778523,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [],
+      "shapeDescription": "agrupamento vetorial sem par na legenda (grupo U1) na camada INC -, 4.2 × 10.7 pt",
+      "spatialTextRelations": [
+        {
+          "text": "8",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "7",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "9",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "10",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "7",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "6",
+          "position": "below",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.5179,
+      "greenRatio": 0,
+      "cropScale": 2.689,
+      "detailScale": 4,
+      "matchMethod": "layer-cluster",
+      "layer": "INC -",
+      "clusterGroupId": "U1",
+      "vectorMatch": {
+        "score": 0,
+        "rotationDeg": 0,
+        "suggestions": [
+          {
+            "legendId": "L13",
+            "score": 0.84
+          },
+          {
+            "legendId": "L14",
+            "score": 0.813
+          }
+        ]
+      }
+    },
+    {
+      "id": "p001-v076",
+      "x": 0.354540059347181,
+      "y": 0.3011744966442953,
+      "width": 0.026112759643916916,
+      "height": 0.04681208053691275,
+      "referencePages": [],
+      "candidateBbox": {
+        "x": 0.36676557863501486,
+        "y": 0.31845637583892616,
+        "width": 0.0016617210682492581,
+        "height": 0.012248322147651007,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [],
+      "shapeDescription": "agrupamento vetorial sem par na legenda (grupo U2) na camada ROTA_DE_FUGA, 3.6 × 27.1 pt",
+      "spatialTextRelations": [
+        {
+          "text": "6",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 2 contornos retangulares acima do centro; 2 contornos retangulares abaixo do centro.",
+      "retrySpatialTextRelations": [],
+      "colorSignal": "red+green",
+      "redRatio": 0.4406,
+      "greenRatio": 0.2377,
+      "cropScale": 2.294,
+      "detailScale": 4,
+      "matchMethod": "layer-cluster",
+      "layer": "ROTA_DE_FUGA",
+      "clusterGroupId": "U2",
+      "vectorMatch": {
+        "score": 0,
+        "rotationDeg": 0,
+        "suggestions": [
+          {
+            "legendId": "L19",
+            "score": 0.934
+          },
+          {
+            "legendId": "L20",
+            "score": 0.907
+          }
+        ]
+      }
+    },
+    {
+      "id": "p001-v077",
+      "x": 0.3425519287833828,
+      "y": 0.3414429530201342,
+      "width": 0.02623145400593472,
+      "height": 0.03993288590604027,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.35477744807121664,
+        "y": 0.3587248322147651,
+        "width": 0.0017804154302670622,
+        "height": 0.005369127516778523,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [
+        "S2"
+      ],
+      "shapeDescription": "agrupamento vetorial sem par na legenda (grupo U1) na camada INC -, 4.2 × 10.7 pt",
+      "spatialTextRelations": [
+        {
+          "text": "S2",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "252/126",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.5552,
+      "greenRatio": 0,
+      "cropScale": 2.689,
+      "detailScale": 4,
+      "matchMethod": "layer-cluster",
+      "layer": "INC -",
+      "clusterGroupId": "U1",
+      "vectorMatch": {
+        "score": 0,
+        "rotationDeg": 0,
+        "suggestions": [
+          {
+            "legendId": "L13",
+            "score": 0.84
+          },
+          {
+            "legendId": "L14",
+            "score": 0.813
+          }
+        ]
+      }
+    },
+    {
+      "id": "p001-v078",
+      "x": 0.354540059347181,
+      "y": 0.39630872483221474,
+      "width": 0.026112759643916916,
+      "height": 0.04681208053691275,
+      "referencePages": [],
+      "candidateBbox": {
+        "x": 0.36676557863501486,
+        "y": 0.41359060402684567,
+        "width": 0.0016617210682492581,
+        "height": 0.012248322147651007,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [],
+      "shapeDescription": "agrupamento vetorial sem par na legenda (grupo U2) na camada ROTA_DE_FUGA, 3.6 × 27.2 pt",
+      "spatialTextRelations": [],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 2 contornos retangulares abaixo do centro; 2 contornos retangulares acima do centro.",
+      "retrySpatialTextRelations": [],
+      "colorSignal": "red+green",
+      "redRatio": 0.4101,
+      "greenRatio": 0.2348,
+      "cropScale": 2.294,
+      "detailScale": 4,
+      "matchMethod": "layer-cluster",
+      "layer": "ROTA_DE_FUGA",
+      "clusterGroupId": "U2",
+      "vectorMatch": {
+        "score": 0,
+        "rotationDeg": 0,
+        "suggestions": [
+          {
+            "legendId": "L19",
+            "score": 0.934
+          },
+          {
+            "legendId": "L20",
+            "score": 0.907
+          }
+        ]
+      }
+    },
+    {
+      "id": "p001-v079",
+      "x": 0.3488427299703264,
+      "y": 0.46476510067114096,
+      "width": 0.02623145400593472,
+      "height": 0.03976510067114094,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.3610682492581602,
+        "y": 0.48204697986577183,
+        "width": 0.0017804154302670622,
+        "height": 0.005201342281879195,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [
+        "S2"
+      ],
+      "shapeDescription": "agrupamento vetorial sem par na legenda (grupo U1) na camada INC -, 4.2 × 10.7 pt",
+      "spatialTextRelations": [
+        {
+          "text": "0.70 X 2.10",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "S2",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 2 contornos poligonais à direita do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "0.70 X 2.10",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "252/126",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.5657,
+      "greenRatio": 0,
+      "cropScale": 2.7,
+      "detailScale": 4,
+      "matchMethod": "layer-cluster",
+      "layer": "INC -",
+      "clusterGroupId": "U1",
+      "vectorMatch": {
+        "score": 0,
+        "rotationDeg": 0,
+        "suggestions": [
+          {
+            "legendId": "L13",
+            "score": 0.84
+          },
+          {
+            "legendId": "L14",
+            "score": 0.813
+          }
+        ]
+      }
+    },
+    {
+      "id": "p001-v080",
+      "x": 0.3487240356083086,
+      "y": 0.4912751677852349,
+      "width": 0.028486646884272996,
+      "height": 0.03959731543624161,
+      "referencePages": [
+        4,
+        5,
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.36094955489614244,
+        "y": 0.5085570469798658,
+        "width": 0.004035608308605341,
+        "height": 0.0050335570469798654,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [
+        "HID-18",
+        "E2",
+        "E1",
+        "E9",
+        "S1"
+      ],
+      "shapeDescription": "agrupamento vetorial sem par na legenda (grupo U3) na camada INC -, 11.6 × 9.8 pt",
+      "spatialTextRelations": [
+        {
+          "text": "HID-18",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "E2",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 1 contorno poligonal à direita do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "100/150",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.2385,
+      "greenRatio": 0,
+      "cropScale": 2.667,
+      "detailScale": 4,
+      "matchMethod": "layer-cluster",
+      "layer": "INC -",
+      "clusterGroupId": "U3",
+      "vectorMatch": {
+        "score": 0,
+        "rotationDeg": 0,
+        "suggestions": [
+          {
+            "legendId": "L18",
+            "score": 0.878
+          },
+          {
+            "legendId": "L10",
+            "score": 0.837
+          }
+        ]
+      }
+    },
+    {
+      "id": "p001-v081",
+      "x": 0.354540059347181,
+      "y": 0.5033557046979866,
+      "width": 0.026112759643916916,
+      "height": 0.04681208053691275,
+      "referencePages": [
+        4,
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.36676557863501486,
+        "y": 0.5206375838926175,
+        "width": 0.0016617210682492581,
+        "height": 0.012248322147651007,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [
+        "E1",
+        "S1",
+        "E2"
+      ],
+      "shapeDescription": "agrupamento vetorial sem par na legenda (grupo U2) na camada ROTA_DE_FUGA, 3.6 × 27.2 pt",
+      "spatialTextRelations": [
+        {
+          "text": "200/200",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "JARDIM",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 2 contornos retangulares abaixo do centro; 2 contornos retangulares acima do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "200/200",
+          "position": "above",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red+green",
+      "redRatio": 0.4058,
+      "greenRatio": 0.2319,
+      "cropScale": 2.294,
+      "detailScale": 4,
+      "matchMethod": "layer-cluster",
+      "layer": "ROTA_DE_FUGA",
+      "clusterGroupId": "U2",
+      "vectorMatch": {
+        "score": 0,
+        "rotationDeg": 0,
+        "suggestions": [
+          {
+            "legendId": "L19",
+            "score": 0.934
+          },
+          {
+            "legendId": "L20",
+            "score": 0.907
+          }
+        ]
+      }
+    },
+    {
+      "id": "p001-v082",
+      "x": 0.354540059347181,
+      "y": 0.598489932885906,
+      "width": 0.026112759643916916,
+      "height": 0.04681208053691275,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.36676557863501486,
+        "y": 0.6157718120805369,
+        "width": 0.0016617210682492581,
+        "height": 0.012248322147651007,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [
+        "S2"
+      ],
+      "shapeDescription": "agrupamento vetorial sem par na legenda (grupo U2) na camada ROTA_DE_FUGA, 3.6 × 27.2 pt",
+      "spatialTextRelations": [
+        {
+          "text": "S2",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "left",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 2 contornos retangulares abaixo do centro; 2 contornos retangulares acima do centro; 1 contorno poligonal abaixo do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "0.70 X 2.10",
+          "position": "left",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red+green",
+      "redRatio": 0.413,
+      "greenRatio": 0.2348,
+      "cropScale": 2.294,
+      "detailScale": 4,
+      "matchMethod": "layer-cluster",
+      "layer": "ROTA_DE_FUGA",
+      "clusterGroupId": "U2",
+      "vectorMatch": {
+        "score": 0,
+        "rotationDeg": 0,
+        "suggestions": [
+          {
+            "legendId": "L19",
+            "score": 0.934
+          },
+          {
+            "legendId": "L20",
+            "score": 0.907
+          }
+        ]
+      }
+    },
+    {
+      "id": "p001-v083",
+      "x": 0.3488427299703264,
+      "y": 0.6073825503355704,
+      "width": 0.02623145400593472,
+      "height": 0.03976510067114094,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.3610682492581602,
+        "y": 0.6246644295302013,
+        "width": 0.0017804154302670622,
+        "height": 0.005201342281879195,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [
+        "S2"
+      ],
+      "shapeDescription": "agrupamento vetorial sem par na legenda (grupo U1) na camada INC -, 4.2 × 10.7 pt",
+      "spatialTextRelations": [
+        {
+          "text": "0.70 X 2.10",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "S2",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 1 contorno poligonal à direita do centro; 1 contorno retangular à direita do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "0.70 X 2.10",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "252/126",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.5657,
+      "greenRatio": 0,
+      "cropScale": 2.7,
+      "detailScale": 4,
+      "matchMethod": "layer-cluster",
+      "layer": "INC -",
+      "clusterGroupId": "U1",
+      "vectorMatch": {
+        "score": 0,
+        "rotationDeg": 0,
+        "suggestions": [
+          {
+            "legendId": "L13",
+            "score": 0.84
+          },
+          {
+            "legendId": "L14",
+            "score": 0.813
+          }
+        ]
+      }
+    },
+    {
+      "id": "p001-v084",
+      "x": 0.354540059347181,
+      "y": 0.6936241610738255,
+      "width": 0.026112759643916916,
+      "height": 0.046644295302013423,
+      "referencePages": [],
+      "candidateBbox": {
+        "x": 0.36676557863501486,
+        "y": 0.7109060402684564,
+        "width": 0.0016617210682492581,
+        "height": 0.012080536912751677,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [],
+      "shapeDescription": "agrupamento vetorial sem par na legenda (grupo U2) na camada ROTA_DE_FUGA, 3.6 × 27.1 pt",
+      "spatialTextRelations": [],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 2 contornos retangulares acima do centro; 2 contornos retangulares abaixo do centro.",
+      "retrySpatialTextRelations": [],
+      "colorSignal": "red+green",
+      "redRatio": 0.4103,
+      "greenRatio": 0.2265,
+      "cropScale": 2.302,
+      "detailScale": 4,
+      "matchMethod": "layer-cluster",
+      "layer": "ROTA_DE_FUGA",
+      "clusterGroupId": "U2",
+      "vectorMatch": {
+        "score": 0,
+        "rotationDeg": 0,
+        "suggestions": [
+          {
+            "legendId": "L19",
+            "score": 0.934
+          },
+          {
+            "legendId": "L20",
+            "score": 0.907
+          }
+        ]
+      }
+    },
+    {
+      "id": "p001-v085",
+      "x": 0.3488427299703264,
+      "y": 0.75,
+      "width": 0.02623145400593472,
+      "height": 0.03993288590604027,
+      "referencePages": [
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.3610682492581602,
+        "y": 0.7672818791946309,
+        "width": 0.0017804154302670622,
+        "height": 0.005369127516778523,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [
+        "S2"
+      ],
+      "shapeDescription": "agrupamento vetorial sem par na legenda (grupo U1) na camada INC -, 4.2 × 10.7 pt",
+      "spatialTextRelations": [
+        {
+          "text": "0.70 X 2.10",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "S2",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 2 contornos poligonais à direita do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "0.70 X 2.10",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "0.70 X 2.10",
+          "position": "below",
+          "source": "vector"
+        },
+        {
+          "text": "252/126",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.5649,
+      "greenRatio": 0,
+      "cropScale": 2.689,
+      "detailScale": 4,
+      "matchMethod": "layer-cluster",
+      "layer": "INC -",
+      "clusterGroupId": "U1",
+      "vectorMatch": {
+        "score": 0,
+        "rotationDeg": 0,
+        "suggestions": [
+          {
+            "legendId": "L13",
+            "score": 0.84
+          },
+          {
+            "legendId": "L14",
+            "score": 0.813
+          }
+        ]
+      }
+    },
+    {
+      "id": "p001-v086",
+      "x": 0.3487240356083086,
+      "y": 0.7766778523489933,
+      "width": 0.028486646884272996,
+      "height": 0.03942953020134228,
+      "referencePages": [
+        4,
+        5,
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.36094955489614244,
+        "y": 0.7939597315436242,
+        "width": 0.004035608308605341,
+        "height": 0.004865771812080537,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [
+        "HID-17",
+        "E2",
+        "E1",
+        "E9",
+        "S1"
+      ],
+      "shapeDescription": "agrupamento vetorial sem par na legenda (grupo U3) na camada INC -, 11.6 × 9.8 pt",
+      "spatialTextRelations": [
+        {
+          "text": "HID-17",
+          "position": "above",
+          "source": "vector"
+        },
+        {
+          "text": "E2",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 1 contorno poligonal à direita do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "100/150",
+          "position": "right",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red",
+      "redRatio": 0.284,
+      "greenRatio": 0,
+      "cropScale": 2.667,
+      "detailScale": 4,
+      "matchMethod": "layer-cluster",
+      "layer": "INC -",
+      "clusterGroupId": "U3",
+      "vectorMatch": {
+        "score": 0,
+        "rotationDeg": 0,
+        "suggestions": [
+          {
+            "legendId": "L18",
+            "score": 0.878
+          },
+          {
+            "legendId": "L10",
+            "score": 0.837
+          }
+        ]
+      }
+    },
+    {
+      "id": "p001-v087",
+      "x": 0.354540059347181,
+      "y": 0.7885906040268457,
+      "width": 0.026112759643916916,
+      "height": 0.04681208053691275,
+      "referencePages": [
+        4,
+        7,
+        11,
+        12,
+        13,
+        14
+      ],
+      "candidateBbox": {
+        "x": 0.36676557863501486,
+        "y": 0.8058724832214765,
+        "width": 0.0016617210682492581,
+        "height": 0.012248322147651007,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [
+        "E1",
+        "S1",
+        "E2"
+      ],
+      "shapeDescription": "agrupamento vetorial sem par na legenda (grupo U2) na camada ROTA_DE_FUGA, 3.6 × 27.2 pt",
+      "spatialTextRelations": [
+        {
+          "text": "200/200",
+          "position": "above",
+          "source": "vector"
+        }
+      ],
+      "expandedShapeDescription": "Contornos vermelhos adicionais: 2 contornos retangulares acima do centro; 2 contornos retangulares abaixo do centro.",
+      "retrySpatialTextRelations": [
+        {
+          "text": "200/200",
+          "position": "above",
+          "source": "vector"
+        }
+      ],
+      "colorSignal": "red+green",
+      "redRatio": 0.4145,
+      "greenRatio": 0.2232,
+      "cropScale": 2.294,
+      "detailScale": 4,
+      "matchMethod": "layer-cluster",
+      "layer": "ROTA_DE_FUGA",
+      "clusterGroupId": "U2",
+      "vectorMatch": {
+        "score": 0,
+        "rotationDeg": 0,
+        "suggestions": [
+          {
+            "legendId": "L19",
+            "score": 0.934
+          },
+          {
+            "legendId": "L20",
+            "score": 0.907
+          }
+        ]
+      }
+    },
+    {
+      "id": "p001-v088",
+      "x": 0.32545994065281897,
+      "y": 0.8243288590604027,
+      "width": 0.02824925816023739,
+      "height": 0.03724832214765101,
+      "referencePages": [],
+      "candidateBbox": {
+        "x": 0.3376854599406528,
+        "y": 0.8416107382550335,
+        "width": 0.003798219584569733,
+        "height": 0.0026845637583892616,
+        "coordinateSpace": "normalized"
+      },
+      "candidateKind": "point",
+      "detectionMethod": "vector_legend_match",
+      "candidateFamily": null,
+      "anchorText": null,
+      "nearbyCodeTexts": [],
+      "shapeDescription": "agrupamento vetorial sem par na legenda (grupo U1) na camada INC -, 10.8 × 4.2 pt",
+      "spatialTextRelations": [],
+      "expandedShapeDescription": "Nenhuma forma secundária foi confirmada no recorte ampliado.",
+      "retrySpatialTextRelations": [],
+      "colorSignal": "red",
+      "redRatio": 0.5298,
+      "greenRatio": 0,
+      "cropScale": 2.689,
+      "detailScale": 4,
+      "matchMethod": "layer-cluster",
+      "layer": "INC -",
+      "clusterGroupId": "U1",
+      "vectorMatch": {
+        "score": 0,
+        "rotationDeg": 0,
+        "suggestions": [
+          {
+            "legendId": "L13",
+            "score": 0.84
+          },
+          {
+            "legendId": "L14",
+            "score": 0.813
+          }
+        ]
+      }
+    }
+  ],
+  "vectorLegend": {
+    "rows": [
+      {
+        "legendId": "L1",
+        "text": "DIÓXIDO DE CARBONO - CAP. 6Kg",
+        "bbox": [
+          0.876546,
+          0.048456,
+          0.916744,
+          0.052987
+        ],
+        "kind": "symbol"
+      },
+      {
+        "legendId": "L2",
+        "text": "EXTINTOR PORTÁTIL DE PÓ DO TIPO ABC - CAP. 4Kg",
+        "bbox": [
+          0.87651,
+          0.054849,
+          0.933255,
+          0.05948
+        ],
+        "layer": "0",
+        "kind": "symbol"
+      },
+      {
+        "legendId": "L3",
+        "text": "HIDRANTE SIMPLES",
+        "bbox": [
+          0.876546,
+          0.067936,
+          0.904312,
+          0.073416
+        ],
+        "kind": "symbol"
+      },
+      {
+        "legendId": "L4",
+        "text": "REGISTRO DE RECALQUE C/ VALV. DE RETENÇÃO",
+        "bbox": [
+          0.876866,
+          0.076242,
+          0.931403,
+          0.08052
+        ],
+        "kind": "symbol"
+      },
+      {
+        "legendId": "L5",
+        "text": "RESERVA TÉCNICA DE INCÊNDIO",
+        "bbox": [
+          0.876546,
+          0.083138,
+          0.916374,
+          0.088775
+        ],
+        "kind": "symbol"
+      },
+      {
+        "legendId": "L6",
+        "text": "ACIONADOR DE BOMBA DE INCÊNDIO",
+        "bbox": [
+          0.87619,
+          0.091695,
+          0.921084,
+          0.095067
+        ],
+        "kind": "symbol"
+      },
+      {
+        "legendId": "L7",
+        "text": "RECALQUE DE PASSEIO",
+        "bbox": [
+          0.877614,
+          0.098641,
+          0.907645,
+          0.104732
+        ],
+        "layer": "paredes",
+        "kind": "symbol"
+      },
+      {
+        "legendId": "L8",
+        "text": "BOMBA DE INCÊNDIO",
+        "bbox": [
+          0.877721,
+          0.10896,
+          0.90595,
+          0.113792
+        ],
+        "layer": "SEG",
+        "kind": "symbol"
+      },
+      {
+        "legendId": "L9",
+        "text": "AVISADOR SONORO TIPO SIRENE",
+        "bbox": [
+          0.876546,
+          0.125923,
+          0.916269,
+          0.130352
+        ],
+        "kind": "symbol"
+      },
+      {
+        "legendId": "L10",
+        "text": "ACIONADOR MANUAL DO SISTEMA DE DETECÇÃO E ALARME",
+        "bbox": [
+          0.876546,
+          0.132265,
+          0.942195,
+          0.136695
+        ],
+        "kind": "symbol"
+      },
+      {
+        "legendId": "L11",
+        "text": "CENTRAL DE ALARME E DETECÇÃO",
+        "bbox": [
+          0.875763,
+          0.138859,
+          0.918862,
+          0.143289
+        ],
+        "kind": "symbol"
+      },
+      {
+        "legendId": "L12",
+        "text": "BATERIAS DO SISTEMA DE DETECÇÃO E ALARME",
+        "bbox": [
+          0.875763,
+          0.145101,
+          0.931245,
+          0.150134
+        ],
+        "kind": "symbol"
+      },
+      {
+        "legendId": "L13",
+        "text": "ILUMINAÇÃO DE EMERGÊNCIA (ACLARAMENTO)",
+        "bbox": [
+          0.878042,
+          0.159597,
+          0.93087,
+          0.164171
+        ],
+        "kind": "symbol"
+      },
+      {
+        "legendId": "L14",
+        "text": "ILUMINAÇÃO DE EMERGÊNCIA (BALIZAMENTO)",
+        "bbox": [
+          0.877436,
+          0.164782,
+          0.930022,
+          0.170463
+        ],
+        "kind": "symbol"
+      },
+      {
+        "legendId": "L15",
+        "text": "GRUPO MOTO GERADOR",
+        "bbox": [
+          0.876051,
+          0.179883,
+          0.908454,
+          0.183859
+        ],
+        "kind": "symbol"
+      },
+      {
+        "legendId": "L16",
+        "text": "CHAVE ELETRICA PRINCIPAL",
+        "bbox": [
+          0.87619,
+          0.185671,
+          0.912939,
+          0.189044
+        ],
+        "kind": "symbol"
+      },
+      {
+        "legendId": "L17",
+        "text": "CHAVE ELETRICA SECUNDARIA",
+        "bbox": [
+          0.876225,
+          0.190604,
+          0.915561,
+          0.193977
+        ],
+        "kind": "symbol"
+      },
+      {
+        "legendId": "L18",
+        "text": "QDL",
+        "bbox": [
+          0.875941,
+          0.195336,
+          0.889744,
+          0.198406
+        ],
+        "kind": "symbol"
+      },
+      {
+        "legendId": "L19",
+        "text": "DIREÇÃO DO FLUXO DA ROTA DE DESOCUPAÇÃO",
+        "bbox": [
+          0.875228,
+          0.210585,
+          0.931243,
+          0.213097
+        ],
+        "kind": "symbol"
+      },
+      {
+        "legendId": "L20",
+        "text": "SAÍDA FINAL DA ROTA DE DESOCUPAÇÃO",
+        "bbox": [
+          0.875442,
+          0.216927,
+          0.924629,
+          0.219439
+        ],
+        "kind": "symbol"
+      }
+    ],
+    "regions": {
+      "legend": [
+        0.867062,
+        0.024329,
+        0.942433,
+        0.219799
+      ],
+      "excluded": [
+        [
+          0.867062,
+          0.024329,
+          0.942433,
+          0.219799
+        ],
+        [
+          0.872997,
+          0.508389,
+          0.959644,
+          0.642617
+        ],
+        [
+          0.867656,
+          0.654362,
+          0.977448,
+          0.798658
+        ],
+        [
+          0.848071,
+          0.912752,
+          0.991691,
+          0.998322
+        ],
+        [
+          0.867062,
+          0.024329,
+          0.942433,
+          0.219799
+        ],
+        [
+          0,
+          0,
+          1,
+          0.013221
+        ],
+        [
+          0,
+          0.986862,
+          1,
+          1
+        ],
+        [
+          0,
+          0,
+          0.022267,
+          1
+        ],
+        [
+          0.990279,
+          0,
+          1,
+          1
+        ]
+      ]
+    }
+  }
+}
