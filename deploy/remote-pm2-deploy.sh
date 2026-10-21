@@ -205,13 +205,31 @@ wait_for_pid_exit() {
   ! pid_alive "$pid"
 }
 
-# SIGTERM, espera até 30s e só então SIGKILL. Só chamar para processos do PlanVision.
+# Um PID só é alvo se ainda for um node com cwd dentro de $planvision_root (protege contra reuso de PID).
+pid_is_planvision_node() {
+  local pid="$1" cwd cmd_line argv0
+  cwd="$(readlink "/proc/$pid/cwd" 2>/dev/null || true)"
+  [[ -n "$cwd" && ( "$cwd" == "$planvision_root" || "$cwd" == "$planvision_root"/* ) ]] || return 1
+  cmd_line="$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null || true)"
+  argv0="${cmd_line%% *}"
+  [[ "${argv0##*/}" =~ ^node[0-9.]*$ ]]
+}
+
+# SIGTERM, espera até 30s e só então SIGKILL. Reconfere a identidade antes de cada sinal.
 terminate_pid() {
   local pid="$1" reason="$2"
   pid_alive "$pid" || return 0
+  if ! pid_is_planvision_node "$pid"; then
+    printf 'Processo %s não é mais um node do PlanVision (PID reaproveitado?); nada será enviado.\n' "$pid" >&2
+    return 0
+  fi
   printf 'Enviando SIGTERM ao processo %s (%s).\n' "$pid" "$reason" >&2
   kill -TERM "$pid" 2>/dev/null || true
   if wait_for_pid_exit "$pid" 30; then
+    return 0
+  fi
+  if ! pid_is_planvision_node "$pid"; then
+    printf 'Processo %s mudou de identidade antes do SIGKILL; nada será enviado.\n' "$pid" >&2
     return 0
   fi
   printf 'Processo %s não encerrou em 30s; enviando SIGKILL.\n' "$pid" >&2
@@ -259,7 +277,7 @@ ensure_port_free() {
       continue
     fi
     cwd="$(readlink "/proc/$pid/cwd" 2>/dev/null || true)"
-    if [[ -n "$cwd" && ( "$cwd" == "$planvision_root" || "$cwd" == "$planvision_root"/* ) ]]; then
+    if pid_is_planvision_node "$pid"; then
       printf 'Processo remanescente do PlanVision (pid %s, cwd %s) ainda ocupa a porta %s.\n' "$pid" "$cwd" "$port" >&2
       terminate_pid "$pid" "remanescente do PlanVision na porta $port" || return 1
     else
@@ -321,8 +339,18 @@ if [[ "$legacy_process_present" == true ]]; then
   done
 fi
 
+# A lista de PIDs gerenciados pode ter mudado durante a instalação; relê antes de checar a porta.
+if refreshed_state="$(env PATH="$(dirname "$node_binary"):$PATH" "$pm2_binary" jlist 2>/dev/null)"; then
+  pm2_state="$refreshed_state"
+  managed_pids="$(read_pm2_pids planvision-web planvision-worker)"
+fi
+
 if ! ensure_port_free; then
-  rollback
+  if [[ "$legacy_process_present" == true ]]; then
+    rollback
+  else
+    printf 'A porta %s não está livre; deploy abortado antes de alterar o PM2 (web e worker atuais continuam rodando).\n' "$port" >&2
+  fi
   exit 1
 fi
 
