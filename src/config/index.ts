@@ -434,14 +434,16 @@ export function assertProductionRequirements(
       if (!smtpConfigured && !emailApiConfigured) {
         add("SMTP_HOST/SMTP_PORT/SMTP_FROM_EMAIL ou AUTH_EMAIL_API_KEY/AUTH_EMAIL_FROM", "configure um transporte completo para os códigos de acesso");
       }
-      if (effectiveConfig.jev?.enabled && !effectiveConfig.jev.apiKey) {
-        add("TYPESAFE_API_KEY", "é necessária quando Jev está ativado; configure-a no ambiente ou nas configurações salvas");
-      }
-      if (effectiveConfig.muse.enabled && !effectiveConfig.muse.apiKey) {
-        add("MUSE_API_KEY", "é necessária quando Muse está ativado; configure-a no ambiente ou nas configurações salvas");
-      }
-      if (effectiveConfig.visionProvider === "gemini" && !effectiveConfig.gemini.apiKey) {
-        add("GEMINI_API_KEY", "é necessária quando Gemini é o provedor visual selecionado; configure-a no ambiente ou nas configurações salvas");
+      if (!appConfig.databaseUrl) {
+        if (effectiveConfig.jev?.enabled && !effectiveConfig.jev.apiKey) {
+          add("TYPESAFE_API_KEY", "é necessária quando Jev está ativado; configure-a no ambiente ou nas configurações salvas");
+        }
+        if (effectiveConfig.muse.enabled && !effectiveConfig.muse.apiKey) {
+          add("MUSE_API_KEY", "é necessária quando Muse está ativado; configure-a no ambiente ou nas configurações salvas");
+        }
+        if (effectiveConfig.visionProvider === "gemini" && !effectiveConfig.gemini.apiKey) {
+          add("GEMINI_API_KEY", "é necessária quando Gemini é o provedor visual selecionado; configure-a no ambiente ou nas configurações salvas");
+        }
       }
       if (effectiveConfig.emailAuth?.apiUrl && !isHttpsUrl(effectiveConfig.emailAuth.apiUrl)) {
         add("AUTH_EMAIL_API_URL", "precisa usar HTTPS em produção");

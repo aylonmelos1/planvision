@@ -160,7 +160,7 @@ describe("configuração validada pelo esquema", () => {
     expect(message).not.toContain("valor-secreto-invalido");
   });
 
-  it("exige as chaves dos provedores no boot do servidor após mesclar configurações persistidas", () => {
+  it("permite o boot de produção com Jev ligado no banco e sem chave", () => {
     const base = {
       ...config,
       databaseUrl: "postgres://planvision:local@localhost:5432/planvision",
@@ -170,13 +170,15 @@ describe("configuração validada pelo esquema", () => {
     };
     const activeConfig = {
       ...base,
+      emailAuth: {
+        ...base.emailAuth!,
+        challengeSecret: "s".repeat(32),
+        smtpHost: "smtp.example.test",
+        smtpPort: 587,
+        smtpFromEmail: "noreply@example.test"
+      },
       jev: { ...base.jev!, enabled: true, apiKey: undefined },
-      muse: { ...base.muse, enabled: true, apiKey: undefined },
-      gemini: { ...base.gemini, apiKey: undefined },
-      visionProvider: "gemini" as const
     };
-    expect(() => assertProductionRequirements("server", base, { nodeEnvironment: "production", effectiveConfig: activeConfig })).toThrow("TYPESAFE_API_KEY");
-    expect(() => assertProductionRequirements("server", base, { nodeEnvironment: "production", effectiveConfig: activeConfig })).toThrow("MUSE_API_KEY");
-    expect(() => assertProductionRequirements("server", base, { nodeEnvironment: "production", effectiveConfig: activeConfig })).toThrow("GEMINI_API_KEY");
+    expect(() => assertProductionRequirements("server", base, { nodeEnvironment: "production", effectiveConfig: activeConfig })).not.toThrow();
   });
 });
