@@ -68,6 +68,7 @@ describe("analysis memorial", () => {
     expect(JSON.stringify(provenance)).not.toContain("secret-path");
     expect(provenance.models.decisionProvider).toBe("jev");
     expect(provenance.models.jev.imagesEnabled).toBe(true);
+    expect(provenance.models.jev.model).toBe("jev-test");
 
     await repository.recordAnalysisExecutionStarted(id, provenance);
     await repository.savePipelineOutput(id, {

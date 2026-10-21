@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { assertRuntimeIdentityRequirements } from "../src/runtime/runtime-requirements";
+import { config } from "../src/config";
+import { assertRuntimeIdentityRequirements, assertRuntimeProviderRequirements } from "../src/runtime/runtime-requirements";
+import { loadRuntimeConfig } from "../src/application/settings/runtime-settings";
+import { AnalysisRepository, RuntimeSettingRecord } from "../src/domain/types";
+import { encryptSettingSecret } from "../src/infrastructure/settings-crypto";
 
 describe("requisitos de identidade do runtime", () => {
   it("preserva o modo local fora de produção", () => {
@@ -88,5 +92,62 @@ describe("requisitos de identidade do runtime", () => {
       host: "127.0.0.1",
       effectiveEmailConfigurationResolved: true
     })).not.toThrow();
+  });
+
+  it("lista requisitos de identidade ausentes em uma única mensagem", () => {
+    let message = "";
+    try {
+      assertRuntimeIdentityRequirements({
+        nodeEnvironment: "production",
+        databaseConfigured: false,
+        bootstrapAdminConfigured: false,
+        effectiveEmailConfigurationResolved: true,
+        emailChallengeSecretConfigured: false,
+        emailDeliveryConfigured: false
+      });
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+    expect(message).toContain("DATABASE_URL");
+    expect(message).toContain("ADMIN_PASSWORD");
+    expect(message).toContain("ADMIN_EMAIL");
+    expect(message).toContain("AUTH_CHALLENGE_SECRET");
+    expect(message).toContain("SMTP_HOST");
+    expect(message.split("\n").filter((line) => line.startsWith("- ")).length).toBe(5);
+  });
+
+  it("valida as chaves dos provedores depois de mesclar configurações persistidas", async () => {
+    const missingKeys = {
+      ...config,
+      jev: { ...config.jev!, enabled: true, apiKey: undefined },
+      gemini: { ...config.gemini, apiKey: undefined },
+      visionProvider: "gemini" as const
+    };
+
+    expect(() => assertRuntimeProviderRequirements(missingKeys)).toThrow("TYPESAFE_API_KEY");
+    expect(() => assertRuntimeProviderRequirements(missingKeys)).toThrow("GEMINI_API_KEY");
+    const missingMuse = {
+      ...missingKeys,
+      muse: { ...config.muse, enabled: true, apiKey: undefined },
+      visionProvider: "muse" as const
+    };
+    expect(() => assertRuntimeProviderRequirements(missingMuse)).toThrow("MUSE_API_KEY");
+
+    const encryptionKey = Buffer.alloc(32, 7).toString("base64");
+    const persistedSettings: RuntimeSettingRecord[] = ["TYPESAFE_API_KEY", "MUSE_API_KEY"].map((key) => ({
+      key,
+      encryptedSecret: encryptSettingSecret(key, `${key}-database`, encryptionKey),
+      secretCleared: false,
+      updatedAt: new Date().toISOString()
+    }));
+    const repository = { listRuntimeSettings: async () => persistedSettings } as unknown as AnalysisRepository;
+    const effective = await loadRuntimeConfig({
+      ...config,
+      settingsEncryptionKey: encryptionKey,
+      jev: { ...config.jev!, enabled: true, apiKey: undefined },
+      muse: { ...config.muse, enabled: true, apiKey: undefined },
+      visionProvider: "muse"
+    }, repository, encryptionKey);
+    expect(() => assertRuntimeProviderRequirements(effective)).not.toThrow();
   });
 });

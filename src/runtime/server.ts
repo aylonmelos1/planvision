@@ -1,6 +1,6 @@
 import { Pool } from "pg";
 import { loadCatalog } from "../infrastructure/catalog";
-import { config } from "../config/index";
+import { config, runtimeEnvironment } from "../config/index";
 import { MemoryRepository } from "../infrastructure/persistence/memory-repository";
 import { PostgresRepository } from "../infrastructure/persistence/postgres-repository";
 import { ensurePostgresDatabase } from "../infrastructure/persistence/postgres-database";
@@ -12,7 +12,7 @@ import { createLogger } from "../infrastructure/logger";
 import { loadRuntimeConfig } from "../application/settings/runtime-settings";
 import { AccessControlService } from "../application/access-control";
 import { PostgresAccessControlRepository } from "../infrastructure/persistence/postgres-access-control";
-import { assertRuntimeIdentityRequirements } from "./runtime-requirements";
+import { assertRuntimeIdentityRequirements, assertRuntimeProviderRequirements } from "./runtime-requirements";
 import { EmailAuthenticationService } from "../application/email-authentication";
 import { createEmailCodeSender } from "../infrastructure/email-code-sender";
 import { retryPendingAnalysisStorageCleanup } from "../application/analysis/analysis-storage-cleanup";
@@ -22,7 +22,7 @@ const emailDeliveryConfigured = (emailAuth: typeof config.emailAuth): boolean =>
 
 async function main(): Promise<void> {
   assertRuntimeIdentityRequirements({
-    nodeEnvironment: process.env.NODE_ENV,
+    nodeEnvironment: runtimeEnvironment.nodeEnvironment,
     databaseConfigured: Boolean(config.databaseUrl),
     bootstrapAdminConfigured: Boolean(config.adminPassword),
     bootstrapAdminPasswordLength: config.adminPassword?.length,
@@ -73,11 +73,15 @@ async function main(): Promise<void> {
     logger.warn("database_disabled", "Usando memória local; os resultados serão perdidos ao reiniciar o servidor");
   }
 
-  const getRuntimeConfig = () => loadRuntimeConfig(config, repo, config.settingsEncryptionKey);
+  const getRuntimeConfig = async () => {
+    const activeConfig = await loadRuntimeConfig(config, repo, config.settingsEncryptionKey);
+    assertRuntimeProviderRequirements(activeConfig);
+    return activeConfig;
+  };
   await retryPendingAnalysisStorageCleanup({ repo, storage, logger });
   const activeRuntimeConfig = await getRuntimeConfig();
   assertRuntimeIdentityRequirements({
-    nodeEnvironment: process.env.NODE_ENV,
+    nodeEnvironment: runtimeEnvironment.nodeEnvironment,
     databaseConfigured: Boolean(config.databaseUrl),
     bootstrapAdminConfigured: Boolean(config.adminPassword),
     bootstrapAdminPasswordLength: config.adminPassword?.length,
