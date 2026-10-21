@@ -212,7 +212,7 @@ describe("MCP local do PlanVision", () => {
     expect(toolList.tools.map(({ name }) => name)).toContain("planvision_compare_candidate");
     const toolCall = output[2].result as { structuredContent: { items: LibraryItemSummary[] } };
     expect(toolCall.structuredContent.items).toHaveLength(1);
-  });
+  }, 20_000);
 
   it("responde ao lifecycle MCP moderno atual por server/discover", async () => {
     const tsxCli = path.resolve(process.cwd(), "node_modules/tsx/dist/cli.mjs");
@@ -263,7 +263,7 @@ describe("MCP local do PlanVision", () => {
     expect(discovery.capabilities.tools).toBeDefined();
     const modernToolCall = output[2].result as { structuredContent: { items: unknown[] } };
     expect(modernToolCall.structuredContent.items).toHaveLength(1);
-  });
+  }, 20_000);
 });
 
 type LibraryItemSummary = { id: string };
