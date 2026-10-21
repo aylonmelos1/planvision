@@ -1,3 +1,4 @@
+import "../infrastructure/error-tracking";
 import { Pool } from "pg";
 import { loadCatalog } from "../infrastructure/catalog";
 import { assertProductionRequirements, config } from "../config/index";
@@ -7,6 +8,7 @@ import { createDispatcher } from "../infrastructure/queue";
 import { Storage } from "../infrastructure/storage";
 import { createLogger } from "../infrastructure/logger";
 import { loadRuntimeConfig } from "../application/settings/runtime-settings";
+import { startWorkerMetricsServer } from "../infrastructure/http-observability";
 
 async function main(): Promise<void> {
   assertProductionRequirements("worker", config);
@@ -22,6 +24,15 @@ async function main(): Promise<void> {
   const activeConfig = await getRuntimeConfig();
   assertProductionRequirements("worker", config, { effectiveConfig: activeConfig });
   const dispatcher = await createDispatcher(postgres, storage, catalog, { ...config, runEmbeddedWorker: true }, logger, getRuntimeConfig);
+  const metricsServer = await startWorkerMetricsServer(config.observability?.metricsWorkerPort ?? 9465, config.observability?.metricsToken)
+    .then((server) => {
+      logger.info("worker_metrics_ready", { address: `http://127.0.0.1:${config.observability?.metricsWorkerPort ?? 9465}/metrics` });
+      return server;
+    })
+    .catch((error) => {
+      logger.warn("worker_metrics_server_start_failed", { port: config.observability?.metricsWorkerPort ?? 9465, message: error instanceof Error ? error.message : "erro desconhecido" });
+      return undefined;
+    });
   logger.info("worker_ready");
   let closePromise: Promise<void> | undefined;
   const close = (): Promise<void> => {
@@ -31,7 +42,11 @@ async function main(): Promise<void> {
       try {
         await dispatcher.close();
       } finally {
-        await postgres.close();
+        try {
+          if (metricsServer) await new Promise<void>((resolve, reject) => metricsServer.close((error) => error ? reject(error) : resolve()));
+        } finally {
+          await postgres.close();
+        }
       }
       logger.info("worker_stopped");
     })();

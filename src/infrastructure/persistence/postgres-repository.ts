@@ -10,6 +10,9 @@ import { toHumanReviewedOccurrenceExample, toHumanReviewedRejectionExample } fro
 import { visualProfileFromCuratedText, parseVisualProfile } from "../../domain/visual-description";
 import {
   AddFindingInput,
+  AnalysisAiUsageInput,
+  AnalysisAiUsagePeriodSummary,
+  AnalysisAiUsageRecord,
   AnalysisDossierEvent,
   AnalysisDossierEventType,
   AnalysisDossierReflection,
@@ -96,6 +99,23 @@ function rowToDossierEvent(row: Record<string, unknown>): AnalysisDossierEvent {
     targetType: row.target_type ? row.target_type as AnalysisDossierEvent["targetType"] : undefined,
     targetId: row.target_id ? String(row.target_id) : undefined,
     payload: json<Record<string, unknown>>(row.payload, {}),
+    createdAt: new Date(String(row.created_at)).toISOString()
+  };
+}
+
+function rowToAnalysisAiUsage(row: Record<string, unknown>): AnalysisAiUsageRecord {
+  return {
+    id: Number(row.id),
+    analysisId: String(row.analysis_id),
+    provider: String(row.provider),
+    model: String(row.model),
+    inputTokens: row.input_tokens === null ? null : Number(row.input_tokens),
+    outputTokens: row.output_tokens === null ? null : Number(row.output_tokens),
+    latencyMs: Number(row.latency_ms),
+    success: Boolean(row.success),
+    fromCache: Boolean(row.from_cache),
+    estimatedCostUsd: row.estimated_cost_usd === null ? null : Number(row.estimated_cost_usd),
+    costStatus: String(row.cost_status) as AnalysisAiUsageRecord["costStatus"],
     createdAt: new Date(String(row.created_at)).toISOString()
   };
 }
@@ -221,7 +241,8 @@ export class PostgresRepository implements AnalysisRepository {
       "017_password_reset.sql": ["auth_challenges"],
       "016_totp_authentication.sql": ["access_totp_recovery_codes"],
       "015_analysis_execution_attempt.sql": ["analyses"],
-      "019_analysis_storage_cleanup.sql": ["analysis_storage_cleanup"]
+      "019_analysis_storage_cleanup.sql": ["analysis_storage_cleanup"],
+      "020_analysis_ai_usage.sql": ["analysis_ai_usage_analysis_created_idx"]
     };
     const migrationClient = await this.pool.connect();
     try {
@@ -349,6 +370,71 @@ export class PostgresRepository implements AnalysisRepository {
         updatedAt: new Date(String(row.updated_at)).toISOString()
       };
     });
+  }
+
+  async recordAnalysisAiUsage(analysisId: string, usage: AnalysisAiUsageInput): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO analysis_ai_usage
+       (analysis_id,provider,model,input_tokens,output_tokens,latency_ms,success,from_cache,estimated_cost_usd,cost_status)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [analysisId, usage.provider, usage.model, usage.inputTokens, usage.outputTokens, usage.latencyMs,
+        usage.success, usage.fromCache, usage.estimatedCostUsd, usage.costStatus]
+    );
+  }
+
+  async listAnalysisAiUsage(analysisId: string): Promise<AnalysisAiUsageRecord[]> {
+    const result = await this.pool.query("SELECT * FROM analysis_ai_usage WHERE analysis_id=$1 ORDER BY created_at,id", [analysisId]);
+    return result.rows.map((row) => rowToAnalysisAiUsage(row));
+  }
+
+  async listAnalysisAiUsageBetween(from: string, to: string): Promise<AnalysisAiUsageRecord[]> {
+    const result = await this.pool.query(
+      "SELECT * FROM analysis_ai_usage WHERE created_at >= $1 AND created_at < $2 ORDER BY created_at,id",
+      [from, to]
+    );
+    return result.rows.map((row) => rowToAnalysisAiUsage(row));
+  }
+
+  async summarizeAnalysisAiUsageBetween(from: string, to: string): Promise<AnalysisAiUsagePeriodSummary> {
+    const result = await this.pool.query(
+      `WITH filtered AS (
+         SELECT analysis_id,provider,model,input_tokens,output_tokens,latency_ms,success,from_cache,estimated_cost_usd,cost_status
+         FROM analysis_ai_usage WHERE created_at >= $1 AND created_at < $2
+       ), totals AS (
+         SELECT COUNT(DISTINCT analysis_id)::int AS period_analyses FROM filtered
+       )
+       SELECT totals.period_analyses, grouped.* FROM totals
+       LEFT JOIN (
+         SELECT provider,model,success,from_cache,cost_status,
+           COUNT(*)::int AS calls,
+           COUNT(DISTINCT analysis_id)::int AS group_analyses,
+           CASE WHEN COUNT(input_tokens)=COUNT(*) THEN SUM(input_tokens)::bigint ELSE NULL END AS input_tokens,
+           CASE WHEN COUNT(output_tokens)=COUNT(*) THEN SUM(output_tokens)::bigint ELSE NULL END AS output_tokens,
+           COUNT(*) FILTER (WHERE input_tokens IS NULL OR output_tokens IS NULL)::int AS unknown_token_calls,
+           SUM(latency_ms)::bigint AS latency_ms,
+           CASE WHEN BOOL_AND(estimated_cost_usd IS NOT NULL) THEN SUM(estimated_cost_usd) ELSE NULL END AS estimated_cost_usd
+         FROM filtered
+         GROUP BY provider,model,success,from_cache,cost_status
+       ) grouped ON TRUE
+       ORDER BY grouped.provider,grouped.model,grouped.success,grouped.from_cache,grouped.cost_status`,
+      [from, to]
+    );
+    const numberValue = (value: unknown): number => Number(value ?? 0);
+    const groups = result.rows.filter((row) => row.provider !== null && row.provider !== undefined).map((row) => ({
+      provider: String(row.provider),
+      model: String(row.model),
+      status: row.success ? "success" as const : "failure" as const,
+      fromCache: Boolean(row.from_cache),
+      costStatus: String(row.cost_status) as AnalysisAiUsagePeriodSummary["groups"][number]["costStatus"],
+      calls: numberValue(row.calls),
+      analyses: numberValue(row.group_analyses),
+      inputTokens: row.input_tokens === null ? null : numberValue(row.input_tokens),
+      outputTokens: row.output_tokens === null ? null : numberValue(row.output_tokens),
+      unknownTokenCalls: numberValue(row.unknown_token_calls),
+      latencyMs: numberValue(row.latency_ms),
+      estimatedCostUsd: row.estimated_cost_usd === null ? null : numberValue(row.estimated_cost_usd)
+    }));
+    return { analyses: numberValue(result.rows[0]?.period_analyses), groups };
   }
 
   async saveRuntimeSettings(settings: RuntimeSettingRecord[], resetKeys: string[] = []): Promise<void> {

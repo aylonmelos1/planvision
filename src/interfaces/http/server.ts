@@ -1,6 +1,7 @@
 import path from "node:path";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
+import { captureHttpException } from "../../infrastructure/error-tracking";
 import express, { NextFunction, Request, Response } from "express";
 import helmet from "helmet";
 import multer, { MulterError } from "multer";
@@ -25,8 +26,11 @@ import { ACCESS_PERMISSIONS, AccessPermission, Principal, canAccessAnalysisWorks
 import { AccessControlService } from "../../application/access-control";
 import { EmailAuthenticationService } from "../../application/email-authentication";
 import { buildAnalysisMemorial } from "../../application/dossier/analysis-memorial";
+import { summarizeAiUsage } from "../../infrastructure/ai-usage";
+import { recordAnalysisFinal } from "../../infrastructure/observability-metrics";
 import { assertAnalysisCanBeReflected, generateAndRecordAnalysisReflection } from "../../application/dossier/generate-analysis-reflection";
 import { generateDossierReflection } from "../../adapters/ai/dossier-reflection";
+import { createObservabilityMiddleware } from "./observability-middleware";
 
 type LoggerLike = {
   info: (...args: unknown[]) => void;
@@ -282,7 +286,8 @@ function sendError(res: Response, error: unknown, options: SendErrorOptions = {}
     return;
   }
   const status = options.status ?? (error instanceof PlanvisionError && error.status >= 500 ? error.status : 500);
-  const correlationId = typeof res.locals.correlationId === "string" ? res.locals.correlationId : randomUUID();
+  const correlationId = typeof res.locals.requestId === "string" ? res.locals.requestId
+    : typeof res.locals.correlationId === "string" ? res.locals.correlationId : randomUUID();
   const code = options.code ?? (error instanceof PlanvisionError ? error.code : "INTERNAL_ERROR");
   const knownOperational503 = status === 503 && error instanceof PlanvisionError
     && ["ADMIN_AUTH_NOT_CONFIGURED", "AUTHENTICATION_NOT_CONFIGURED", "ACCESS_CONTROL_UNAVAILABLE"].includes(error.code);
@@ -304,6 +309,7 @@ function sendError(res: Response, error: unknown, options: SendErrorOptions = {}
     errorStack: errorDetails.split("\n")
   });
   // Ponto de integração do pacote C para encaminhar o erro ao Sentry.
+  if (status >= 500) captureHttpException(error, { requestId: typeof res.locals.requestId === "string" ? res.locals.requestId : undefined, correlationId, code });
   res.status(status).json({ ...(options.response || {}), error: { code, message, correlationId } });
 }
 
@@ -405,6 +411,7 @@ export function createApp(dependencies: ServerDependencies): express.Express {
   app.set("trust proxy", runtimeConfig?.trustProxy ?? "loopback");
   app.set("client ip header", runtimeConfig?.clientIpHeader);
   app.set("server error logger", dependencies.logger);
+  app.use(createObservabilityMiddleware());
   app.use(helmet({
     contentSecurityPolicy: {
       directives: {
@@ -819,6 +826,42 @@ export function createApp(dependencies: ServerDependencies): express.Express {
     requirePermission(permission)(req, res, next);
   });
   app.use("/api/v1/admin/access", requirePermission("admin.users"));
+
+  app.get("/api/v1/admin/ai-usage/summary", (_req, res, next) => {
+    if (!dependencies.accessControl) {
+      sendUnavailable(res, "ACCESS_CONTROL_UNAVAILABLE", "O resumo de custo de IA exige autenticação de contas");
+      return;
+    }
+    const actor = principalFrom(res);
+    if (!actor) {
+      res.status(401).json({ error: { code: "AUTH_REQUIRED", message: "Entre no PlanVision para continuar" } });
+      return;
+    }
+    if (!actor.superadmin) {
+      res.status(403).json({ error: { code: "ACCESS_DENIED", message: "Somente um superadministrador pode consultar o custo de IA" } });
+      return;
+    }
+    next();
+  }, async (req, res) => {
+    const query = z.object({ from: z.coerce.date().optional(), to: z.coerce.date().optional() }).safeParse(req.query);
+    if (!query.success) {
+      res.status(400).json({ error: { code: "INVALID_DATE_RANGE", message: "Informe datas válidas para o período" } });
+      return;
+    }
+    const to = query.data.to || new Date();
+    const from = query.data.from || new Date(to.getTime() - 30 * 24 * 60 * 60 * 1_000);
+    if (from >= to || to.getTime() - from.getTime() > 366 * 24 * 60 * 60 * 1_000) {
+      res.status(400).json({ error: { code: "INVALID_DATE_RANGE", message: "O período precisa ser válido e ter no máximo 366 dias" } });
+      return;
+    }
+    try {
+      const summary = await dependencies.repo.summarizeAnalysisAiUsageBetween(from.toISOString(), to.toISOString());
+      res.json({ from: from.toISOString(), to: to.toISOString(), ...summary });
+    } catch (error) {
+      dependencies.logger.error("ai_usage_summary_failed", { error });
+      sendError(res, error, { code: "AI_USAGE_SUMMARY_FAILED" });
+    }
+  });
 
   app.use("/api/v1/analyses/:id", (req, res, next) => {
     const actor = principalFrom(res);
@@ -1266,7 +1309,17 @@ export function createApp(dependencies: ServerDependencies): express.Express {
     try {
       const analysis = await dependencies.repo.getAnalysis(req.params.id);
       if (!analysis) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
-      res.json({ analysis });
+      const aiUsage = summarizeAiUsage(await dependencies.repo.listAnalysisAiUsage(analysis.id));
+      res.json({ analysis, aiUsage });
+    } catch (error) { sendError(res, error); }
+  });
+
+  app.get("/api/v1/analyses/:id/ai-usage", async (req, res) => {
+    try {
+      const analysis = await dependencies.repo.getAnalysis(req.params.id);
+      if (!analysis) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
+      const usage = summarizeAiUsage(await dependencies.repo.listAnalysisAiUsage(analysis.id));
+      res.json({ analysisId: analysis.id, usage });
     } catch (error) { sendError(res, error); }
   });
 
@@ -1274,8 +1327,12 @@ export function createApp(dependencies: ServerDependencies): express.Express {
     try {
       const analysis = await dependencies.repo.getAnalysis(req.params.id);
       if (!analysis) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
-      const events = await dependencies.repo.listAnalysisDossierEvents(req.params.id);
-      res.json({ analysis, events, memorial: buildAnalysisMemorial(analysis, events) });
+      const [events, usageRecords] = await Promise.all([
+        dependencies.repo.listAnalysisDossierEvents(req.params.id),
+        dependencies.repo.listAnalysisAiUsage(analysis.id)
+      ]);
+      const aiUsage = summarizeAiUsage(usageRecords);
+      res.json({ analysis, events, aiUsage, memorial: buildAnalysisMemorial(analysis, events, aiUsage) });
     } catch (error) { sendError(res, error); }
   });
 
@@ -1283,11 +1340,15 @@ export function createApp(dependencies: ServerDependencies): express.Express {
     try {
       const analysis = await dependencies.repo.getAnalysis(req.params.id);
       if (!analysis) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
-      const events = await dependencies.repo.listAnalysisDossierEvents(req.params.id);
+      const [events, usageRecords] = await Promise.all([
+        dependencies.repo.listAnalysisDossierEvents(req.params.id),
+        dependencies.repo.listAnalysisAiUsage(analysis.id)
+      ]);
+      const aiUsage = summarizeAiUsage(usageRecords);
       const safeName = analysis.name.normalize("NFKD").replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-|-$/g, "").slice(0, 80) || "analise";
       res.setHeader("Content-Type", "text/markdown; charset=utf-8");
       res.setHeader("Content-Disposition", `attachment; filename="memorial-${safeName}.md"`);
-      res.send(buildAnalysisMemorial(analysis, events));
+      res.send(buildAnalysisMemorial(analysis, events, aiUsage));
     } catch (error) { sendError(res, error); }
   });
 
@@ -1784,6 +1845,7 @@ export function createApp(dependencies: ServerDependencies): express.Express {
   app.post("/api/v1/analyses/:id/approve", async (req, res) => {
     try {
       const analysis = await dependencies.repo.approveAnalysis(req.params.id, principalFrom(res)?.id);
+      recordAnalysisFinal(analysis.id, analysis.status);
       await finalizeReports(req.params.id, dependencies.repo, dependencies.storage, dependencies.catalog);
       res.json({ analysis });
     } catch (error) {

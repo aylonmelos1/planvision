@@ -1,3 +1,4 @@
+import "../infrastructure/error-tracking";
 import { Pool } from "pg";
 import { loadCatalog } from "../infrastructure/catalog";
 import { assertProductionRequirements, config, runtimeEnvironment } from "../config/index";
@@ -16,6 +17,7 @@ import { assertRuntimeIdentityRequirements, warnOnBroadClientIpProxyTrust } from
 import { EmailAuthenticationService } from "../application/email-authentication";
 import { createEmailCodeSender } from "../infrastructure/email-code-sender";
 import { retryPendingAnalysisStorageCleanup } from "../application/analysis/analysis-storage-cleanup";
+import { startMetricsServer } from "../infrastructure/http-observability";
 
 const emailDeliveryConfigured = (emailAuth: typeof config.emailAuth): boolean =>
   Boolean(emailAuth && createEmailCodeSender(emailAuth).isConfigured());
@@ -100,6 +102,16 @@ async function main(): Promise<void> {
   };
   const app = createApp({ repo, storage, catalog, enqueue: dispatcher.enqueue, prepareRetry: dispatcher.prepareRetry, logger, singleUserPassword: config.singleUserPassword, adminPassword: config.adminPassword, adminUsername: config.adminUsername, accessControl, emailAuthentication, maxUploadBytes: config.maxUploadBytes, muse: config.muse, runtimeConfig: config, getRuntimeConfig, databaseSettingsEnabled: Boolean(config.databaseUrl), checkReadiness });
   const server = app.listen(config.port, config.host, () => logger.info("server_ready", { address: `http://${config.host}:${config.port}` }));
+  const metricsPort = config.observability?.metricsWebPort ?? 9464;
+  const metricsServer = await startMetricsServer(metricsPort, config.observability?.metricsToken)
+    .then((listener) => {
+      logger.info("web_metrics_ready", { address: `http://127.0.0.1:${metricsPort}/metrics` });
+      return listener;
+    })
+    .catch((error) => {
+      logger.warn("web_metrics_server_start_failed", { port: metricsPort, message: error instanceof Error ? error.message : "erro desconhecido" });
+      return undefined;
+    });
   const storageCleanupTimer = setInterval(() => {
     void retryPendingAnalysisStorageCleanup({ repo, storage, logger });
   }, 60_000);
@@ -119,7 +131,11 @@ async function main(): Promise<void> {
       try {
         await dispatcher.close();
       } finally {
-        await closeRepository();
+        try {
+          if (metricsServer) await new Promise<void>((resolve, reject) => metricsServer.close((error) => error ? reject(error) : resolve()));
+        } finally {
+          await closeRepository();
+        }
       }
       logger.info("server_stopped");
     })();

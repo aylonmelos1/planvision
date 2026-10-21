@@ -1,4 +1,4 @@
-import { AnalysisDossierEvent, AnalysisRecord } from "../../domain/types";
+import { AnalysisAiUsageSummary, AnalysisDossierEvent, AnalysisRecord } from "../../domain/types";
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
@@ -105,7 +105,7 @@ function discardReasonLabel(code: unknown): string {
  * Gera um memorial factual a partir da trilha persistida. Não tenta inferir
  * causas nem atribui uma reflexão a um modelo que não foi chamado.
  */
-export function buildAnalysisMemorial(analysis: AnalysisRecord, events: AnalysisDossierEvent[]): string {
+export function buildAnalysisMemorial(analysis: AnalysisRecord, events: AnalysisDossierEvent[], aiUsage?: AnalysisAiUsageSummary): string {
   const latestPipelineEvent = [...events].reverse().find((event) => event.eventType === "pipeline_result_recorded");
   const latestExecutionEvent = [...events].reverse().find((event) => event.eventType === "analysis_execution_started");
   const pipelineResult = record(latestPipelineEvent?.payload);
@@ -222,6 +222,15 @@ export function buildAnalysisMemorial(analysis: AnalysisRecord, events: Analysis
   const metadataChangeLines = events.filter((event) => event.eventType === "analysis_metadata_updated").map((event) =>
     `- ${eventTime(event.createdAt)} · nome: “${text(event.payload.previousValue)}” → “${text(event.payload.value)}”${event.actorUserId ? ` · usuário ${event.actorUserId}` : ""}`
   ).join("\n") || "- Nenhuma edição de informações registrada.";
+  const costLabel = aiUsage?.costStatus === "estimated" ? `${(aiUsage.estimatedCostUsd || 0).toFixed(6)} USD estimados`
+    : aiUsage?.costStatus === "cache_zero" ? "0 USD (somente cache)"
+      : aiUsage?.costStatus === "tokens_unknown" ? "não estimado: tokens desconhecidos"
+        : "não configurado";
+  const aiUsageLines = aiUsage ? [
+    `- Chamadas: ${aiUsage.calls} (${aiUsage.successes} concluídas, ${aiUsage.failures} com erro); cache hits: ${aiUsage.cacheHits}`,
+    `- Tokens: entrada ${aiUsage.inputTokens === null ? "desconhecida" : aiUsage.inputTokens}; saída ${aiUsage.outputTokens === null ? "desconhecida" : aiUsage.outputTokens}; chamadas sem tokens: ${aiUsage.unknownTokenCalls}`,
+    `- Latência média: ${aiUsage.calls ? Math.round(aiUsage.latencyMs / aiUsage.calls) : 0} ms; custo: ${costLabel}`
+  ] : ["- Uso de IA não registrado nesta análise."];
 
   return [
     `# Memorial da análise ${analysis.name}`,
@@ -242,6 +251,9 @@ export function buildAnalysisMemorial(analysis: AnalysisRecord, events: Analysis
     "",
     "## Configuração e proveniência da execução",
     ...configLines,
+    "",
+    "### Uso e custo de IA",
+    ...aiUsageLines,
     "",
     "### Delimitação das páginas",
     layoutLines,

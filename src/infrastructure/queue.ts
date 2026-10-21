@@ -8,6 +8,9 @@ import { runAnalysis } from "../application/analysis/pipeline";
 import { AnalysisRepository, Catalog } from "../domain/types";
 import { Storage } from "./storage";
 import { findOrphanedAnalyses, processingAnalysisStatuses } from "./queue-recovery";
+import { captureQueueException } from "./error-tracking";
+import { currentObservabilityContext, runWithObservabilityContext } from "./observability-context";
+import { recordAnalysisFinal, setQueueDepth } from "./observability-metrics";
 
 type LoggerLike = {
   info: (...args: unknown[]) => void;
@@ -104,6 +107,16 @@ async function runAnalysisWithHeartbeat(
   context: Record<string, unknown>,
   propagateFailures = false
 ): Promise<void> {
+  const startedAt = Date.now();
+  const observabilityContext = {
+    requestId: typeof context.requestId === "string" ? context.requestId : currentObservabilityContext()?.requestId || randomUUID(),
+    analysisId,
+    executionAttempt,
+    aiUsagePricing: config.aiUsagePricing,
+    repository: repo,
+    logger
+  };
+  await runWithObservabilityContext(observabilityContext, async () => {
   const heartbeat = setInterval(() => {
     void repo.getAnalysis(analysisId)
       .then((analysis) => {
@@ -128,7 +141,16 @@ async function runAnalysisWithHeartbeat(
     await runAnalysis(analysisId, repo, storage, catalog, config, logger, executionAttempt, { propagateFailures });
   } finally {
     clearInterval(heartbeat);
+    try {
+      const analysis = await repo.getAnalysis(analysisId);
+      if (analysis && ["ready_for_review", "approved", "failed"].includes(analysis.status)) {
+        recordAnalysisFinal(analysisId, analysis.status, Date.now() - startedAt);
+      }
+    } catch (error) {
+      logger.warn("analysis_metrics_status_lookup_failed", { analysisId, executionAttempt, message: safeQueueMessage(error) });
+    }
   }
+  });
 }
 
 export async function createDispatcher(
@@ -167,7 +189,10 @@ export async function createDispatcher(
           .then((activeConfig) => runAnalysisWithHeartbeat(analysisId, repo, storage, catalog, activeConfig, logger, executionAttempt, context))
           .catch(async (error) => {
             logger.error("analysis_runtime_settings_load_failed", { ...context, message: safeQueueMessage(error) });
-            await repo.failAnalysis(analysisId, "ANALYSIS_RUNTIME_CONFIG_FAILED", safeQueueMessage(error), executionAttempt).catch((failureError) => {
+            await repo.failAnalysis(analysisId, "ANALYSIS_RUNTIME_CONFIG_FAILED", safeQueueMessage(error), executionAttempt).then((transitioned) => {
+              if (transitioned) recordAnalysisFinal(analysisId, "failed");
+              return transitioned;
+            }).catch((failureError) => {
               logger.error("analysis_runtime_failure_persist_failed", { ...context, message: safeQueueMessage(failureError) });
               return false;
             });
@@ -193,12 +218,22 @@ export async function createDispatcher(
   const worker = config.runEmbeddedWorker ? new Worker(queueName, async (job) => {
     const analysisId = analysisIdFromJob(job);
     const executionAttempt = executionAttemptFromJob(job);
+    const requestId = randomUUID();
+    const jobContext = {
+      workerInstanceId,
+      processId: process.pid,
+      jobId: job.id,
+      analysisId,
+      executionAttempt,
+      requestId
+    };
     logger.info("queue_processor_started", {
       workerInstanceId,
       processId: process.pid,
       jobId: job.id,
       analysisId,
-      executionAttempt
+      executionAttempt,
+      requestId
     });
     if (!analysisId) return;
     const currentAnalysis = await repo.getAnalysis(analysisId);
@@ -206,10 +241,10 @@ export async function createDispatcher(
       logger.warn("queue_stale_attempt_skipped", { workerInstanceId, processId: process.pid, jobId: job.id, analysisId, executionAttempt, currentAttempt: currentAnalysis?.executionAttempt ?? 0, currentStatus: currentAnalysis?.status || "not_found" });
       return;
     }
-    await persistQueueEvent(storage, analysisId, "info", "queue_processor_started", { workerInstanceId, processId: process.pid, jobId: job.id, executionAttempt }, logger);
+    await persistQueueEvent(storage, analysisId, "info", "queue_processor_started", jobContext, logger);
     try {
       const activeConfig = await getRuntimeConfig();
-      await runAnalysisWithHeartbeat(analysisId, repo, storage, catalog, activeConfig, logger, executionAttempt, { workerInstanceId, processId: process.pid, jobId: job.id, executionAttempt }, true);
+      await runAnalysisWithHeartbeat(analysisId, repo, storage, catalog, activeConfig, logger, executionAttempt, jobContext, true);
     } catch (error) {
       throw queueProcessingError(error);
     }
@@ -263,8 +298,10 @@ export async function createDispatcher(
       failureCode,
       failedReason,
       attemptsMade,
-      executionAttempt
+      executionAttempt,
+      requestId: randomUUID()
     };
+    captureQueueException(error || new Error(failedReason), { analysisId, executionAttempt, jobId: job?.id, code: failureCode });
     if (retryPending) {
       const retryDelayMs = queueRetryDelay(config.queueBackoffMs, attemptsMade);
       logger.warn("queue_retry_scheduled", { ...queueContext, attemptsAllowed, retryDelayMs });
@@ -294,6 +331,7 @@ export async function createDispatcher(
       logger.warn("queue_failure_ignored_stale_attempt", { ...queueContext, currentAttempt: (await repo.getAnalysis(analysisId))?.executionAttempt ?? 0 });
       return false;
     }
+    recordAnalysisFinal(analysisId, "failed");
     const failureContext = {
       ...queueContext,
       previousStatus: analysis.status,
@@ -467,6 +505,7 @@ export async function createDispatcher(
           const transitioned = await repo.failAnalysis(analysis.id, "ORPHANED_AFTER_RESTART", message, executionAttempt);
           const context = { workerInstanceId, processId: process.pid, analysisId: analysis.id, executionAttempt, recoveryCount, code: "ORPHANED_AFTER_RESTART", message };
           if (transitioned) {
+            recordAnalysisFinal(analysis.id, "failed");
             logger.error("analysis_orphaned_after_restart", context);
             await persistQueueEvent(storage, analysis.id, "error", "analysis_failed", { ...context, source: "startup_reconciliation" }, logger);
           }
@@ -494,11 +533,19 @@ export async function createDispatcher(
     }
   }
 
-  const queueHeartbeat = worker ? setInterval(() => {
+  const refreshQueueDepth = (): void => {
     void queue.getJobCounts("wait", "active", "completed", "failed", "delayed", "paused")
-      .then((counts) => logger.info("queue_heartbeat", { workerInstanceId, processId: process.pid, ...counts }))
+      .then((counts) => {
+        setQueueDepth("waiting", Number(counts.wait || 0));
+        setQueueDepth("active", Number(counts.active || 0));
+        setQueueDepth("delayed", Number(counts.delayed || 0));
+        setQueueDepth("paused", Number(counts.paused || 0));
+        logger.info("queue_heartbeat", { workerInstanceId, processId: process.pid, ...counts });
+      })
       .catch((error) => logger.warn("queue_heartbeat_failed", { workerInstanceId, processId: process.pid, message: safeQueueMessage(error) }));
-  }, 30_000) : undefined;
+  };
+  if (worker) refreshQueueDepth();
+  const queueHeartbeat = worker ? setInterval(refreshQueueDepth, 30_000) : undefined;
   queueHeartbeat?.unref?.();
 
   return {

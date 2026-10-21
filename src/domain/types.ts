@@ -737,6 +737,57 @@ export type RuntimeSettingRecord = {
   updatedAt: string;
 };
 
+export type AnalysisAiUsageInput = {
+  provider: string;
+  model: string;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  latencyMs: number;
+  success: boolean;
+  fromCache: boolean;
+  estimatedCostUsd: number | null;
+  costStatus: "estimated" | "not_configured" | "tokens_unknown" | "cache_zero";
+};
+
+export type AnalysisAiUsageRecord = AnalysisAiUsageInput & {
+  id: number;
+  analysisId: string;
+  createdAt: string;
+};
+
+export type AnalysisAiUsageSummary = {
+  calls: number;
+  successes: number;
+  failures: number;
+  cacheHits: number;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  unknownTokenCalls: number;
+  latencyMs: number;
+  estimatedCostUsd: number | null;
+  costStatus: AnalysisAiUsageInput["costStatus"];
+};
+
+export type AnalysisAiUsagePeriodGroup = {
+  provider: string;
+  model: string;
+  status: "success" | "failure";
+  fromCache: boolean;
+  costStatus: AnalysisAiUsageInput["costStatus"];
+  calls: number;
+  analyses: number;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  unknownTokenCalls: number;
+  latencyMs: number;
+  estimatedCostUsd: number | null;
+};
+
+export type AnalysisAiUsagePeriodSummary = {
+  analyses: number;
+  groups: AnalysisAiUsagePeriodGroup[];
+};
+
 export type ReviewHistoryState = {
   canUndo: boolean;
   canRedo: boolean;
@@ -810,6 +861,10 @@ export type AnalysisListPage = {
 export interface AnalysisRepository {
   listRuntimeSettings(): Promise<RuntimeSettingRecord[]>;
   saveRuntimeSettings(settings: RuntimeSettingRecord[], resetKeys?: string[]): Promise<void>;
+  recordAnalysisAiUsage(analysisId: string, usage: AnalysisAiUsageInput): Promise<void>;
+  listAnalysisAiUsage(analysisId: string): Promise<AnalysisAiUsageRecord[]>;
+  listAnalysisAiUsageBetween(from: string, to: string): Promise<AnalysisAiUsageRecord[]>;
+  summarizeAnalysisAiUsageBetween(from: string, to: string): Promise<AnalysisAiUsagePeriodSummary>;
   getCurrentCatalog(): Promise<Catalog>;
   getCatalogForAnalysis(id: string): Promise<Catalog>;
   getSymbolLibrary(includeInactive?: boolean): Promise<SymbolLibraryRecord[]>;

@@ -5,6 +5,7 @@ import { GoogleGenAI, ThinkingLevel, type Part } from "@google/genai";
 import { BBox, CandidateAlternative, CatalogItem, Confidence, Evidence, LayoutPageType, PageRegion, PageRegionKind, PipelinePage, VisualDescriptionProfile, VisionTile } from "../../domain/types";
 import type { CandidateDetectionMethod } from "../../domain/types";
 import type { LoggerLike } from "../../infrastructure/logger";
+import { recordAiProviderCall } from "../../infrastructure/ai-usage";
 import { parseVisualProfile } from "../../domain/visual-description";
 
 export type VisionCandidate = {
@@ -391,6 +392,15 @@ function unclassifiedCandidate(pageNumber: number, tile: VisionTile, provider: "
 type LoadedReference = { page?: number; itemIds: string[]; image: string; mediaType: string; label?: string };
 type LoadedProjectLegend = { itemId: string; image: string };
 
+function geminiTokenTotal(metadata: unknown, fields: string[]): number | null {
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return null;
+  const usage = metadata as Record<string, unknown>;
+  const returnedValues = fields.filter((field) => usage[field] !== undefined && usage[field] !== null).map((field) => usage[field]);
+  if (!returnedValues.length || returnedValues.some((value) => typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)) return null;
+  const total = (returnedValues as number[]).reduce((sum, value) => sum + value, 0);
+  return Number.isSafeInteger(total) ? total : null;
+}
+
 export class VisionModelProvider {
   private geminiClient?: GoogleGenAI;
 
@@ -415,14 +425,31 @@ export class VisionModelProvider {
   }
 
   private async requestCompletion(requestJson: string, signal: AbortSignal): Promise<Response> {
+    const startedAt = Date.now();
     if (this.provider === "muse") {
       if (!this.settings.baseUrl) throw new Error("MUSE_BASE_URL não configurada");
-      return fetch(`${this.settings.baseUrl.replace(/\/$/, "")}/chat/completions`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${this.settings.apiKey}`, "Content-Type": "application/json" },
-        body: requestJson,
-        signal
-      });
+      try {
+        const response = await fetch(`${this.settings.baseUrl.replace(/\/$/, "")}/chat/completions`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${this.settings.apiKey}`, "Content-Type": "application/json" },
+          body: requestJson,
+          signal
+        });
+        const payload = typeof response.clone === "function"
+          ? await response.clone().json().catch(() => undefined) as Record<string, unknown> | undefined
+          : undefined;
+        const usage = payload?.usage && typeof payload.usage === "object" ? payload.usage as Record<string, unknown> : {};
+        await recordAiProviderCall({
+          provider: "muse", model: this.settings.model,
+          inputTokens: usage.prompt_tokens ?? usage.input_tokens,
+          outputTokens: usage.completion_tokens ?? usage.output_tokens,
+          latencyMs: Date.now() - startedAt, success: response.ok
+        });
+        return response;
+      } catch (error) {
+        await recordAiProviderCall({ provider: "muse", model: this.settings.model, latencyMs: Date.now() - startedAt, success: false });
+        throw error;
+      }
     }
     if (!this.settings.apiKey) throw new Error("GEMINI_API_KEY não configurada");
     if (Buffer.byteLength(requestJson, "utf8") > 19_000_000) {
@@ -462,7 +489,18 @@ export class VisionModelProvider {
           abortSignal: signal
         }
       });
-      return new Response(JSON.stringify({ choices: [{ message: { content: generated.text || "" } }] }), {
+      const usage = generated.usageMetadata;
+      const inputTokens = geminiTokenTotal(usage, ["promptTokenCount", "toolUsePromptTokenCount"]);
+      const outputTokens = geminiTokenTotal(usage, ["candidatesTokenCount", "thoughtsTokenCount"]);
+      await recordAiProviderCall({
+        provider: "gemini", model: this.settings.model,
+        inputTokens, outputTokens,
+        latencyMs: Date.now() - startedAt, success: true
+      });
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: generated.text || "" } }],
+        usage: { prompt_tokens: inputTokens, completion_tokens: outputTokens }
+      }), {
         status: 200,
         headers: { "Content-Type": "application/json" }
       });
@@ -471,6 +509,7 @@ export class VisionModelProvider {
       const parsedStatus = typeof statusValue === "number" ? statusValue
         : typeof statusValue === "string" && /^\d{3}$/.test(statusValue) ? Number(statusValue) : undefined;
       const status = parsedStatus !== undefined && parsedStatus >= 400 && parsedStatus <= 599 ? parsedStatus : undefined;
+      await recordAiProviderCall({ provider: "gemini", model: this.settings.model, latencyMs: Date.now() - startedAt, success: false });
       if (!status) throw error;
       const retryAfterValue = error && typeof error === "object" ? (error as Record<string, unknown>).retryAfter : undefined;
       const retryAfter = typeof retryAfterValue === "string" || typeof retryAfterValue === "number" ? String(retryAfterValue) : undefined;
@@ -531,6 +570,7 @@ export class VisionModelProvider {
         if (cached.version === MUSE_PAGE_LAYOUT_CACHE_VERSION && cached.model === this.settings.model) {
           const layout = parsePageLayout(cached.layout);
           if (isReliablePageLayout(layout)) {
+            await recordAiProviderCall({ provider: this.provider, model: this.settings.model, inputTokens: 0, outputTokens: 0, latencyMs: 0, success: true, fromCache: true });
             logger?.info("muse_page_layout_cache_hit", { page: page.pageNumber, regions: layout.regions.length });
             return layout;
           }
@@ -648,6 +688,7 @@ export class VisionModelProvider {
             const cached = JSON.parse(await readFile(cachePath, "utf8")) as Record<string, unknown>;
             if (cached.version === 1 && cached.model === this.settings.model && Array.isArray(cached.descriptions)) {
               rawDescriptions = cached.descriptions;
+              await recordAiProviderCall({ provider: this.provider, model: this.settings.model, inputTokens: 0, outputTokens: 0, latencyMs: 0, success: true, fromCache: true });
               logger?.info("muse_visual_description_cache_hit", { page: page.pageNumber, batch: batchNumber, candidates: batch.length });
             }
           } catch { /* missing or invalid cache means a normal request */ }
@@ -1117,6 +1158,7 @@ export class VisionModelProvider {
       try {
         const cached = JSON.parse(await readFile(cachePath, "utf8")) as Record<string, unknown>;
         if (cached.version === 1 && cached.model === this.settings.model && Array.isArray(cached.findings)) {
+          await recordAiProviderCall({ provider: this.provider, model: this.settings.model, inputTokens: 0, outputTokens: 0, latencyMs: 0, success: true, fromCache: true });
           const cachedResults = responseFindings(cached.findings)
             .map((candidate) => validCandidate(candidate, page.pageNumber, scopedIds.size > 0 ? scopedIds : activeIds, tilesById, fallbackTile, this.provider))
             .filter((candidate): candidate is VisionCandidate => Boolean(candidate));

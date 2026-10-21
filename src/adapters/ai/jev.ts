@@ -5,6 +5,7 @@ import path from "node:path";
 import { BBox, CandidateAlternative, CatalogItem, Confidence, HumanReviewedOccurrenceExample, HumanReviewedRejectionExample, LegendRow, LegendRowDecision, PipelinePage, VisionTile } from "../../domain/types";
 import { buildJevCandidateState, buildJevLegendState, eligibleItemsForCandidate, JevCandidateState, JevRetryContext } from "./jev-context";
 import type { LoggerLike } from "../../infrastructure/logger";
+import { recordAiProviderCall } from "../../infrastructure/ai-usage";
 import type { VisionCandidate } from "./muse";
 import sharp from "sharp";
 
@@ -1188,9 +1189,11 @@ export class JevSystemOneProvider {
   private async request(prepared: Pick<PreparedJevRequest, "requestBody" | "imageParts">): Promise<JevResponse> {
     let lastError: Error | undefined;
     for (let attempt = 0; attempt <= MAX_TRANSPORT_RETRIES; attempt += 1) {
+      const startedAt = Date.now();
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), this.settings.timeoutMs);
       let response: Response;
+      let requestStarted = false;
       try {
         const headers: Record<string, string> = { Authorization: `Bearer ${this.settings.apiKey}` };
         let body: BodyInit;
@@ -1208,6 +1211,7 @@ export class JevSystemOneProvider {
           headers["Content-Type"] = "application/json";
           body = JSON.stringify(prepared.requestBody);
         }
+        requestStarted = true;
         response = await fetch(this.settings.endpoint, {
           method: "POST",
           headers,
@@ -1216,6 +1220,7 @@ export class JevSystemOneProvider {
         });
       } catch (error) {
         clearTimeout(timer);
+        if (requestStarted) await recordAiProviderCall({ provider: "jev", model: this.settings.model, latencyMs: Date.now() - startedAt, success: false });
         const message = error instanceof Error && error.name === "AbortError"
           ? "Jev excedeu o tempo limite configurado"
           : "Jev não pôde ser alcançado";
@@ -1230,7 +1235,20 @@ export class JevSystemOneProvider {
       let payload: JevResponse & { error?: unknown };
       try { payload = await response.json() as typeof payload; }
       catch { payload = {}; }
-      if (response.ok && payload && payload.answers && typeof payload.answers === "object") return payload;
+      const responseModel = typeof payload.model === "string" ? payload.model : this.settings.model;
+      if (response.ok && payload && payload.answers && typeof payload.answers === "object") {
+        await recordAiProviderCall({
+          provider: "jev", model: responseModel,
+          inputTokens: payload.usage?.input_tokens, outputTokens: payload.usage?.output_tokens,
+          latencyMs: Date.now() - startedAt, success: true
+        });
+        return payload;
+      }
+      await recordAiProviderCall({
+        provider: "jev", model: responseModel,
+        inputTokens: payload.usage?.input_tokens, outputTokens: payload.usage?.output_tokens,
+        latencyMs: Date.now() - startedAt, success: false
+      });
       const retryable = response.status === 408 || response.status === 409 || response.status === 425 || response.status === 429 || response.status >= 500;
       const detail = providerErrorDetail(payload);
       lastError = new JevRequestError(`TypeSafe API respondeu HTTP ${response.status}${detail ? `: ${detail}` : ""}`, response.status, providerErrorCode(payload));
