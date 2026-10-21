@@ -253,6 +253,21 @@ describe("pipeline com a trilha vetorial guiada pela legenda", () => {
     await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
   });
 
+  it("falha a análise com mensagem clara quando Jev está ligado sem chave", async () => {
+    const context = await harness({ candidates: inspectionJson([]) });
+    roots.push(context.root);
+
+    await runAnalysis(context.id, context.repository, context.storage, catalog, testConfig(context, {
+      jev: { ...testConfig(context).jev!, apiKey: undefined }
+    }), silentLogger());
+
+    const analysis = await context.repository.getAnalysis(context.id);
+    expect(analysis?.status).toBe("failed");
+    expect(analysis?.errorCode).toBe("AI_PROVIDER_CONFIGURATION_INVALID");
+    expect(analysis?.errorMessage).toContain("TYPESAFE_API_KEY não configurada");
+    await expect(context.workerCalls()).rejects.toThrow("ENOENT");
+  });
+
   it("classifica cada linha uma vez por página vetorial, sem provedor visual, e só o resto segue por candidato", async () => {
     const context = await harness({ candidates: noLayoutFixture() });
     roots.push(context.root);

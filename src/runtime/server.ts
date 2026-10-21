@@ -1,6 +1,6 @@
 import { Pool } from "pg";
 import { loadCatalog } from "../infrastructure/catalog";
-import { config } from "../config/index";
+import { assertProductionRequirements, config, runtimeEnvironment } from "../config/index";
 import { MemoryRepository } from "../infrastructure/persistence/memory-repository";
 import { PostgresRepository } from "../infrastructure/persistence/postgres-repository";
 import { ensurePostgresDatabase } from "../infrastructure/persistence/postgres-database";
@@ -21,8 +21,9 @@ const emailDeliveryConfigured = (emailAuth: typeof config.emailAuth): boolean =>
   Boolean(emailAuth && createEmailCodeSender(emailAuth).isConfigured());
 
 async function main(): Promise<void> {
+  assertProductionRequirements("server", config);
   assertRuntimeIdentityRequirements({
-    nodeEnvironment: process.env.NODE_ENV,
+    nodeEnvironment: runtimeEnvironment.nodeEnvironment,
     databaseConfigured: Boolean(config.databaseUrl),
     bootstrapAdminConfigured: Boolean(config.adminPassword),
     bootstrapAdminPasswordLength: config.adminPassword?.length,
@@ -73,11 +74,14 @@ async function main(): Promise<void> {
     logger.warn("database_disabled", "Usando memória local; os resultados serão perdidos ao reiniciar o servidor");
   }
 
-  const getRuntimeConfig = () => loadRuntimeConfig(config, repo, config.settingsEncryptionKey);
+  const getRuntimeConfig = async () => {
+    return loadRuntimeConfig(config, repo, config.settingsEncryptionKey);
+  };
   await retryPendingAnalysisStorageCleanup({ repo, storage, logger });
   const activeRuntimeConfig = await getRuntimeConfig();
+  assertProductionRequirements("server", config, { effectiveConfig: activeRuntimeConfig });
   assertRuntimeIdentityRequirements({
-    nodeEnvironment: process.env.NODE_ENV,
+    nodeEnvironment: runtimeEnvironment.nodeEnvironment,
     databaseConfigured: Boolean(config.databaseUrl),
     bootstrapAdminConfigured: Boolean(config.adminPassword),
     bootstrapAdminPasswordLength: config.adminPassword?.length,

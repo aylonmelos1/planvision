@@ -139,9 +139,15 @@ describe("Jev com uma segunda avaliação limitada", () => {
       expect(legendDimensions.width).toBeGreaterThanOrEqual(256);
 
       expect(runtimeSettingDefinitions.find((setting) => setting.key === "JEV_IMAGES_ENABLED")).toMatchObject({ group: "jev", kind: "boolean" });
+      expect(runtimeSettingDefinitions.find((setting) => setting.key === "JEV_MODEL")).toMatchObject({
+        options: ["jev-latest"], allowCustom: true
+      });
+      expect(runtimeSettingDefinitions.find((setting) => setting.key === "JEV_MODEL")?.description).toContain("alias móvel");
       expect(validateRuntimeSettingValue("JEV_IMAGES_ENABLED", true)).toBe(true);
       expect(() => validateRuntimeSettingValue("JEV_IMAGES_ENABLED", "true")).toThrow();
       expect(jevConfigurationError({ ...settings, imagesEnabled: true, model: "jev-1.12.0" })).toContain("Jev 1.13 ou posterior");
+      expect(jevConfigurationError({ ...settings, endpoint: "http://localhost:4020/v2/process" })).toBeUndefined();
+      expect(jevConfigurationError({ ...settings, endpoint: "http://localhost:4020/v2/process" }, true)).toContain("HTTPS em produção");
     } finally {
       globalThis.fetch = originalFetch;
       await rm(directory, { recursive: true, force: true });

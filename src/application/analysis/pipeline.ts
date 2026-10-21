@@ -3,7 +3,7 @@ import { promisify } from "node:util";
 import path from "node:path";
 import { mkdir } from "node:fs/promises";
 import { AnalysisProvenance, AnalysisRepository, BBox, CandidateAlternative, Catalog, CatalogItem, Confidence, Evidence, Finding, HumanReviewedOccurrenceExample, LegendRow, LegendRowDecision, PageRegionKind, PipelineOutput, PipelinePage, ProgressUpdate, VisionTile } from "../../domain/types";
-import { AppConfig } from "../../config/index";
+import { AppConfig, runtimeEnvironment } from "../../config/index";
 import { Storage } from "../../infrastructure/storage";
 import { buildCsv, buildMarkdown } from "../reports";
 import { hasReliablePlanRegion, isReliablePageLayout, MuseSparkProvider, museConfigurationError, ReferenceImage, VisionCandidate } from "../../adapters/ai/muse";
@@ -1560,10 +1560,19 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
     };
     const inputPath = path.join(storage.jobDir(id), "original.pdf");
     const jevRequested = Boolean(config.jev?.enabled);
-    const jevIssue = jevRequested && config.jev ? jevConfigurationError(config.jev) : undefined;
+    const jevIssue = jevRequested && config.jev ? jevConfigurationError(config.jev, runtimeEnvironment.nodeEnvironment === "production") : undefined;
     const usingJev = jevRequested && !jevIssue && Boolean(config.jev);
     const museIssue = config.muse.enabled ? museConfigurationError(config.muse) : undefined;
     const geminiIssue = config.visionProvider === "gemini" ? geminiConfigurationError(config.gemini) : undefined;
+    if (jevIssue) {
+      throw new PlanvisionError("AI_PROVIDER_CONFIGURATION_INVALID", `A análise não pode iniciar: ${jevIssue}. Configure o Jev no ambiente ou nas configurações salvas.`, 503);
+    }
+    if (config.visionProvider === "muse" && config.muse.enabled && museIssue) {
+      throw new PlanvisionError("AI_PROVIDER_CONFIGURATION_INVALID", `A análise não pode iniciar: ${museIssue}. Configure o Muse no ambiente ou nas configurações salvas.`, 503);
+    }
+    if (config.visionProvider === "gemini" && geminiIssue) {
+      throw new PlanvisionError("AI_PROVIDER_CONFIGURATION_INVALID", `A análise não pode iniciar: ${geminiIssue}. Configure o Gemini no ambiente ou nas configurações salvas.`, 503);
+    }
     const museAvailable = config.visionProvider === "muse" && config.muse.enabled && !museIssue;
     const geminiAvailable = config.visionProvider === "gemini" && !geminiIssue;
     const usingMuse = !usingJev && museAvailable;

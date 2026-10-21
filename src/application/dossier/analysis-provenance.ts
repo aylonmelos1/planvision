@@ -1,5 +1,5 @@
 import { Catalog, AnalysisProvenance } from "../../domain/types";
-import { AppConfig } from "../../config/index";
+import { AppConfig, runtimeEnvironment } from "../../config/index";
 
 export type AnalysisProviderSelection = {
   usingJev: boolean;
@@ -29,8 +29,8 @@ export function buildAnalysisProvenance(
     schemaVersion: "planvision.analysis-provenance.v1",
     capturedAt,
     application: {
-      version: process.env.PLANVISION_VERSION?.trim() || "0.1.0",
-      ...(process.env.PLANVISION_BUILD_ID?.trim() ? { buildId: process.env.PLANVISION_BUILD_ID.trim() } : {})
+      version: runtimeEnvironment.applicationVersion,
+      ...(runtimeEnvironment.buildId ? { buildId: runtimeEnvironment.buildId } : {})
     },
     catalog: {
       version: catalog.version,

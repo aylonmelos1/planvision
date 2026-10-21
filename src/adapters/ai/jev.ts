@@ -110,7 +110,7 @@ async function prepareJevImage(sourcePath: string, directory: string, name: stri
   }
 }
 
-export function jevConfigurationError(settings: JevConfig): string | undefined {
+export function jevConfigurationError(settings: JevConfig, requireSecureEndpoint = false): string | undefined {
   if (!settings.apiKey) return "TYPESAFE_API_KEY não configurada";
   if (!settings.model.trim()) return "JEV_MODEL não configurado";
   const pinnedVersion = settings.model.trim().match(/^jev-(\d+)\.(\d+)\.(\d+)$/);
@@ -126,7 +126,8 @@ export function jevConfigurationError(settings: JevConfig): string | undefined {
   }
   try {
     const endpoint = new URL(settings.endpoint);
-    if (endpoint.protocol !== "https:") return "JEV_ENDPOINT precisa usar HTTPS";
+    if (endpoint.protocol !== "https:" && endpoint.protocol !== "http:") return "JEV_ENDPOINT precisa usar HTTP ou HTTPS";
+    if (requireSecureEndpoint && endpoint.protocol !== "https:") return "JEV_ENDPOINT precisa usar HTTPS em produção";
   } catch {
     return "JEV_ENDPOINT não é uma URL válida";
   }

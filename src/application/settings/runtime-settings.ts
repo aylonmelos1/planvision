@@ -1,6 +1,6 @@
 import { PlanvisionError } from "../../domain/errors";
 import { AnalysisRepository, RuntimeSettingRecord } from "../../domain/types";
-import { AppConfig } from "../../config/index";
+import { AppConfig, environmentSettingConfigured, runtimeEnvironment } from "../../config/index";
 import { decryptSettingSecret } from "../../infrastructure/settings-crypto";
 
 export type RuntimeSettingKind = "boolean" | "text" | "secret" | "select" | "integer" | "range";
@@ -20,8 +20,8 @@ export const runtimeSettingDefinitions: RuntimeSettingDefinition[] = [
   { key: "JEV_ENABLED", envName: "JEV_ENABLED", group: "jev", label: "Usar Jev nas análises", description: "Ativa o Jev como classificador principal.", kind: "boolean" },
   { key: "JEV_IMAGES_ENABLED", envName: "JEV_IMAGES_ENABLED", group: "jev", label: "Enviar imagens dos candidatos ao Jev", description: "Inclui recortes, detalhes ampliados e referências visuais da legenda da prancha. Recurso experimental; requer Jev 1.13 ou posterior e começa desativado.", kind: "boolean" },
   { key: "TYPESAFE_API_KEY", envName: "TYPESAFE_API_KEY", group: "jev", label: "Chave da API Jev", description: "Criptografada no banco; nunca volta visível pela API.", kind: "secret" },
-  { key: "JEV_MODEL", envName: "JEV_MODEL", group: "jev", label: "Modelo Jev", description: "Identificador do modelo usado nas decisões.", kind: "select", options: ["jev-latest"], allowCustom: true },
-  { key: "JEV_ENDPOINT", envName: "JEV_ENDPOINT", group: "jev", label: "Endpoint Jev", description: "Endpoint HTTPS do serviço Jev.", kind: "text" },
+  { key: "JEV_MODEL", envName: "JEV_MODEL", group: "jev", label: "Modelo Jev", description: "Identificador do modelo usado nas decisões. jev-latest é um alias móvel que acompanha a versão mais recente do Jev e pode mudar ao longo do tempo.", kind: "select", options: ["jev-latest"], allowCustom: true },
+  { key: "JEV_ENDPOINT", envName: "JEV_ENDPOINT", group: "jev", label: "Endpoint Jev", description: "URL do serviço Jev; em produção precisa usar HTTPS.", kind: "text" },
   { key: "JEV_BATCH_SIZE", envName: "JEV_BATCH_SIZE", group: "jev", label: "Candidatos por lote", description: "Quantidade máxima enviada por lote.", kind: "integer", min: 1, max: 64, step: 1 },
   { key: "JEV_USE_REVIEWED_EXAMPLES", envName: "JEV_USE_REVIEWED_EXAMPLES", group: "jev", label: "Usar exemplos revisados por pessoas", description: "Inclui exemplos textuais confirmados em análises anteriores.", kind: "boolean" },
   { key: "JEV_AUTO_ACCEPT_MIN_CONFIDENCE", envName: "JEV_AUTO_ACCEPT_MIN_CONFIDENCE", group: "jev", label: "Confiança mínima para aprovação automática", description: "Limiar da confiança da decisão, de 0 a 1.", kind: "range", min: 0, max: 1, step: 0.01 },
@@ -60,7 +60,7 @@ function defFor(key: string): RuntimeSettingDefinition {
   return definition;
 }
 
-export function validateRuntimeSettingValue(key: string, value: unknown): string | number | boolean {
+export function validateRuntimeSettingValue(key: string, value: unknown, nodeEnvironment = runtimeEnvironment.nodeEnvironment): string | number | boolean {
   const definition = defFor(key);
   if (definition.kind === "boolean") {
     if (typeof value !== "boolean") throw new PlanvisionError("INVALID_RUNTIME_SETTING", `${definition.label}: escolha ativado ou desativado`, 400);
@@ -82,9 +82,13 @@ export function validateRuntimeSettingValue(key: string, value: unknown): string
   if (key === "JEV_ENDPOINT" || key === "MUSE_BASE_URL" || key === "AUTH_EMAIL_API_URL") {
     let url: URL;
     try { url = new URL(text); } catch { throw new PlanvisionError("INVALID_RUNTIME_SETTING", `${definition.label}: URL inválida`, 400); }
-    if (key === "JEV_ENDPOINT" && url.protocol !== "https:") throw new PlanvisionError("INVALID_RUNTIME_SETTING", "O endpoint Jev precisa usar HTTPS", 400);
-    if (key === "MUSE_BASE_URL" && url.protocol !== "https:" && url.protocol !== "http:") throw new PlanvisionError("INVALID_RUNTIME_SETTING", "A URL do Muse precisa usar HTTP ou HTTPS", 400);
-    if (key === "AUTH_EMAIL_API_URL" && url.protocol !== "https:") throw new PlanvisionError("INVALID_RUNTIME_SETTING", "O endpoint de envio de e-mail precisa usar HTTPS", 400);
+    if (url.protocol !== "https:" && url.protocol !== "http:") throw new PlanvisionError("INVALID_RUNTIME_SETTING", `${definition.label}: use uma URL HTTP ou HTTPS`, 400);
+    if (nodeEnvironment === "production" && key === "JEV_ENDPOINT" && url.protocol !== "https:") {
+      throw new PlanvisionError("INVALID_RUNTIME_SETTING", "O endpoint Jev precisa usar HTTPS em produção", 400);
+    }
+    if (nodeEnvironment === "production" && key === "AUTH_EMAIL_API_URL" && url.protocol !== "https:") {
+      throw new PlanvisionError("INVALID_RUNTIME_SETTING", "O endpoint de envio de e-mail precisa usar HTTPS em produção", 400);
+    }
   }
   return text;
 }
@@ -209,7 +213,7 @@ export function runtimeSettingsView(config: AppConfig, records: RuntimeSettingRe
   const stored = new Map(records.map((item) => [item.key, item]));
   return runtimeSettingDefinitions.map((definition) => {
     const record = stored.get(definition.key);
-    const source = record ? record.secretCleared ? "database-cleared" : "database" : process.env[definition.envName] !== undefined ? "environment" : "default";
+    const source = record ? record.secretCleared ? "database-cleared" : "database" : environmentSettingConfigured(definition.envName) ? "environment" : "default";
     if (definition.kind === "secret") return { ...definition, source, secretConfigured: record ? Boolean(record.encryptedSecret) : Boolean(configValue(config, definition.key)) };
     return { ...definition, source, value: record ? record.value as RuntimeSettingView["value"] : configValue(config, definition.key) as RuntimeSettingView["value"] };
   });

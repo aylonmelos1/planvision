@@ -1,6 +1,6 @@
 import { Pool } from "pg";
 import { serveStdio, StdioServerHandle } from "@modelcontextprotocol/server/stdio";
-import { config } from "../config/index";
+import { assertProductionRequirements, config } from "../config/index";
 import { Catalog } from "../domain/types";
 import { loadCatalog } from "../infrastructure/catalog";
 import { MemoryRepository } from "../infrastructure/persistence/memory-repository";
@@ -41,7 +41,9 @@ async function loadContext(): Promise<McpRuntimeContext> {
 }
 
 export async function startMcpServer(): Promise<StdioServerHandle> {
+  assertProductionRequirements("mcp", config);
   const context = await loadContext();
+  assertProductionRequirements("mcp", config, { effectiveConfig: context.runtimeConfig });
   const handle = serveStdio(() => {
     return createPlanvisionMcpServer({
       catalog: context.catalog,

@@ -2,7 +2,7 @@ import { createInterface } from "node:readline";
 import { StringDecoder } from "node:string_decoder";
 import { Pool } from "pg";
 import { AccessControlService } from "../application/access-control";
-import { config } from "../config/index";
+import { assertProductionRequirements, config } from "../config/index";
 import { PostgresAccessControlRepository } from "../infrastructure/persistence/postgres-access-control";
 
 function promptUsername(): Promise<string> {
@@ -69,6 +69,7 @@ function promptHidden(label: string): Promise<string> {
 }
 
 async function main(): Promise<void> {
+  assertProductionRequirements("recover-superadmin", config);
   if (!process.argv.includes("--confirm-superadmin-recovery")) {
     throw new Error("Confirme a operação usando: npm run admin:recover -- --confirm-superadmin-recovery");
   }

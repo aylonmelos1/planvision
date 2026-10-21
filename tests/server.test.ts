@@ -10,8 +10,44 @@ import { catalog, output } from "./fixtures";
 import { AccessControlService } from "../src/application/access-control";
 import { EmailAuthenticationService } from "../src/application/email-authentication";
 import { AccessControlRepository, Principal } from "../src/domain/access-control";
+import { config } from "../src/config";
 
 describe("API HTTP", () => {
+  it("mantém as configurações acessíveis quando um provedor está ligado sem chave", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "planvision-settings-without-ai-key-"));
+    const storage = new Storage(root); await storage.init();
+    const principal: Principal = {
+      id: randomUUID(), username: "admin", displayName: "Admin", active: true, superadmin: true,
+      createdAt: new Date().toISOString(),
+      permissions: [{ permission: "admin.settings", canDelegate: false, grantedAt: new Date().toISOString() }]
+    };
+    const accessControl = {
+      resolveSession: vi.fn(async () => ({ principal, expiresAt: new Date(Date.now() + 60_000).toISOString() }))
+    } as unknown as AccessControlService;
+    const runtimeConfig = {
+      ...config,
+      jev: { ...config.jev!, enabled: true, apiKey: undefined }
+    };
+    const app = createApp({
+      repo: new MemoryRepository(catalog), storage, catalog, accessControl,
+      getRuntimeConfig: async () => runtimeConfig, databaseSettingsEnabled: true,
+      enqueue: async () => undefined,
+      logger: { info: () => undefined, warn: () => undefined, error: () => undefined }
+    });
+    const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => { const instance = app.listen(0, () => resolve(instance)); });
+    const address = server.address(); if (!address || typeof address === "string") throw new Error("server address unavailable");
+    try {
+      const response = await fetch(`http://127.0.0.1:${address.port}/api/v1/admin/settings`, {
+        headers: { cookie: "planvision_session=settings-test-session" }
+      });
+      expect(response.status).toBe(200);
+      const body = await response.json() as { settings: Array<{ key: string; secretConfigured?: boolean }> };
+      expect(body.settings.find((setting) => setting.key === "TYPESAFE_API_KEY")).toMatchObject({ secretConfigured: false });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
   it("não anuncia uma sessão ativa sem AccessControl e evita o ciclo de next no login", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "planvision-auth-unconfigured-"));
     const storage = new Storage(root); await storage.init();
