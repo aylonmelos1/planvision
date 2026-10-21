@@ -56,7 +56,7 @@ O lint usa ESLint flat config e `typescript-eslint` recomendado. As ocorrências
 
 O primeiro deploy após esta mudança, partindo do app PM2 antigo `PlanVision`, identifica a release ativa pelo marcador anterior ou pelo diretório do processo e guarda uma configuração de fallback. Como o processo antigo e `planvision-web` usam a mesma porta, o deploy encerra o app legado antes de iniciar `planvision-web` e `planvision-worker`. A web fica indisponível durante essa troca; se uma análise estiver em andamento, a drenagem pode manter a janela sem web por até cerca de 31 minutos. Faça esse primeiro deploy em horário sem uso.
 
-Nos deploys seguintes, durante a drenagem, a web da nova release pode estar ativa enquanto o worker antigo ainda termina a análise em andamento. Assim, pode haver temporariamente uma web nova atendida por um worker da versão anterior; o worker novo só assume após a saída do processo antigo.
+Nos deploys seguintes, o PM2 não troca de release com `startOrReload`: ele recarrega pelo nome e mantém o diretório (`cwd`/script) da primeira release, de modo que a release nova não rodaria. Por isso, quando o diretório da release muda, o deploy executa `pm2 delete` e depois `pm2 start ... --only <app>` para cada app (lógica em `deploy/pm2-switch.sh`). O worker é recriado primeiro: o `delete` aguarda o encerramento gracioso (`kill_timeout` de até 31 minutos, drenando a análise em andamento) enquanto a web antiga segue atendendo. Só então a web é recriada, após confirmar que a porta está livre, com indisponibilidade de segundos. Se o app já roda no diretório da release (reexecução), é apenas recarregado.
 
 Se o início ou smoke test da nova release falhar, o deploy remove `planvision-web` e `planvision-worker` e recarrega a configuração anterior. Quando a release anterior também era de processo único, o fallback mantém `RUN_EMBEDDED_WORKER=true` e valida o app `PlanVision` online junto com as rotas HTTP. Para releases já separadas, o rollback restaura e verifica os dois processos.
 
@@ -64,7 +64,8 @@ Em rollback manual para uma release separada:
 
 ```bash
 cd ~/planvision
-pm2 startOrReload "releases/<release-id-anterior>/ecosystem.config.cjs" --env production --update-env
+pm2 delete planvision-worker planvision-web
+PLANVISION_BUILD_ID=<release-id-anterior> pm2 start "releases/<release-id-anterior>/ecosystem.config.cjs" --env production --update-env
 pm2 save
 ```
 

@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=deploy/pm2-switch.sh
+source "$script_dir/pm2-switch.sh"
+
 release_sha="${1:?Informe o SHA da release}"
 release_id="${2:?Informe o identificador da release}"
 
@@ -307,10 +311,13 @@ rollback() {
   "$pm2_binary" delete PlanVision >/dev/null 2>&1 || true
   managed_pids=""
   ensure_port_free || printf 'A porta %s não ficou livre; a restauração pode falhar.\n' "$port" >&2
+  # shellcheck disable=SC2030
+  local rollback_apps=(planvision-worker planvision-web)
+  [[ "$rollback_worker_name" == PlanVision ]] && rollback_apps=(PlanVision)
   if [[ -n "$previous_config" && -n "$rollback_worker_name" ]] \
-      && env PATH="$(dirname "$node_binary"):$PATH" PLANVISION_NODE_BINARY="$node_binary" \
-      PLANVISION_BUILD_ID="${previous_release:-}" PLANVISION_PYTHON_BINARY="$rollback_python_binary" \
-      "$pm2_binary" startOrReload "$previous_config" --env production --update-env \
+      && ( export PLANVISION_NODE_BINARY="$node_binary" PLANVISION_BUILD_ID="${previous_release:-}" \
+        PLANVISION_PYTHON_BINARY="$rollback_python_binary"; \
+        pm2_switch_release "$previous_config" "$previous_code_dir" "${rollback_apps[@]}" ) \
       && wait_for_readiness \
       && PM2_BINARY="$pm2_binary" PM2_WORKER_NAME="$rollback_worker_name" \
         "$release_dir/deploy/smoke-test.sh" "http://127.0.0.1:$port"; then
@@ -354,10 +361,14 @@ if ! ensure_port_free; then
   exit 1
 fi
 
-printf 'Iniciando ou recarregando planvision-web e planvision-worker pelo ecosystem.config.cjs.\n'
-if ! env PATH="$(dirname "$node_binary"):$PATH" PLANVISION_NODE_BINARY="$node_binary" \
-    PLANVISION_PYTHON_BINARY="$PLANVISION_PYTHON_BINARY" \
-    "$pm2_binary" startOrReload "$release_dir/ecosystem.config.cjs" --env production --update-env; then
+# Depois do delete do web, a porta precisa estar livre antes do start; o app apagado não é mais gerenciado.
+pm2_switch_before_web_start() {
+  managed_pids=""
+  ensure_port_free
+}
+
+printf 'Trocando planvision-worker e planvision-web para a release %s (recriação quando o diretório muda).\n' "$release_id"
+if ! pm2_switch_release "$release_dir/ecosystem.config.cjs" "$release_dir" planvision-worker planvision-web; then
   rollback
   exit 1
 fi
