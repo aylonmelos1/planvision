@@ -4,6 +4,8 @@ const homeDirectory = process.env.HOME || __dirname;
 const nodeBinary = process.env.PLANVISION_NODE_BINARY || process.execPath;
 const pythonBinary = process.env.PLANVISION_PYTHON_BINARY || path.join(__dirname, ".venv", "bin", "python");
 const logDirectory = path.join(homeDirectory, ".pm2", "logs");
+// Identidade da release em execução; o deploy exporta PLANVISION_BUILD_ID (id da release) antes do pm2.
+const buildIdentity = process.env.PLANVISION_BUILD_ID ? { PLANVISION_BUILD_ID: process.env.PLANVISION_BUILD_ID } : {};
 
 module.exports = {
   apps: [
@@ -23,6 +25,7 @@ module.exports = {
       error_file: path.join(logDirectory, "planvision-web-error.log"),
       env_production: {
         NODE_ENV: "production",
+        ...buildIdentity,
         RUN_EMBEDDED_WORKER: "false",
         PYTHON_BINARY: pythonBinary
       }
@@ -43,6 +46,7 @@ module.exports = {
       error_file: path.join(logDirectory, "planvision-worker-error.log"),
       env_production: {
         NODE_ENV: "production",
+        ...buildIdentity,
         PYTHON_BINARY: pythonBinary
       }
     }

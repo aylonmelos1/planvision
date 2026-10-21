@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-base_url="${1:?Uso: deploy/smoke-test.sh <base_url>}"
+base_url="${1:?Uso: deploy/smoke-test.sh <base_url> [build_id_esperado]}"
+expected_build_id="${2:-${EXPECTED_BUILD_ID:-}}"
 pm2_binary="${PM2_BINARY:-pm2}"
 worker_name="${PM2_WORKER_NAME:-planvision-worker}"
 
-node - "$base_url" <<'NODE'
+node - "$base_url" "$expected_build_id" <<'NODE'
 const fail = (message) => {
   console.error(message);
   process.exit(1);
@@ -20,9 +21,27 @@ if (!['http:', 'https:'].includes(base.protocol) || base.username || base.passwo
   fail('URL base do smoke test inválida.');
 }
 
+const expectedBuildId = process.argv[3] || '';
+
 const checks = [
   { path: '/healthz', label: '/healthz', valid: (response) => response.status === 200 },
-  { path: '/readyz', label: '/readyz', valid: (response) => response.status === 200 },
+  {
+    path: '/readyz', label: '/readyz', valid: async (response) => {
+      if (response.status !== 200) return false;
+      if (!expectedBuildId) return true;
+      let body;
+      try {
+        body = await response.json();
+      } catch {
+        fail('/readyz: resposta sem JSON válido; não foi possível confirmar o build em execução.');
+      }
+      const reported = body?.build?.buildId;
+      if (reported !== expectedBuildId) {
+        fail(`/readyz: o processo que respondeu reporta o build "${reported ?? 'ausente'}", esperado "${expectedBuildId}". Outro processo pode estar ocupando a porta.`);
+      }
+      return true;
+    }
+  },
   {
     path: '/login', label: '/login', valid: async (response) => {
       if (response.status !== 200 || !response.headers.get('content-type')?.includes('text/html')) return false;

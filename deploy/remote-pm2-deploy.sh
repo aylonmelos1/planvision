@@ -37,6 +37,8 @@ nvm use "$node_version" >/dev/null
 node_binary="$(command -v node)"
 npm_binary="$(command -v npm)"
 export PLANVISION_NODE_BINARY="$node_binary"
+# Identidade da release em execução: o ecosystem repassa isso aos dois apps e /readyz a devolve.
+export PLANVISION_BUILD_ID="$release_id"
 
 pm2_binary="$(find "$NVM_DIR/versions/node" -path '*/bin/pm2' -print 2>/dev/null | sort -V | tail -n 1)"
 [[ -n "$pm2_binary" ]] || { echo "PM2 não encontrado nas instalações Node do usuário" >&2; exit 2; }
@@ -109,6 +111,18 @@ legacy_process_present="$(printf '%s' "$pm2_state" | "$node_binary" -e '
   process.stdout.write(apps.some((entry) => entry.name === "PlanVision") ? "true" : "false");
 ')"
 
+# PIDs do app legado e dos apps atuais, lidos ANTES de qualquer delete (depois o PM2 perde a referência).
+read_pm2_pids() {
+  printf '%s' "$pm2_state" | "$node_binary" -e '
+    const names = process.argv.slice(1);
+    const apps = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    const pids = apps.filter((entry) => names.includes(entry.name)).map((entry) => entry.pid).filter((pid) => Number.isSafeInteger(pid) && pid > 0);
+    process.stdout.write(pids.join(" "));
+  ' "$@"
+}
+legacy_pids="$(read_pm2_pids PlanVision)"
+managed_pids="$(read_pm2_pids planvision-web planvision-worker)"
+
 previous_config=""
 previous_code_dir=""
 rollback_worker_name=""
@@ -178,6 +192,90 @@ wait_for_readiness() {
   return 1
 }
 
+pid_alive() {
+  kill -0 "$1" 2>/dev/null
+}
+
+wait_for_pid_exit() {
+  local pid="$1" timeout_seconds="$2" waited=0
+  while pid_alive "$pid" && ((waited < timeout_seconds)); do
+    sleep 1
+    waited=$((waited + 1))
+  done
+  ! pid_alive "$pid"
+}
+
+# SIGTERM, espera até 30s e só então SIGKILL. Só chamar para processos do PlanVision.
+terminate_pid() {
+  local pid="$1" reason="$2"
+  pid_alive "$pid" || return 0
+  printf 'Enviando SIGTERM ao processo %s (%s).\n' "$pid" "$reason" >&2
+  kill -TERM "$pid" 2>/dev/null || true
+  if wait_for_pid_exit "$pid" 30; then
+    return 0
+  fi
+  printf 'Processo %s não encerrou em 30s; enviando SIGKILL.\n' "$pid" >&2
+  kill -KILL "$pid" 2>/dev/null || true
+  wait_for_pid_exit "$pid" 10 || { printf 'Processo %s continua vivo após SIGKILL.\n' "$pid" >&2; return 1; }
+}
+
+# PIDs escutando em TCP na porta; "unknown" quando há listener mas não dá para identificar o dono.
+port_listener_pids() {
+  local listing pids
+  if command -v ss >/dev/null 2>&1; then
+    listing="$(ss -H -ltnp "sport = :$port" 2>/dev/null || true)"
+    [[ -n "$listing" ]] || return 0
+    pids="$(printf '%s' "$listing" | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u | tr '\n' ' ' || true)"
+    printf '%s' "${pids:-unknown}"
+  elif command -v lsof >/dev/null 2>&1; then
+    pids="$(lsof -t -nP -iTCP:"$port" -sTCP:LISTEN 2>/dev/null | sort -u | tr '\n' ' ' || true)"
+    printf '%s' "$pids"
+  elif (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+    printf 'unknown'
+  fi
+}
+
+pid_in_list() {
+  local needle="$1" item
+  for item in ${2:-}; do
+    [[ "$item" == "$needle" ]] && return 0
+  done
+  return 1
+}
+
+# Garante que a porta do app esteja livre antes de subir planvision-web.
+# Processo do PlanVision (cwd dentro de $planvision_root) é encerrado; processo alheio aborta o deploy.
+ensure_port_free() {
+  local listeners pid cwd
+  listeners="$(port_listener_pids)"
+  [[ -n "${listeners// /}" ]] || { printf 'Porta %s livre.\n' "$port"; return 0; }
+  if [[ "$listeners" == unknown ]]; then
+    printf 'A porta %s está ocupada, mas não foi possível identificar o processo dono; deploy interrompido sem encerrar nada.\n' "$port" >&2
+    return 1
+  fi
+  for pid in $listeners; do
+    # Apps que o PM2 ainda gerencia são recarregados pelo próprio startOrReload.
+    if pid_in_list "$pid" "$managed_pids"; then
+      continue
+    fi
+    cwd="$(readlink "/proc/$pid/cwd" 2>/dev/null || true)"
+    if [[ -n "$cwd" && ( "$cwd" == "$planvision_root" || "$cwd" == "$planvision_root"/* ) ]]; then
+      printf 'Processo remanescente do PlanVision (pid %s, cwd %s) ainda ocupa a porta %s.\n' "$pid" "$cwd" "$port" >&2
+      terminate_pid "$pid" "remanescente do PlanVision na porta $port" || return 1
+    else
+      printf 'A porta %s é usada pelo processo %s (cwd %s), que não pertence ao PlanVision; deploy interrompido sem encerrá-lo.\n' "$port" "$pid" "${cwd:-desconhecido}" >&2
+      return 1
+    fi
+  done
+  listeners="$(port_listener_pids)"
+  for pid in $listeners; do
+    pid_in_list "$pid" "$managed_pids" && continue
+    printf 'A porta %s continua ocupada (%s) após encerrar os processos do PlanVision.\n' "$port" "$pid" >&2
+    return 1
+  done
+  printf 'Porta %s livre.\n' "$port"
+}
+
 rollback() {
   local rollback_python_binary=""
   if [[ -x "$previous_code_dir/.venv/bin/python" ]]; then
@@ -189,9 +287,11 @@ rollback() {
   "$pm2_binary" delete planvision-web >/dev/null 2>&1 || true
   "$pm2_binary" delete planvision-worker >/dev/null 2>&1 || true
   "$pm2_binary" delete PlanVision >/dev/null 2>&1 || true
+  managed_pids=""
+  ensure_port_free || printf 'A porta %s não ficou livre; a restauração pode falhar.\n' "$port" >&2
   if [[ -n "$previous_config" && -n "$rollback_worker_name" ]] \
       && env PATH="$(dirname "$node_binary"):$PATH" PLANVISION_NODE_BINARY="$node_binary" \
-      PLANVISION_PYTHON_BINARY="$rollback_python_binary" \
+      PLANVISION_BUILD_ID="${previous_release:-}" PLANVISION_PYTHON_BINARY="$rollback_python_binary" \
       "$pm2_binary" startOrReload "$previous_config" --env production --update-env \
       && wait_for_readiness \
       && PM2_BINARY="$pm2_binary" PM2_WORKER_NAME="$rollback_worker_name" \
@@ -209,6 +309,21 @@ if [[ "$legacy_process_present" == true ]]; then
     rollback
     exit 1
   fi
+  # O PM2 pode perder o processo sem matá-lo; confirma pelo PID capturado antes do delete.
+  for legacy_pid in $legacy_pids; do
+    printf 'Aguardando o processo legado %s encerrar.\n' "$legacy_pid"
+    if ! wait_for_pid_exit "$legacy_pid" 60; then
+      if ! terminate_pid "$legacy_pid" "app PlanVision legado sobreviveu ao pm2 delete"; then
+        rollback
+        exit 1
+      fi
+    fi
+  done
+fi
+
+if ! ensure_port_free; then
+  rollback
+  exit 1
 fi
 
 printf 'Iniciando ou recarregando planvision-web e planvision-worker pelo ecosystem.config.cjs.\n'
@@ -224,7 +339,7 @@ if ! wait_for_readiness; then
   exit 1
 fi
 
-if ! PM2_BINARY="$pm2_binary" "$release_dir/deploy/smoke-test.sh" "http://127.0.0.1:$port"; then
+if ! PM2_BINARY="$pm2_binary" "$release_dir/deploy/smoke-test.sh" "http://127.0.0.1:$port" "$release_id"; then
   rollback
   exit 1
 fi

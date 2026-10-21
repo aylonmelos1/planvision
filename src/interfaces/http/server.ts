@@ -20,6 +20,7 @@ import { AnalysisRecord, AnalysisRepository, BBox, CandidateStatus, Catalog, Dis
 import type { MuseConfig } from "../../adapters/ai/muse";
 import { draftSymbolFromImages } from "../../adapters/ai/symbol-image-drafter";
 import type { AppConfig } from "../../config/index";
+import { runtimeEnvironment } from "../../config/index";
 import { clearedSecretSetting, isSecretRuntimeSetting, makeRuntimeSettingRecord, runtimeSettingsView, validateRuntimeSettingSecret } from "../../application/settings/runtime-settings";
 import { encryptSettingSecret, hasValidSettingsEncryptionKey } from "../../infrastructure/settings-crypto";
 import { formatVisualDescriptionProfile, parseVisualProfile } from "../../domain/visual-description";
@@ -689,19 +690,21 @@ export function createApp(dependencies: ServerDependencies): express.Express {
     res.status(404).sendFile(path.join(publicDir, "errors", "404.html"));
   });
 
+  const buildIdentity = () => ({ version: runtimeEnvironment.applicationVersion, buildId: runtimeEnvironment.buildId ?? null });
+
   app.get("/healthz", async (_req, res) => {
-    res.json({ ok: true, service: "planvision" });
+    res.json({ ok: true, service: "planvision", build: buildIdentity() });
   });
 
   app.get("/readyz", async (_req, res) => {
     try {
       await dependencies.checkReadiness?.();
-      res.json({ ready: true, service: "planvision" });
+      res.json({ ready: true, service: "planvision", build: buildIdentity() });
     } catch (error) {
       sendError(res, error, {
         status: 503,
         code: "SERVICE_NOT_READY",
-        response: { ready: false, service: "planvision" }
+        response: { ready: false, service: "planvision", build: buildIdentity() }
       });
     }
   });

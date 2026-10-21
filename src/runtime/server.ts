@@ -17,6 +17,7 @@ import { assertRuntimeIdentityRequirements, warnOnBroadClientIpProxyTrust } from
 import { EmailAuthenticationService } from "../application/email-authentication";
 import { createEmailCodeSender } from "../infrastructure/email-code-sender";
 import { retryPendingAnalysisStorageCleanup } from "../application/analysis/analysis-storage-cleanup";
+import { listenHttp } from "./listen";
 import { startMetricsServer } from "../infrastructure/http-observability";
 
 const emailDeliveryConfigured = (emailAuth: typeof config.emailAuth): boolean =>
@@ -101,7 +102,19 @@ async function main(): Promise<void> {
     await dispatcher.checkReady();
   };
   const app = createApp({ repo, storage, catalog, enqueue: dispatcher.enqueue, prepareRetry: dispatcher.prepareRetry, logger, singleUserPassword: config.singleUserPassword, adminPassword: config.adminPassword, adminUsername: config.adminUsername, accessControl, emailAuthentication, maxUploadBytes: config.maxUploadBytes, muse: config.muse, runtimeConfig: config, getRuntimeConfig, databaseSettingsEnabled: Boolean(config.databaseUrl), checkReadiness });
-  const server = app.listen(config.port, config.host, () => logger.info("server_ready", { address: `http://${config.host}:${config.port}` }));
+  let server: Awaited<ReturnType<typeof listenHttp>>;
+  try {
+    server = await listenHttp(app, config.port, config.host);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    const reason = code === "EADDRINUSE" ? "a porta já está em uso por outro processo"
+      : code === "EACCES" ? "sem permissão para usar a porta"
+      : error instanceof Error ? error.message : "erro desconhecido";
+    logger.error("server_listen_failed", { port: config.port, host: config.host, code, message: `Não foi possível escutar em ${config.host}:${config.port}: ${reason}` });
+    process.stderr.write(`PlanVision não iniciou: não foi possível escutar em ${config.host}:${config.port} (${code ?? "erro"}): ${reason}\n`);
+    process.exit(1);
+  }
+  logger.info("server_ready", { address: `http://${config.host}:${config.port}` });
   const metricsPort = config.observability?.metricsWebPort ?? 9464;
   const metricsServer = await startMetricsServer(metricsPort, config.observability?.metricsToken)
     .then((listener) => {
