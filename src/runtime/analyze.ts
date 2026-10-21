@@ -1,6 +1,5 @@
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import { loadCatalog } from "../infrastructure/catalog";
 import { assertProductionRequirements, config } from "../config/index";
 import { MemoryRepository } from "../infrastructure/persistence/memory-repository";
@@ -18,9 +17,8 @@ async function main(): Promise<void> {
   const repo = new MemoryRepository(catalog);
   const logger = createLogger("planvision-cli");
   const id = randomUUID();
-  const contents = await readFile(path.resolve(input));
   const originalFilename = path.basename(input);
-  await storage.saveUpload(id, originalFilename, contents);
+  await storage.saveUpload(id, originalFilename, path.resolve(input));
   await repo.createAnalysis({ id, name: path.basename(input, path.extname(input)), originalFilename, inputSha256: await storage.hashFile(path.join(storage.jobDir(id), "original.pdf")), catalogVersion: catalog.version });
   await runAnalysis(id, repo, storage, catalog, config, logger);
   const result = await repo.getAnalysis(id);

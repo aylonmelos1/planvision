@@ -67,6 +67,29 @@ const aiUnknownTokens = new Counter({
   labelNames: ["provider", "model", "direction"] as const,
   registers: [metricsRegistry]
 });
+const uploadBytes = new Counter({
+  name: "planvision_upload_bytes_total",
+  help: "Bytes de PDFs aceitos pela API de upload.",
+  registers: [metricsRegistry]
+});
+const uploadRejections = new Counter({
+  name: "planvision_upload_rejections_total",
+  help: "Uploads rejeitados por motivo, sem dados de usuário ou arquivo.",
+  labelNames: ["reason"] as const,
+  registers: [metricsRegistry]
+});
+const uploadLimitRejections = new Counter({
+  name: "planvision_upload_limit_rejections_total",
+  help: "Uploads recusados por limite de concorrência ou análises abertas.",
+  labelNames: ["limit"] as const,
+  registers: [metricsRegistry]
+});
+const storageCleanup = new Counter({
+  name: "planvision_storage_cleanup_total",
+  help: "Arquivos e bytes removidos pela política de retenção.",
+  labelNames: ["kind", "unit"] as const,
+  registers: [metricsRegistry]
+});
 const recordedAnalysisFinals = new Set<string>();
 
 export function recordHttpRequest(route: string, method: string, status: number, durationMs: number): void {
@@ -92,6 +115,23 @@ export function recordPythonInspection(mode: unknown, durationMs: unknown): void
 
 export function setQueueDepth(state: string, count: number): void {
   queueDepth.set({ state: state.slice(0, 24) }, Math.max(0, count));
+}
+
+export function recordUploadBytes(bytes: number): void {
+  if (Number.isFinite(bytes) && bytes > 0) uploadBytes.inc(bytes);
+}
+
+export function recordUploadRejection(reason: string): void {
+  uploadRejections.inc({ reason: reason.slice(0, 32) });
+}
+
+export function recordUploadLimitRejection(limit: "concurrent_uploads" | "active_analyses"): void {
+  uploadLimitRejections.inc({ limit });
+}
+
+export function recordStorageCleanup(kind: "upload_temp" | "cache", files: number, bytes: number): void {
+  if (files > 0) storageCleanup.inc({ kind, unit: "files" }, files);
+  if (bytes > 0) storageCleanup.inc({ kind, unit: "bytes" }, bytes);
 }
 
 export function recordAiCall(input: {

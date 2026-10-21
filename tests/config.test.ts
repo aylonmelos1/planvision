@@ -7,7 +7,7 @@ describe("configuração validada pelo esquema", () => {
     const environment = parseEnvironmentConfiguration({});
 
     expect(Object.keys(config)).toEqual([
-      "port", "host", "publicOrigin", "trustProxy", "clientIpHeader", "databaseUrl", "postgresAdminDatabase", "redisUrl", "queueMaxAttempts", "queueBackoffMs", "storageRoot", "catalogPath", "it4PdfPath",
+      "port", "host", "publicOrigin", "trustProxy", "clientIpHeader", "databaseUrl", "postgresAdminDatabase", "redisUrl", "queueMaxAttempts", "queueBackoffMs", "storageRoot", "maxConcurrentUploadsPerUser", "maxActiveAnalysesPerUser", "cacheTtlDays", "analysisRetentionDays", "catalogPath", "it4PdfPath",
       "maxUploadBytes", "maxPages", "analysisTimeoutMs", "previewDpi", "visionDpi", "vectorLegendMatchEnabled",
       "pythonBinary", "logging", "observability", "aiUsagePricing", "singleUserPassword", "adminPassword", "adminUsername", "adminEmail", "emailAuth",
       "settingsEncryptionKey", "visionProvider", "muse", "gemini", "jev", "runEmbeddedWorker"
@@ -30,6 +30,9 @@ describe("configuração validada pelo esquema", () => {
       POSTGRES_ADMIN_DATABASE: "postgres",
       QUEUE_MAX_ATTEMPTS: 3,
       QUEUE_BACKOFF_MS: 5_000,
+      MAX_CONCURRENT_UPLOADS_PER_USER: 2,
+      MAX_ACTIVE_ANALYSES_PER_USER: 5,
+      CACHE_TTL_DAYS: 30,
       MAX_UPLOAD_BYTES: 200 * 1024 * 1024,
       MAX_PAGES: 100,
       ANALYSIS_TIMEOUT_MS: 900_000,
@@ -54,6 +57,7 @@ describe("configuração validada pelo esquema", () => {
     expect(environment.METRICS_WEB_PORT).toBe(9464);
     expect(environment.METRICS_WORKER_PORT).toBe(9465);
     expect(environment.AI_USAGE_PRICING).toBeUndefined();
+    expect(environment.ANALYSIS_RETENTION_DAYS).toBeUndefined();
   });
 
   it("normaliza a origem pública e o cabeçalho de IP e restringe PUBLIC_ORIGIN a uma origem HTTP(S)", () => {
@@ -67,6 +71,22 @@ describe("configuração validada pelo esquema", () => {
     expect(environment.CLIENT_IP_HEADER).toBe("cf-connecting-ip");
     expect(() => parseEnvironmentConfiguration({ PUBLIC_ORIGIN: "https://app.example.test/admin" })).toThrow("origem HTTP ou HTTPS sem caminho");
     expect(parseEnvironmentConfiguration({ TRUST_PROXY: "false" }).TRUST_PROXY).toBe(false);
+  });
+
+  it("valida limites de upload, cache e retenção explícita por idade", () => {
+    const environment = parseEnvironmentConfiguration({
+      MAX_CONCURRENT_UPLOADS_PER_USER: "1",
+      MAX_ACTIVE_ANALYSES_PER_USER: "8",
+      CACHE_TTL_DAYS: "14",
+      ANALYSIS_RETENTION_DAYS: "90"
+    });
+    expect(environment).toMatchObject({
+      MAX_CONCURRENT_UPLOADS_PER_USER: 1,
+      MAX_ACTIVE_ANALYSES_PER_USER: 8,
+      CACHE_TTL_DAYS: 14,
+      ANALYSIS_RETENTION_DAYS: 90
+    });
+    expect(() => parseEnvironmentConfiguration({ ANALYSIS_RETENTION_DAYS: "0" })).toThrow("ANALYSIS_RETENTION_DAYS");
   });
 
   it("agrega erros de formato numa mensagem sem revelar valores e informa o formato esperado", () => {

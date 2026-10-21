@@ -47,6 +47,7 @@ describe("analysis memorial", () => {
     await repository.createAnalysis({ id, name: "Proveniência", originalFilename: "planta.pdf", inputSha256: "sha-safe", catalogVersion: catalog.version });
     const runtimeConfig: AppConfig = {
       port: 3000, host: "127.0.0.1", postgresAdminDatabase: "postgres", queueMaxAttempts: 3, queueBackoffMs: 5_000, storageRoot: "/tmp/data",
+      maxConcurrentUploadsPerUser: 2, maxActiveAnalysesPerUser: 5, cacheTtlDays: 30,
       catalogPath: "/tmp/catalog.json", it4PdfPath: "/tmp/it4.pdf", maxUploadBytes: 1_000_000,
       maxPages: 40, analysisTimeoutMs: 120_000, previewDpi: 108, visionDpi: 180,
       pythonBinary: "python3", adminUsername: "admin", runEmbeddedWorker: false,
