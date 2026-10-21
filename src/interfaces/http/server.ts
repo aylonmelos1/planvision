@@ -1,6 +1,7 @@
 import path from "node:path";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
+import { open, rm } from "node:fs/promises";
 import { captureHttpException } from "../../infrastructure/error-tracking";
 import express, { NextFunction, Request, Response } from "express";
 import helmet from "helmet";
@@ -31,6 +32,8 @@ import { recordAnalysisFinal } from "../../infrastructure/observability-metrics"
 import { assertAnalysisCanBeReflected, generateAndRecordAnalysisReflection } from "../../application/dossier/generate-analysis-reflection";
 import { generateDossierReflection } from "../../adapters/ai/dossier-reflection";
 import { createObservabilityMiddleware } from "./observability-middleware";
+import { UploadAdmission, type UploadAdmissionLease } from "../../application/analysis/upload-admission";
+import { recordUploadBytes, recordUploadLimitRejection, recordUploadRejection } from "../../infrastructure/observability-metrics";
 
 type LoggerLike = {
   info: (...args: unknown[]) => void;
@@ -51,6 +54,8 @@ export type ServerDependencies = {
   accessControl?: AccessControlService;
   emailAuthentication?: EmailAuthenticationService;
   maxUploadBytes?: number;
+  maxConcurrentUploadsPerUser?: number;
+  maxActiveAnalysesPerUser?: number;
   muse?: MuseConfig;
   runtimeConfig?: AppConfig;
   getRuntimeConfig?: () => Promise<AppConfig>;
@@ -347,9 +352,23 @@ function routeParam(value: string | string[] | undefined): string {
   return Array.isArray(value) ? value[0] || "" : value || "";
 }
 
-function validatePdf(file: Express.Multer.File | undefined): Express.Multer.File {
-  if (!file) throw new PlanvisionError("PDF_REQUIRED", "Envie um arquivo PDF para começar");
-  if (file.buffer.subarray(0, 5).toString("ascii") !== "%PDF-") throw new PlanvisionError("INVALID_PDF", "O arquivo enviado não parece ser um PDF válido");
+async function validatePdf(file: Express.Multer.File | undefined): Promise<Express.Multer.File> {
+  if (!file) {
+    recordUploadRejection("missing_file");
+    throw new PlanvisionError("PDF_REQUIRED", "Envie um arquivo PDF para começar");
+  }
+  const handle = await open(file.path, "r");
+  const header = Buffer.alloc(5);
+  let bytesRead: number;
+  try {
+    ({ bytesRead } = await handle.read(header, 0, header.length, 0));
+  } finally {
+    await handle.close();
+  }
+  if (bytesRead !== header.length || header.toString("ascii") !== "%PDF-") {
+    recordUploadRejection("invalid_pdf");
+    throw new PlanvisionError("INVALID_PDF", "O arquivo enviado não parece ser um PDF válido");
+  }
   return file;
 }
 
@@ -438,7 +457,6 @@ export function createApp(dependencies: ServerDependencies): express.Express {
     res.locals.clientIp = clientIp(req);
     next();
   });
-  const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: dependencies.maxUploadBytes || 200 * 1024 * 1024 } });
   const symbolUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 2 * 1024 * 1024, files: 6, fields: 12, fieldSize: 8_000 } });
   const symbolDraftUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 2 * 1024 * 1024, files: 6 } });
   const publicDir = path.resolve(process.cwd(), "public");
@@ -446,13 +464,108 @@ export function createApp(dependencies: ServerDependencies): express.Express {
     if (dependencies.getRuntimeConfig) return dependencies.getRuntimeConfig();
     return dependencies.runtimeConfig;
   };
-  const uploadPdf = dependencies.getRuntimeConfig
-    ? ((req: Request, res: Response, next: NextFunction): void => {
-        void dependencies.getRuntimeConfig?.().then((runtimeConfig) => {
-          multer({ storage: multer.memoryStorage(), limits: { fileSize: runtimeConfig.maxUploadBytes } }).single("file")(req, res, next);
-        }).catch(next);
-      })
-    : upload.single("file");
+  const uploadAdmission = new UploadAdmission();
+  const uploadTempPaths = new WeakMap<Request, string>();
+  type AnalysisUploadState = {
+    tempPath?: string;
+    cancelled: boolean;
+    released: boolean;
+    lease: UploadAdmissionLease;
+  };
+  const uploadStateFrom = (res: Response): AnalysisUploadState | undefined => res.locals.analysisUploadState as AnalysisUploadState | undefined;
+  const releaseUpload = async (state: AnalysisUploadState | undefined): Promise<void> => {
+    if (!state) return;
+    if (!state.released) {
+      state.released = true;
+      state.lease.release();
+    }
+    if (state.tempPath) await rm(state.tempPath, { force: true }).catch(() => undefined);
+  };
+  const activeAnalysisStatuses: AnalysisRecord["status"][] = ["queued", "inspecting", "detecting", "validating", "ready_for_review"];
+  const countActiveAnalyses = async (ownerUserId?: string): Promise<number> => {
+    const counts = await Promise.all(activeAnalysisStatuses.map((status) => dependencies.repo.countAnalyses({
+      ...(ownerUserId ? { ownerUserId } : {}),
+      status
+    })));
+    return counts.reduce((total, count) => total + count, 0);
+  };
+  const uploadPdf = (req: Request, res: Response, next: NextFunction): void => {
+    void (async () => {
+      const currentConfig = await getCurrentRuntimeConfig();
+      const principal = principalFrom(res);
+      const userKey = principal?.id || "single-user-mode";
+      let lease: UploadAdmissionLease;
+      try {
+        lease = await uploadAdmission.reserve(
+          userKey,
+          {
+            concurrentUploads: currentConfig?.maxConcurrentUploadsPerUser ?? dependencies.maxConcurrentUploadsPerUser ?? 2,
+            activeAnalyses: currentConfig?.maxActiveAnalysesPerUser ?? dependencies.maxActiveAnalysesPerUser ?? 5
+          },
+          () => countActiveAnalyses(principal?.id)
+        );
+      } catch (error) {
+        if (error instanceof PlanvisionError && error.code === "UPLOAD_CONCURRENCY_LIMIT") {
+          recordUploadLimitRejection("concurrent_uploads");
+        } else if (error instanceof PlanvisionError && error.code === "ACTIVE_ANALYSIS_LIMIT") {
+          recordUploadLimitRejection("active_analyses");
+        }
+        next(error);
+        return;
+      }
+
+      const state: AnalysisUploadState = { cancelled: false, released: false, lease };
+      res.locals.analysisUploadState = state;
+      const cancel = (): void => {
+        state.cancelled = true;
+        state.tempPath ||= uploadTempPaths.get(req);
+        void releaseUpload(state);
+      };
+      req.once("aborted", cancel);
+      res.once("close", () => {
+        if (!res.writableEnded) cancel();
+      });
+      if (req.aborted) {
+        cancel();
+        return;
+      }
+
+      try {
+        const diskStorage = multer.diskStorage({
+          destination: (_request, _file, callback) => callback(null, dependencies.storage.uploadTempDirectory()),
+          filename: (request, _file, callback) => {
+            const filename = `${randomUUID()}.upload`;
+            uploadTempPaths.set(request, path.join(dependencies.storage.uploadTempDirectory(), filename));
+            callback(null, filename);
+          }
+        });
+        const handler = multer({
+          storage: diskStorage,
+          limits: { fileSize: currentConfig?.maxUploadBytes ?? dependencies.maxUploadBytes ?? 200 * 1024 * 1024, files: 1, fields: 12, fieldSize: 8_000 }
+        }).single("file");
+        handler(req, res, (error) => {
+          state.tempPath = uploadTempPaths.get(req) || req.file?.path;
+          uploadTempPaths.delete(req);
+          if (error) {
+            if (error instanceof MulterError) recordUploadRejection(error.code === "LIMIT_FILE_SIZE" ? "file_size" : "multipart");
+            void releaseUpload(state).finally(() => next(error));
+            return;
+          }
+          if (state.cancelled) {
+            void releaseUpload(state);
+            return;
+          }
+          state.lease.releaseUpload();
+          next();
+        });
+      } catch (error) {
+        state.tempPath ||= uploadTempPaths.get(req) || req.file?.path;
+        uploadTempPaths.delete(req);
+        await releaseUpload(state);
+        next(error);
+      }
+    })().catch(next);
+  };
 
   app.disable("x-powered-by");
   app.use(express.json({ limit: "2mb" }));
@@ -1183,16 +1296,28 @@ export function createApp(dependencies: ServerDependencies): express.Express {
   });
 
   app.post("/api/v1/analyses", requirePermission("analyses.create"), uploadPdf, async (req, res) => {
+    const uploadState = uploadStateFrom(res);
+    let analysisId: string | undefined;
+    let analysisCreated = false;
     try {
-      const file = validatePdf(req.file);
+      if (uploadState?.cancelled) return;
+      const file = await validatePdf(req.file);
+      if (uploadState?.cancelled) return;
       const name = typeof req.body.name === "string" && req.body.name.trim()
         ? req.body.name.trim().slice(0, 160)
         : path.basename(file.originalname, path.extname(file.originalname));
       const id = randomUUID();
-      await dependencies.storage.saveUpload(id, file.originalname, file.buffer);
-      const inputSha256 = await dependencies.storage.hashFile(path.join(dependencies.storage.jobDir(id), "original.pdf"));
+      analysisId = id;
+      const inputPath = await dependencies.storage.saveUpload(id, file.originalname, file.path);
+      if (uploadState) uploadState.tempPath = undefined;
+      recordUploadBytes(file.size);
+      const inputSha256 = await dependencies.storage.hashFile(inputPath);
+      if (uploadState?.cancelled) return;
       const currentCatalog = await dependencies.repo.getCurrentCatalog();
+      if (uploadState?.cancelled) return;
       const analysis = await dependencies.repo.createAnalysis({ id, ownerUserId: principalFrom(res)?.id, name, originalFilename: file.originalname, inputSha256, catalogVersion: currentCatalog.version });
+      analysisCreated = true;
+      uploadState?.lease.releaseActiveAnalysis();
       dependencies.logger.info("analysis_created", { analysisId: id, filename: file.originalname, bytes: file.size });
       try {
         await dependencies.enqueue(id);
@@ -1217,7 +1342,11 @@ export function createApp(dependencies: ServerDependencies): express.Express {
         res.status(202).json({ analysis: await dependencies.repo.getAnalysis(id) });
       }
     } catch (error) {
+      if (!(error instanceof PlanvisionError && ["INVALID_PDF", "PDF_REQUIRED"].includes(error.code))) recordUploadRejection("processing");
       sendError(res, error);
+    } finally {
+      if (analysisId && !analysisCreated) await dependencies.storage.deleteJobDir(analysisId).catch(() => undefined);
+      await releaseUpload(uploadState);
     }
   });
 

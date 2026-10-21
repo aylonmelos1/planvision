@@ -1,14 +1,24 @@
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { appendFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { createReadStream, createWriteStream } from "node:fs";
+import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
 
 export class Storage {
   public constructor(private readonly root: string) {}
 
+  rootDirectory(): string {
+    return this.root;
+  }
+
   async init(): Promise<void> {
     await mkdir(path.join(this.root, "jobs"), { recursive: true });
     await mkdir(path.join(this.root, "runtime"), { recursive: true });
+    await mkdir(this.uploadTempDirectory(), { recursive: true });
+  }
+
+  uploadTempDirectory(): string {
+    return path.join(this.root, "runtime", "upload-tmp");
   }
 
   jobDir(analysisId: string): string {
@@ -31,10 +41,31 @@ export class Storage {
     return dir;
   }
 
-  async saveUpload(analysisId: string, originalFilename: string, contents: Buffer): Promise<string> {
+  async saveUpload(analysisId: string, _originalFilename: string, source: string | Buffer): Promise<string> {
     const dir = await this.createJobDir(analysisId);
     const destination = path.join(dir, "original.pdf");
-    await writeFile(destination, contents, { flag: "wx" });
+    if (Buffer.isBuffer(source)) {
+      try {
+        await writeFile(destination, source, { flag: "wx" });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") await rm(destination, { force: true });
+        throw error;
+      }
+      return destination;
+    }
+
+    const sourcePath = path.resolve(source);
+    const tempRoot = path.resolve(this.uploadTempDirectory());
+    if (sourcePath.startsWith(`${tempRoot}${path.sep}`)) {
+      await rename(sourcePath, destination);
+    } else {
+      try {
+        await pipeline(createReadStream(sourcePath), createWriteStream(destination, { flags: "wx" }));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") await rm(destination, { force: true });
+        throw error;
+      }
+    }
     return destination;
   }
 

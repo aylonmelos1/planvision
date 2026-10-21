@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 import { Job, Queue, UnrecoverableError, Worker } from "bullmq";
 import IORedis from "ioredis";
 import { AppConfig } from "../config/index";
@@ -11,6 +12,7 @@ import { findOrphanedAnalyses, processingAnalysisStatuses } from "./queue-recove
 import { captureQueueException } from "./error-tracking";
 import { currentObservabilityContext, runWithObservabilityContext } from "./observability-context";
 import { recordAnalysisFinal, setQueueDepth } from "./observability-metrics";
+import { cleanupStorageRetention } from "../application/analysis/storage-retention";
 
 type LoggerLike = {
   info: (...args: unknown[]) => void;
@@ -21,6 +23,7 @@ type LoggerLike = {
 const queueName = "planvision-analysis";
 const orphanRecoveryLockKey = "planvision-analysis:orphan-reconciliation-lock";
 const orphanRecoveryCounterPrefix = "planvision-analysis:orphan-recovery";
+const storageRetentionLockKey = "planvision-storage-retention-lock";
 
 type QueueFailureOrigin = "worker" | "startup_reconciliation";
 
@@ -171,6 +174,24 @@ export async function createDispatcher(
       logger.warn("redis_without_database", "REDIS_URL ignorada: sem DATABASE_URL, as análises ficam em memória e não podem sobreviver a reinicializações");
     }
     const runningAttempts = new Map<string, number>();
+    const runLocalRetention = async (): Promise<void> => {
+      try {
+        await cleanupStorageRetention({
+          storage,
+          cacheDirectories: [path.resolve(process.cwd(), "data/cache"), config.muse.cacheDir || "./data/cache/muse", config.gemini.cacheDir || "./data/cache/gemini"],
+          cacheTtlDays: config.cacheTtlDays,
+          analysisRetentionDays: config.analysisRetentionDays,
+          repo,
+          logger
+        });
+      } catch (error) {
+        logger.error("storage_retention_failed", { processId: process.pid, message: safeQueueMessage(error) });
+      }
+    };
+    // No Redis-backed worker exists in direct development mode; the embedded processor owns this timer.
+    const localRetentionTimer = config.runEmbeddedWorker ? setInterval(() => { void runLocalRetention(); }, 60 * 60 * 1_000) : undefined;
+    localRetentionTimer?.unref();
+    if (config.runEmbeddedWorker) void runLocalRetention();
     return {
       enqueue: async (analysisId, requestedAttempt) => {
         const analysis = await repo.getAnalysis(analysisId);
@@ -207,7 +228,9 @@ export async function createDispatcher(
         }
       },
       checkReady: async () => undefined,
-      close: async () => undefined
+      close: async () => {
+        if (localRetentionTimer) clearInterval(localRetentionTimer);
+      }
     };
   }
 
@@ -548,6 +571,51 @@ export async function createDispatcher(
   const queueHeartbeat = worker ? setInterval(refreshQueueDepth, 30_000) : undefined;
   queueHeartbeat?.unref?.();
 
+  const runLockedStorageRetention = async (): Promise<void> => {
+    if (!worker) return;
+    let lockAcquired = false;
+    let lockHeartbeat: NodeJS.Timeout | undefined;
+    try {
+      lockAcquired = (await connection.set(storageRetentionLockKey, workerInstanceId, "PX", 15 * 60 * 1_000, "NX")) === "OK";
+      if (!lockAcquired) return;
+      lockHeartbeat = setInterval(() => {
+        void connection.eval(
+          "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('pexpire', KEYS[1], ARGV[2]) else return 0 end",
+          1,
+          storageRetentionLockKey,
+          workerInstanceId,
+          15 * 60 * 1_000
+        ).then((renewed) => {
+          if (Number(renewed) !== 1) logger.warn("storage_retention_lock_lost", { workerInstanceId, processId: process.pid });
+        }).catch((error) => logger.warn("storage_retention_lock_renew_failed", { workerInstanceId, processId: process.pid, message: safeQueueMessage(error) }));
+      }, 60_000);
+      lockHeartbeat.unref?.();
+      await cleanupStorageRetention({
+        storage,
+        cacheDirectories: [path.resolve(process.cwd(), "data/cache"), config.muse.cacheDir || "./data/cache/muse", config.gemini.cacheDir || "./data/cache/gemini"],
+        cacheTtlDays: config.cacheTtlDays,
+        analysisRetentionDays: config.analysisRetentionDays,
+        repo,
+        logger
+      });
+    } catch (error) {
+      logger.error("storage_retention_failed", { workerInstanceId, processId: process.pid, message: safeQueueMessage(error) });
+    } finally {
+      if (lockHeartbeat) clearInterval(lockHeartbeat);
+      if (lockAcquired) {
+        await connection.eval(
+          "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
+          1,
+          storageRetentionLockKey,
+          workerInstanceId
+        ).catch((error) => logger.warn("storage_retention_lock_release_failed", { workerInstanceId, processId: process.pid, message: safeQueueMessage(error) }));
+      }
+    }
+  };
+  const storageRetentionTimer = worker ? setInterval(() => { void runLockedStorageRetention(); }, 60 * 60 * 1_000) : undefined;
+  storageRetentionTimer?.unref?.();
+  if (worker) void runLockedStorageRetention();
+
   return {
     enqueue: enqueueJob,
     checkReady: async () => {
@@ -577,6 +645,7 @@ export async function createDispatcher(
     },
     close: async () => {
       if (queueHeartbeat) clearInterval(queueHeartbeat);
+      if (storageRetentionTimer) clearInterval(storageRetentionTimer);
       logger.info("queue_dispatcher_closing", { workerInstanceId, processId: process.pid });
       await worker?.close(); await queue.close(); await connection.quit();
     }

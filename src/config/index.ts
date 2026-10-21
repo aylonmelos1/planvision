@@ -173,6 +173,10 @@ const emailEnvironment = {
 
 const storageEnvironment = {
   STORAGE_ROOT: z.preprocess((value) => value || "./data", z.string().transform((value) => path.resolve(process.cwd(), value))),
+  MAX_CONCURRENT_UPLOADS_PER_USER: integer(2),
+  MAX_ACTIVE_ANALYSES_PER_USER: integer(5),
+  CACHE_TTL_DAYS: integer(30),
+  ANALYSIS_RETENTION_DAYS: optionalInteger(1),
   CATALOG_PATH: z.preprocess((value) => value || "./data/catalog/it4-items.json", z.string().transform((value) => path.resolve(process.cwd(), value))),
   IT4_PDF: z.preprocess((value) => value || "./docs/it_04-2016_-_simbolos_graficos.pdf", z.string().transform((value) => path.resolve(process.cwd(), value)))
 };
@@ -301,6 +305,10 @@ export type AppConfig = {
   queueMaxAttempts: number;
   queueBackoffMs: number;
   storageRoot: string;
+  maxConcurrentUploadsPerUser: number;
+  maxActiveAnalysesPerUser: number;
+  cacheTtlDays: number;
+  analysisRetentionDays?: number;
   catalogPath: string;
   it4PdfPath: string;
   maxUploadBytes: number;
@@ -399,6 +407,10 @@ export const config: AppConfig = {
   queueMaxAttempts: environment.QUEUE_MAX_ATTEMPTS,
   queueBackoffMs: environment.QUEUE_BACKOFF_MS,
   storageRoot: environment.STORAGE_ROOT,
+  maxConcurrentUploadsPerUser: environment.MAX_CONCURRENT_UPLOADS_PER_USER,
+  maxActiveAnalysesPerUser: environment.MAX_ACTIVE_ANALYSES_PER_USER,
+  cacheTtlDays: environment.CACHE_TTL_DAYS,
+  analysisRetentionDays: environment.ANALYSIS_RETENTION_DAYS,
   catalogPath: environment.CATALOG_PATH,
   it4PdfPath: environment.IT4_PDF,
   maxUploadBytes: environment.MAX_UPLOAD_BYTES,
