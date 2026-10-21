@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { Job, Queue, Worker } from "bullmq";
+import { Job, Queue, UnrecoverableError, Worker } from "bullmq";
 import IORedis from "ioredis";
 import { AppConfig } from "../config/index";
-import { PlanvisionError } from "../domain/errors";
+import { isTransientAnalysisFailure, PlanvisionError } from "../domain/errors";
 import { appendAnalysisTraceEvent } from "./logger";
 import { runAnalysis } from "../application/analysis/pipeline";
-import { AnalysisRecord, AnalysisRepository, Catalog } from "../domain/types";
+import { AnalysisRepository, Catalog } from "../domain/types";
 import { Storage } from "./storage";
+import { findOrphanedAnalyses, processingAnalysisStatuses } from "./queue-recovery";
 
 type LoggerLike = {
   info: (...args: unknown[]) => void;
@@ -15,7 +16,8 @@ type LoggerLike = {
 };
 
 const queueName = "planvision-analysis";
-const processingStatuses = new Set<AnalysisRecord["status"]>(["queued", "inspecting", "detecting", "validating"]);
+const orphanRecoveryLockKey = "planvision-analysis:orphan-reconciliation-lock";
+const orphanRecoveryCounterPrefix = "planvision-analysis:orphan-recovery";
 
 type QueueFailureOrigin = "worker" | "startup_reconciliation";
 
@@ -41,6 +43,28 @@ function executionAttemptFromJob(job: Job | undefined): number {
 
 function executionJobId(analysisId: string, executionAttempt: number): string {
   return `${analysisId}-attempt-${executionAttempt}`;
+}
+
+export function analysisQueueJobOptions(config: Pick<AppConfig, "queueMaxAttempts" | "queueBackoffMs">) {
+  return {
+    attempts: config.queueMaxAttempts,
+    backoff: { type: "exponential" as const, delay: config.queueBackoffMs },
+    removeOnComplete: 100,
+    removeOnFail: 100
+  };
+}
+
+export function queueProcessingError(error: unknown): Error {
+  if (isTransientAnalysisFailure(error)) return error instanceof Error ? error : new Error(String(error));
+  return new UnrecoverableError(error instanceof Error ? error.message : String(error || "Falha determinística na análise"));
+}
+
+export function shouldRetryQueueFailure(error: unknown, attemptsMade: number, attemptsAllowed: number): boolean {
+  return isTransientAnalysisFailure(error) && attemptsMade < attemptsAllowed;
+}
+
+export function queueRetryDelay(backoffMs: number, attemptsMade: number): number {
+  return backoffMs * (2 ** Math.max(0, attemptsMade - 1));
 }
 
 async function persistQueueEvent(
@@ -77,7 +101,8 @@ async function runAnalysisWithHeartbeat(
   config: AppConfig,
   logger: LoggerLike,
   executionAttempt: number,
-  context: Record<string, unknown>
+  context: Record<string, unknown>,
+  propagateFailures = false
 ): Promise<void> {
   const heartbeat = setInterval(() => {
     void repo.getAnalysis(analysisId)
@@ -100,7 +125,7 @@ async function runAnalysisWithHeartbeat(
   }, 10_000);
   heartbeat.unref?.();
   try {
-    await runAnalysis(analysisId, repo, storage, catalog, config, logger, executionAttempt);
+    await runAnalysis(analysisId, repo, storage, catalog, config, logger, executionAttempt, { propagateFailures });
   } finally {
     clearInterval(heartbeat);
   }
@@ -115,6 +140,7 @@ export async function createDispatcher(
   getRuntimeConfig: () => Promise<AppConfig> = async () => config
 ): Promise<AnalysisDispatcher> {
   if (!config.redisUrl || !config.databaseUrl) {
+    // No modo direto não há fila Redis nem varredura de análises órfãs; em produção, B exige Redis.
     logger.info("queue_disabled", {
       reason: !config.redisUrl ? "REDIS_URL não configurada" : "DATABASE_URL não configurada",
       execution: "direct"
@@ -163,6 +189,7 @@ export async function createDispatcher(
   const workerInstanceId = randomUUID();
   const connection = new IORedis(config.redisUrl, { maxRetriesPerRequest: null });
   const queue = new Queue(queueName, { connection });
+  // maxStalledCount = QUEUE_MAX_ATTEMPTS: BullMQ reinicia do zero jobs travados até N vezes.
   const worker = config.runEmbeddedWorker ? new Worker(queueName, async (job) => {
     const analysisId = analysisIdFromJob(job);
     const executionAttempt = executionAttemptFromJob(job);
@@ -175,14 +202,18 @@ export async function createDispatcher(
     });
     if (!analysisId) return;
     const currentAnalysis = await repo.getAnalysis(analysisId);
-    if (!currentAnalysis || (currentAnalysis.executionAttempt ?? 0) !== executionAttempt || !processingStatuses.has(currentAnalysis.status)) {
+    if (!currentAnalysis || (currentAnalysis.executionAttempt ?? 0) !== executionAttempt || !processingAnalysisStatuses.has(currentAnalysis.status)) {
       logger.warn("queue_stale_attempt_skipped", { workerInstanceId, processId: process.pid, jobId: job.id, analysisId, executionAttempt, currentAttempt: currentAnalysis?.executionAttempt ?? 0, currentStatus: currentAnalysis?.status || "not_found" });
       return;
     }
     await persistQueueEvent(storage, analysisId, "info", "queue_processor_started", { workerInstanceId, processId: process.pid, jobId: job.id, executionAttempt }, logger);
-    const activeConfig = await getRuntimeConfig();
-    await runAnalysisWithHeartbeat(analysisId, repo, storage, catalog, activeConfig, logger, executionAttempt, { workerInstanceId, processId: process.pid, jobId: job.id, executionAttempt });
-  }, { connection, concurrency: 1 }) : undefined;
+    try {
+      const activeConfig = await getRuntimeConfig();
+      await runAnalysisWithHeartbeat(analysisId, repo, storage, catalog, activeConfig, logger, executionAttempt, { workerInstanceId, processId: process.pid, jobId: job.id, executionAttempt }, true);
+    } catch (error) {
+      throw queueProcessingError(error);
+    }
+  }, { connection, concurrency: 1, maxStalledCount: config.queueMaxAttempts }) : undefined;
 
   logger.info("queue_dispatcher_ready", {
     queueName,
@@ -196,8 +227,33 @@ export async function createDispatcher(
     const analysisId = analysisIdFromJob(job);
     const executionAttempt = executionAttemptFromJob(job);
     const failedReason = safeQueueMessage(error || job?.failedReason);
-    const stalled = /stalled/i.test(failedReason);
-    const failureCode = stalled ? "QUEUE_JOB_STALLED" : "QUEUE_JOB_FAILED";
+    const persistedFailedReason = safeQueueMessage(job?.failedReason);
+    const stalled = /stalled/i.test(failedReason) || /stalled/i.test(persistedFailedReason);
+    const exhaustedStall = stalled && (/allowable limit/i.test(failedReason) || /allowable limit/i.test(persistedFailedReason));
+    const transient = isTransientAnalysisFailure(error || failedReason);
+    const attemptsAllowed = Math.max(1, Number(job?.opts.attempts ?? 1));
+    const attemptsMade = Number(job?.attemptsMade || 0);
+    let jobState: string | undefined;
+    if (job) {
+      try {
+        jobState = await job.getState();
+      } catch (stateError) {
+        logger.warn("queue_failed_job_state_lookup_failed", {
+          workerInstanceId,
+          processId: process.pid,
+          jobId: job.id,
+          analysisId,
+          message: safeQueueMessage(stateError)
+        });
+      }
+    }
+    const terminalFailure = exhaustedStall || jobState === "failed" || error instanceof UnrecoverableError;
+    const retryPending = origin === "worker" && !terminalFailure
+      && shouldRetryQueueFailure(error || failedReason, attemptsMade, attemptsAllowed);
+    const failureCode = stalled ? "ORPHANED_AFTER_RESTART"
+      : error instanceof PlanvisionError ? error.code
+        : transient ? /HTTP\s+(?:408|425|429|5\d\d)|ECONN|ETIMEDOUT|EAI_AGAIN/i.test(failedReason) ? "AI_PROVIDER_NETWORK_ERROR" : "WORKER_PROCESS_FAILED"
+          : "QUEUE_JOB_FAILED";
     const queueContext = {
       workerInstanceId,
       processId: process.pid,
@@ -206,15 +262,21 @@ export async function createDispatcher(
       origin,
       failureCode,
       failedReason,
-      attemptsMade: job?.attemptsMade,
+      attemptsMade,
       executionAttempt
     };
+    if (retryPending) {
+      const retryDelayMs = queueRetryDelay(config.queueBackoffMs, attemptsMade);
+      logger.warn("queue_retry_scheduled", { ...queueContext, attemptsAllowed, retryDelayMs });
+      if (analysisId) await persistQueueEvent(storage, analysisId, "warn", "queue_retry_scheduled", { ...queueContext, attemptsAllowed, retryDelayMs }, logger);
+      return false;
+    }
     logger.error("queue_job_failed", queueContext);
     if (!analysisId) return false;
 
     await persistQueueEvent(storage, analysisId, "error", "queue_job_failed", queueContext, logger);
     const analysis = await repo.getAnalysis(analysisId);
-    if (!analysis || !processingStatuses.has(analysis.status) || (analysis.executionAttempt ?? 0) !== executionAttempt) {
+    if (!analysis || !processingAnalysisStatuses.has(analysis.status) || (analysis.executionAttempt ?? 0) !== executionAttempt) {
       logger.warn("queue_failure_ignored", {
         ...queueContext,
         analysisStatus: analysis?.status || "not_found",
@@ -223,9 +285,10 @@ export async function createDispatcher(
       return false;
     }
 
-    const message = stalled
+    const message = error instanceof PlanvisionError ? error.message : stalled
       ? "O processamento perdeu a comunicação com o worker antes de concluir. O PDF original foi preservado, mas os relatórios ainda não foram gerados."
-      : "O worker não conseguiu concluir o processamento. O PDF original foi preservado, mas os relatórios ainda não foram gerados.";
+      : transient ? "Uma falha temporária impediu a análise após as tentativas automáticas. O PDF original foi preservado, mas os relatórios ainda não foram gerados."
+        : "O worker não conseguiu concluir o processamento. O PDF original foi preservado, mas os relatórios ainda não foram gerados.";
     const transitioned = await repo.failAnalysis(analysisId, failureCode, message, executionAttempt);
     if (!transitioned) {
       logger.warn("queue_failure_ignored_stale_attempt", { ...queueContext, currentAttempt: (await repo.getAnalysis(analysisId))?.executionAttempt ?? 0 });
@@ -296,7 +359,7 @@ export async function createDispatcher(
       const analysisId = analysisIdFromJob(job);
       if (!analysisId) continue;
       const analysis = await repo.getAnalysis(analysisId);
-      if (!analysis || !processingStatuses.has(analysis.status)) continue;
+      if (!analysis || !processingAnalysisStatuses.has(analysis.status)) continue;
       if (await handleFailedJob(job, new Error(job.failedReason || "job falhou na fila"), "startup_reconciliation")) repaired += 1;
     }
     logger.info("queue_failed_reconciliation_completed", { workerInstanceId, processId: process.pid, inspected: failedJobs.length, repaired });
@@ -331,7 +394,7 @@ export async function createDispatcher(
     logger.info("analysis_enqueued", context);
     await persistQueueEvent(storage, analysisId, "info", "analysis_enqueued", context, logger);
     try {
-      await queue.add("inspect", { analysisId, executionAttempt }, { jobId, removeOnComplete: 100, removeOnFail: 100 });
+      await queue.add("inspect", { analysisId, executionAttempt }, { jobId, ...analysisQueueJobOptions(config) });
     } catch (error) {
       const racedJob = await queue.getJob(jobId).catch(() => undefined);
       if (racedJob && executionAttemptFromJob(racedJob) === executionAttempt) {
@@ -349,38 +412,86 @@ export async function createDispatcher(
   };
 
   logger.info("queue_orphan_reconciliation_started", { workerInstanceId, processId: process.pid });
+  let reconciliationLockAcquired = false;
+  let reconciliationLockHeartbeat: NodeJS.Timeout | undefined;
   try {
-    let cursor: { id: string } | undefined;
-    let inspected = 0;
-    let recovered = 0;
-    do {
-      const page = await repo.listAnalysesPage({ limit: 200, ...(cursor ? { cursor } : {}) });
-      for (const analysis of page.analyses) {
-        inspected += 1;
-        if (!processingStatuses.has(analysis.status)) continue;
+    reconciliationLockAcquired = (await connection.set(orphanRecoveryLockKey, workerInstanceId, "PX", 15 * 60 * 1000, "NX")) === "OK";
+    if (!reconciliationLockAcquired) {
+      logger.info("queue_orphan_reconciliation_skipped_locked", { workerInstanceId, processId: process.pid });
+    } else {
+      reconciliationLockHeartbeat = setInterval(() => {
+        void connection.eval(
+          "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('pexpire', KEYS[1], ARGV[2]) else return 0 end",
+          1,
+          orphanRecoveryLockKey,
+          workerInstanceId,
+          15 * 60 * 1000
+        ).then((renewed) => {
+          if (Number(renewed) !== 1) logger.warn("queue_orphan_reconciliation_lock_lost", { workerInstanceId, processId: process.pid });
+        }).catch((error) => logger.warn("queue_orphan_reconciliation_lock_renew_failed", { workerInstanceId, processId: process.pid, message: safeQueueMessage(error) }));
+      }, 60_000);
+      reconciliationLockHeartbeat.unref?.();
+      const orphaned = await findOrphanedAnalyses(repo, async (analysis) => {
+        const jobId = executionJobId(analysis.id, analysis.executionAttempt ?? 0);
+        const existing = await queue.getJob(jobId);
+        if (!existing) return false;
+        const state = await existing.getState();
+        if (state === "failed") {
+          await handleFailedJob(existing, new Error(existing.failedReason || "job falhou na fila"), "startup_reconciliation");
+          return true;
+        }
+        if (state === "completed" || state === "unknown") {
+          await existing.remove().catch(() => undefined);
+          return false;
+        }
+        return true;
+      });
+      let recovered = 0;
+      for (const orphan of orphaned) {
+        const analysis = await repo.getAnalysis(orphan.id);
+        if (!analysis || !processingAnalysisStatuses.has(analysis.status)
+          || (analysis.executionAttempt ?? 0) !== (orphan.executionAttempt ?? 0)) continue;
         const executionAttempt = analysis.executionAttempt ?? 0;
         const jobId = executionJobId(analysis.id, executionAttempt);
-        const existing = await queue.getJob(jobId);
-        if (existing) {
-          const currentState = await existing.getState();
-          if (currentState === "failed") {
-            await handleFailedJob(existing, new Error(existing.failedReason || "job falhou na fila"), "startup_reconciliation");
-            continue;
-          }
-          if (currentState !== "completed" && currentState !== "unknown") continue;
-          await existing.remove();
+        const racedJob = await queue.getJob(jobId);
+        if (racedJob) {
+          const racedState = await racedJob.getState();
+          if (racedState !== "completed" && racedState !== "unknown" && racedState !== "failed") continue;
+          await racedJob.remove().catch(() => undefined);
         }
-        const context = { workerInstanceId, processId: process.pid, analysisId: analysis.id, previousStatus: analysis.status };
+        const recoveryKey = `${orphanRecoveryCounterPrefix}:${jobId}`;
+        const recoveryCount = await connection.incr(recoveryKey);
+        if (recoveryCount === 1) await connection.expire(recoveryKey, 30 * 24 * 60 * 60);
+        if (recoveryCount > config.queueMaxAttempts) {
+          const message = "A análise permaneceu em execução após várias reinicializações e atingiu o limite de recuperação automática. Envie o PDF novamente para iniciar outra tentativa.";
+          const transitioned = await repo.failAnalysis(analysis.id, "ORPHANED_AFTER_RESTART", message, executionAttempt);
+          const context = { workerInstanceId, processId: process.pid, analysisId: analysis.id, executionAttempt, recoveryCount, code: "ORPHANED_AFTER_RESTART", message };
+          if (transitioned) {
+            logger.error("analysis_orphaned_after_restart", context);
+            await persistQueueEvent(storage, analysis.id, "error", "analysis_failed", { ...context, source: "startup_reconciliation" }, logger);
+          }
+          continue;
+        }
+        const context = { workerInstanceId, processId: process.pid, analysisId: analysis.id, previousStatus: analysis.status, executionAttempt, recoveryCount };
         logger.warn("analysis_orphan_recovered", context);
         await persistQueueEvent(storage, analysis.id, "warn", "analysis_queue_recovered", context, logger);
         await enqueueJob(analysis.id, executionAttempt);
         recovered += 1;
       }
-      cursor = page.hasMore ? page.nextCursor : undefined;
-    } while (cursor);
-    logger.info("queue_orphan_reconciliation_completed", { workerInstanceId, processId: process.pid, inspected, recovered });
+      logger.info("queue_orphan_reconciliation_completed", { workerInstanceId, processId: process.pid, inspected: orphaned.length, recovered });
+    }
   } catch (error) {
     logger.error("queue_orphan_reconciliation_failed", { workerInstanceId, processId: process.pid, message: safeQueueMessage(error) });
+  } finally {
+    if (reconciliationLockHeartbeat) clearInterval(reconciliationLockHeartbeat);
+    if (reconciliationLockAcquired) {
+      await connection.eval(
+        "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
+        1,
+        orphanRecoveryLockKey,
+        workerInstanceId
+      ).catch((error) => logger.warn("queue_orphan_reconciliation_lock_release_failed", { workerInstanceId, processId: process.pid, message: safeQueueMessage(error) }));
+    }
   }
 
   const queueHeartbeat = worker ? setInterval(() => {

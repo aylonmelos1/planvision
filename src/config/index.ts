@@ -111,6 +111,11 @@ const redisEnvironment = {
   REDIS_URL: url(undefined, ["redis:", "rediss:"])
 };
 
+const queueEnvironment = {
+  QUEUE_MAX_ATTEMPTS: integer(3, 1, 10),
+  QUEUE_BACKOFF_MS: integer(5_000, 100, 300_000)
+};
+
 const authEnvironment = {
   SINGLE_USER_PASSWORD: password,
   ADMIN_PASSWORD: password,
@@ -192,6 +197,7 @@ const configurationEnvironmentSchema = z.object({
   ...serverEnvironment,
   ...databaseEnvironment,
   ...redisEnvironment,
+  ...queueEnvironment,
   ...authEnvironment,
   ...emailEnvironment,
   ...storageEnvironment,
@@ -254,6 +260,8 @@ export type AppConfig = {
   databaseUrl?: string;
   postgresAdminDatabase: string;
   redisUrl?: string;
+  queueMaxAttempts: number;
+  queueBackoffMs: number;
   storageRoot: string;
   catalogPath: string;
   it4PdfPath: string;
@@ -338,6 +346,8 @@ export const config: AppConfig = {
   databaseUrl: environment.DATABASE_URL,
   postgresAdminDatabase: environment.POSTGRES_ADMIN_DATABASE,
   redisUrl: environment.REDIS_URL,
+  queueMaxAttempts: environment.QUEUE_MAX_ATTEMPTS,
+  queueBackoffMs: environment.QUEUE_BACKOFF_MS,
   storageRoot: environment.STORAGE_ROOT,
   catalogPath: environment.CATALOG_PATH,
   it4PdfPath: environment.IT4_PDF,

@@ -7,7 +7,7 @@ describe("configuração validada pelo esquema", () => {
     const environment = parseEnvironmentConfiguration({});
 
     expect(Object.keys(config)).toEqual([
-      "port", "host", "databaseUrl", "postgresAdminDatabase", "redisUrl", "storageRoot", "catalogPath", "it4PdfPath",
+      "port", "host", "databaseUrl", "postgresAdminDatabase", "redisUrl", "queueMaxAttempts", "queueBackoffMs", "storageRoot", "catalogPath", "it4PdfPath",
       "maxUploadBytes", "maxPages", "analysisTimeoutMs", "previewDpi", "visionDpi", "vectorLegendMatchEnabled",
       "pythonBinary", "logging", "singleUserPassword", "adminPassword", "adminUsername", "adminEmail", "emailAuth",
       "settingsEncryptionKey", "visionProvider", "muse", "gemini", "jev", "runEmbeddedWorker"
@@ -27,6 +27,8 @@ describe("configuração validada pelo esquema", () => {
       PORT: 3000,
       HOST: "127.0.0.1",
       POSTGRES_ADMIN_DATABASE: "postgres",
+      QUEUE_MAX_ATTEMPTS: 3,
+      QUEUE_BACKOFF_MS: 5_000,
       MAX_UPLOAD_BYTES: 200 * 1024 * 1024,
       MAX_PAGES: 100,
       ANALYSIS_TIMEOUT_MS: 900_000,
@@ -80,6 +82,14 @@ describe("configuração validada pelo esquema", () => {
       VISION_PROVIDER: "gemini"
     })).not.toThrow();
     expect(() => parseEnvironmentConfiguration({ NODE_ENV: "development" })).not.toThrow();
+  });
+
+  it("limita tentativas e atraso de fila a valores inteiros seguros", () => {
+    expect(parseEnvironmentConfiguration({ QUEUE_MAX_ATTEMPTS: "3", QUEUE_BACKOFF_MS: "5000" })).toMatchObject({
+      QUEUE_MAX_ATTEMPTS: 3,
+      QUEUE_BACKOFF_MS: 5_000
+    });
+    expect(() => parseEnvironmentConfiguration({ QUEUE_MAX_ATTEMPTS: "0" })).toThrow("QUEUE_MAX_ATTEMPTS");
   });
 
   it("converte strings opcionais vazias em undefined e aceita HTTP para mocks locais", () => {

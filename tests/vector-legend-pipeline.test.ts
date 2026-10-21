@@ -69,7 +69,7 @@ const vectorPageData = (rows: LegendRow[]): Partial<PipelinePage> => ({
   vectorLegendAvailable: true,
   vectorContent: { drawings: 900, textWords: 120, kind: "vector" }
 });
-const inspectionJson = (pages: PipelinePage[]) => ({ pages, findings: [], activeItemIds: [], warnings: [], provider: "fake-worker" });
+const inspectionJson = (pages: PipelinePage[]) => ({ schema_version: "planvision.worker-output.v1", pages, findings: [], activeItemIds: [], warnings: [], provider: "fake-worker" });
 
 function decision(overrides: Partial<LegendRowDecision>): LegendRowDecision {
   return { itemId: undefined, confidence: 0, probability: 0, autoAccepted: false, alternatives: [], reason: "decisão de teste", outcome: "failed", ...overrides };
@@ -147,6 +147,8 @@ function testConfig(context: Harness, overrides: Partial<AppConfig> = {}): AppCo
     port: 0,
     host: "127.0.0.1",
     postgresAdminDatabase: "postgres",
+    queueMaxAttempts: 3,
+    queueBackoffMs: 5_000,
     storageRoot: path.join(context.root, "data"),
     catalogPath: path.join(context.root, "catalog.json"),
     it4PdfPath: path.join(context.root, "it4-ausente.pdf"),

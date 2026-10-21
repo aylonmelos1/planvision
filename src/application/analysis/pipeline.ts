@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import path from "node:path";
-import { mkdir } from "node:fs/promises";
+import { mkdir, unlink } from "node:fs/promises";
 import { AnalysisProvenance, AnalysisRepository, BBox, CandidateAlternative, Catalog, CatalogItem, Confidence, Evidence, Finding, HumanReviewedOccurrenceExample, LegendRow, LegendRowDecision, PageRegionKind, PipelineOutput, PipelinePage, ProgressUpdate, VisionTile } from "../../domain/types";
 import { AppConfig, runtimeEnvironment } from "../../config/index";
 import { Storage } from "../../infrastructure/storage";
@@ -11,7 +11,7 @@ import { GeminiFlashProvider, geminiConfigurationError } from "../../adapters/ai
 import { jevConfigurationError, JevSystemOneProvider, type JevBatchProgress } from "../../adapters/ai/jev";
 import { eligibleItemsForCandidate, matchProjectCode } from "../../adapters/ai/jev-context";
 import { AUTO_APPROVE_MIN_CONFIDENCE_SCORE } from "../../domain/confidence";
-import { PlanvisionError } from "../../domain/errors";
+import { isTransientAnalysisFailure, PlanvisionError } from "../../domain/errors";
 import { AnalysisTraceLogger, LoggerLike, persistAnalysisTrace } from "../../infrastructure/logger";
 import {
   legendClassificationHeartbeatStage,
@@ -22,17 +22,11 @@ import {
   vectorMatchInspectionStage
 } from "./progress";
 import { buildAnalysisProvenance } from "../dossier/analysis-provenance";
+import { parseWorkerFailure, parseWorkerOutput, workerFailureToPlanvisionError, type WorkerInspection } from "./worker-contract";
 
 const execFileAsync = promisify(execFile);
 
-type Inspection = {
-  pages: PipelinePage[];
-  findings: Array<Omit<Finding, "id" | "analysisId" | "sheetId" | "reviewStatus"> & { pageNumber: number }>;
-  activeItemIds: string[];
-  warnings: string[];
-  provider: string;
-  vectorLegendMatchEnabled?: boolean;
-};
+type Inspection = WorkerInspection;
 
 type InspectionOptions = {
   layoutOnly?: boolean;
@@ -1367,6 +1361,131 @@ function choosePython(config: AppConfig, storage: Storage): string {
   return config.pythonBinary && config.pythonBinary !== "python3" ? config.pythonBinary : "python3";
 }
 
+function workerProcessFailure(error: unknown): PlanvisionError {
+  const candidate = error && typeof error === "object" ? error as NodeJS.ErrnoException & { killed?: boolean } : undefined;
+  const detail = (error instanceof Error ? error.message : String(error || "falha sem detalhes")).replace(/\s+/g, " ").slice(0, 300);
+  if (candidate?.code === "ETIMEDOUT" || candidate?.killed) {
+    return new PlanvisionError("WORKER_TIMEOUT", "A leitura do PDF excedeu o tempo limite; a análise será tentada novamente.", 503, { retryable: true, workerDetail: detail });
+  }
+  if (candidate?.code === "ENOENT") {
+    return new PlanvisionError("WORKER_NOT_AVAILABLE", "O utilitário de leitura do PDF não está disponível no servidor.", 500, { workerDetail: detail });
+  }
+  return new PlanvisionError("WORKER_PROCESS_FAILED", "O processo de leitura do PDF foi interrompido antes de concluir.", 503, { retryable: true, workerDetail: detail });
+}
+
+function outputContractError(problem: string): PlanvisionError {
+  const safeProblem = problem.replace(/\s+/g, " ").slice(0, 240);
+  return new PlanvisionError("WORKER_CONTRACT_INVALID", `O worker Python retornou uma resposta incompatível: ${safeProblem}`, 500, { problem: safeProblem });
+}
+
+function logWorkerContractFailure(logger: LoggerLike, analysisId: string, error: unknown): void {
+  if (!(error instanceof PlanvisionError) || error.code !== "WORKER_CONTRACT_INVALID") return;
+  const problem = typeof error.details?.problem === "string" ? error.details.problem.slice(0, 240) : error.message.slice(0, 240);
+  logger.error("worker_contract_invalid", { analysisId, problem });
+}
+
+function shouldFallbackVectorWorker(error: unknown): boolean {
+  if (!(error instanceof PlanvisionError)) return false;
+  // Timeout consumiu o orçamento total do worker; repetir sem a flag dobraria a espera.
+  return error.code === "WORKER_PROCESS_FAILED"
+    || (error.code === "WORKER_FAILED" && error.details?.workerCode === "INTERNAL");
+}
+
+async function readWorkerValue(storage: Storage, outputPath: string, optional = false): Promise<unknown> {
+  let contents: Buffer;
+  try {
+    contents = await storage.readFile(outputPath);
+  } catch (error) {
+    if (optional && (error as NodeJS.ErrnoException)?.code === "ENOENT") return undefined;
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") throw outputContractError("arquivo de saída ausente");
+    throw error;
+  }
+  try {
+    return JSON.parse(contents.toString("utf8")) as unknown;
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "JSON inválido";
+    throw outputContractError(`JSON inválido: ${detail}`);
+  }
+}
+
+async function runPythonInspection(
+  binary: string,
+  args: string[],
+  outputPath: string,
+  storage: Storage,
+  analysisId: string,
+  logger: LoggerLike,
+  timeoutMs: number
+): Promise<Inspection> {
+  await unlink(outputPath).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  try {
+    await execFileAsync(binary, args, { timeout: timeoutMs, maxBuffer: 10 * 1024 * 1024 });
+  } catch (error) {
+    let value: unknown;
+    try {
+      value = await readWorkerValue(storage, outputPath, true);
+    } catch (outputError) {
+      logWorkerContractFailure(logger, analysisId, outputError);
+      throw outputError;
+    }
+    if (value !== undefined) {
+      let failure: ReturnType<typeof parseWorkerFailure>;
+      try {
+        failure = parseWorkerFailure(value);
+      } catch (contractError) {
+        logWorkerContractFailure(logger, analysisId, contractError);
+        throw contractError;
+      }
+      if (failure) {
+        const mapped = workerFailureToPlanvisionError(failure);
+        logger.error("python_worker_failed", { analysisId, code: mapped.code, workerCode: failure.code, detail: failure.detail?.slice(0, 300) });
+        throw mapped;
+      }
+      // A nonzero process exit with malformed output is a contract error, not
+      // an opaque child-process failure.
+      try {
+        parseWorkerOutput(value);
+      } catch (contractError) {
+        logWorkerContractFailure(logger, analysisId, contractError);
+        throw contractError;
+      }
+    }
+    const processFailure = workerProcessFailure(error);
+    const detail = processFailure.details?.workerDetail;
+    logger.error("python_worker_failed", { analysisId, code: processFailure.code, detail });
+    throw processFailure;
+  }
+
+  let value: unknown;
+  try {
+    value = await readWorkerValue(storage, outputPath);
+  } catch (contractError) {
+    logWorkerContractFailure(logger, analysisId, contractError);
+    throw contractError;
+  }
+  let failure: ReturnType<typeof parseWorkerFailure>;
+  try {
+    failure = parseWorkerFailure(value);
+  } catch (contractError) {
+    logWorkerContractFailure(logger, analysisId, contractError);
+    throw contractError;
+  }
+  if (failure) {
+    const mapped = workerFailureToPlanvisionError(failure);
+    logger.error("python_worker_failed", { analysisId, code: mapped.code, workerCode: failure.code, detail: failure.detail?.slice(0, 300) });
+    throw mapped;
+  }
+  try {
+    return parseWorkerOutput(value);
+  } catch (error) {
+    const problem = error instanceof PlanvisionError ? error.details?.problem : undefined;
+    logger.error("worker_contract_invalid", { analysisId, problem: typeof problem === "string" ? problem.slice(0, 240) : "resposta inválida" });
+    throw error;
+  }
+}
+
 async function runInspection(analysisId: string, inputPath: string, storage: Storage, config: AppConfig, catalog: Catalog, logger: LoggerLike, flushTrace?: () => Promise<void>, options: InspectionOptions = {}): Promise<Inspection> {
   const jobDir = await storage.createJobDir(analysisId);
   const artifactRoot = options.artifactName ? path.join(jobDir, options.artifactName) : jobDir;
@@ -1396,19 +1515,30 @@ async function runInspection(analysisId: string, inputPath: string, storage: Sto
   if (options.forcePlanPages?.length) args.push("--force-plan-pages", options.forcePlanPages.join(","));
   if (options.vectorLegendMatch) args.push("--vector-legend-match");
   let vectorFlagEffective = options.vectorLegendMatch === true;
+  let inspection: Inspection;
   try {
-    await execFileAsync(binary, args, { timeout: config.analysisTimeoutMs, maxBuffer: 10 * 1024 * 1024 });
+    inspection = await runPythonInspection(binary, args, outputPath, storage, analysisId, logger, config.analysisTimeoutMs);
   } catch (error) {
-    if (!options.vectorLegendMatch || options.layoutOnly) throw error;
+    if (!options.vectorLegendMatch || !shouldFallbackVectorWorker(error)) throw error;
     vectorFlagEffective = false;
-    logger.warn("vector_legend_worker_retry_without_flag", { analysisId, message: error instanceof Error ? error.message : "falha desconhecida" });
-    await execFileAsync(binary, args.filter((argument) => argument !== "--vector-legend-match"), { timeout: config.analysisTimeoutMs, maxBuffer: 10 * 1024 * 1024 });
+    const failure = error as PlanvisionError;
+    const failureCode = typeof failure.details?.workerCode === "string" ? failure.details.workerCode : failure.code;
+    const reason = typeof failure.details?.workerDetail === "string" ? failure.details.workerDetail : failure.message;
+    logger.warn("vector_legend_worker_retry_without_flag", { analysisId, code: failureCode, reason: reason.slice(0, 300) });
+    inspection = await runPythonInspection(binary, args.filter((argument) => argument !== "--vector-legend-match"), outputPath, storage, analysisId, logger, config.analysisTimeoutMs);
+    inspection.warnings.push(`A comparação vetorial falhou (código ${failureCode}); a análise foi repetida sem esse recurso e seguiu pelas trilhas disponíveis.`);
+    logger.warn("vector_legend_fallback_completed", { analysisId, code: failureCode, reason: reason.slice(0, 300) });
   }
-  const inspection = await storage.readJson<Inspection>(outputPath);
-  if (!inspection || !Array.isArray(inspection.pages) || !Array.isArray(inspection.findings)) {
-    throw new PlanvisionError("INSPECTION_INVALID", "O utilitário de leitura retornou um resultado inválido", 422);
+  const failedVectorPages = options.vectorLegendMatch
+    ? inspection.pages.filter((page) => page.vectorLegendAvailable === false
+      && ["error", "module_unavailable", "pdf_unavailable", "render_unavailable"].includes((page as PipelinePage & { vectorLegendReason?: string }).vectorLegendReason || ""))
+    : [];
+  if (failedVectorPages.length > 0) {
+    const pageNumbers = failedVectorPages.map((page) => page.pageNumber);
+    const warning = `A comparação vetorial guiada pela legenda falhou nas pranchas ${pageNumbers.join(", ")} (código VECTOR_LEGEND_FAILED); essas páginas seguiram pelas trilhas disponíveis.`;
+    inspection.warnings.push(warning);
+    logger.warn("vector_legend_match_degraded", { analysisId, code: "VECTOR_LEGEND_FAILED", pageNumbers });
   }
-  if (options.vectorLegendMatch && !vectorFlagEffective) inspection.warnings.push("A comparação vetorial falhou; a análise foi repetida sem o recurso e segue o fluxo habitual por imagens.");
   inspection.vectorLegendMatchEnabled = vectorFlagEffective;
   logger.info("pdf_inspection_completed", {
     analysisId,
@@ -1544,7 +1674,18 @@ export async function finalizeReports(id: string, repo: AnalysisRepository, stor
   ], { durationMs: Date.now() - reportStartedAt });
 }
 
-export async function runAnalysis(id: string, repo: AnalysisRepository, storage: Storage, catalog: Catalog, config: AppConfig, logger: LoggerLike, executionAttempt = 0): Promise<void> {
+export type RunAnalysisOptions = { propagateFailures?: boolean };
+
+export async function runAnalysis(
+  id: string,
+  repo: AnalysisRepository,
+  storage: Storage,
+  catalog: Catalog,
+  config: AppConfig,
+  logger: LoggerLike,
+  executionAttempt = 0,
+  options: RunAnalysisOptions = {}
+): Promise<void> {
     const trace = new AnalysisTraceLogger(logger, id);
   try {
     const analysis = await repo.getAnalysis(id);
@@ -1866,6 +2007,10 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
             percent: 43
           }))
           : await detection;
+        warnings.push(...detected.warnings);
+        if (vectorLaneEnabled) {
+          inspection.vectorLegendMatchEnabled = inspection.vectorLegendMatchEnabled !== false && detected.vectorLegendMatchEnabled !== false;
+        }
         executionMetrics.stageDurationsMs!.localDetection! += Date.now() - localDetectionStartedAt;
         const detectedPages = new Map(detected.pages.map((page) => [page.pageNumber, page]));
         const vectorOnlyPageNumbers = new Set<number>();
@@ -2482,9 +2627,14 @@ export async function runAnalysis(id: string, repo: AnalysisRepository, storage:
   } catch (error) {
     const code = error instanceof PlanvisionError ? error.code : "ANALYSIS_FAILED";
     const message = error instanceof Error ? error.message : "Falha desconhecida durante a análise";
+    if (options.propagateFailures && isTransientAnalysisFailure(error)) {
+      trace.warn("analysis_transient_failure_retrying", { code, message, executionAttempt });
+      throw error;
+    }
     const markedFailed = await repo.failAnalysis(id, code, message, executionAttempt);
     if (markedFailed) trace.error("analysis_failed", { code, message, executionAttempt });
     else trace.warn("analysis_failure_ignored_superseded_attempt", { code, executionAttempt });
+    if (options.propagateFailures) throw error;
   } finally {
     await persistAnalysisTrace(trace, id, storage, logger);
   }

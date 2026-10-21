@@ -123,7 +123,43 @@ def run_worker(pdf: Path, workdir: Path, *extra: str) -> dict:
          "--preview-dir", str(workdir / "previews"), "--catalog", str(CATALOG), *extra],
         check=True, capture_output=True, text=True, timeout=600,
     )
-    return json.loads(output.read_text(encoding="utf-8"))
+    payload = json.loads(output.read_text(encoding="utf-8"))
+    if payload.get("schema_version") != "planvision.worker-output.v1":
+        raise AssertionError("worker output is missing its schema version")
+    return payload
+
+
+class WorkerOutputContractTests(unittest.TestCase):
+    def test_success_output_has_versioned_schema(self):
+        payload = worker.worker_output_payload({}, [], [], set(), [], "baseline-vector-cv")
+        self.assertEqual(payload["schema_version"], "planvision.worker-output.v1")
+        self.assertEqual(payload["provider"], "baseline-vector-cv")
+
+    def test_worker_error_is_written_as_versioned_json(self):
+        with tempfile.TemporaryDirectory(prefix="planvision-worker-error-") as temporary:
+            output = Path(temporary) / "nested" / "inspection.json"
+            worker.write_worker_error(str(output), ValueError("PDF protegido por senha não é suportado"))
+            payload = json.loads(output.read_text(encoding="utf-8"))
+        self.assertEqual(payload["schema_version"], "planvision.worker-output.v1")
+        self.assertEqual(payload["error"]["code"], "PDF_ENCRYPTED")
+        self.assertIn("protegido por senha", payload["error"]["message"])
+
+    def test_timeouts_are_marked_retryable_by_code(self):
+        payload = worker.worker_error_payload(subprocess.TimeoutExpired(["pdfinfo", "planta.pdf"], 1))
+        self.assertEqual(payload["schema_version"], "planvision.worker-output.v1")
+        self.assertEqual(payload["error"]["code"], "TIMEOUT")
+
+    def test_cli_writes_structured_error_when_pdf_cannot_be_read(self):
+        with tempfile.TemporaryDirectory(prefix="planvision-worker-cli-error-") as temporary:
+            output = Path(temporary) / "inspection.json"
+            missing_pdf = Path(temporary) / "missing.pdf"
+            arguments = [str(WORKER), "--input", str(missing_pdf), "--output", str(output), "--preview-dir", str(Path(temporary) / "previews"), "--catalog", str(CATALOG)]
+            with mock.patch.object(sys, "argv", arguments):
+                result = worker.main()
+            payload = json.loads(output.read_text(encoding="utf-8"))
+        self.assertEqual(result, 1)
+        self.assertEqual(payload["schema_version"], "planvision.worker-output.v1")
+        self.assertEqual(payload["error"]["code"], "PDF_UNREADABLE")
 
 
 @unittest.skipUnless(POPPLER and PLANTA_EXEMPLO.exists() and CATALOG.exists(), "poppler/PDF de exemplo ausentes")

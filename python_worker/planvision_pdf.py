@@ -2697,7 +2697,7 @@ def process_page(
     return page_output, label_findings
 
 
-def main() -> int:
+def _run_worker() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--input", required=True)
     parser.add_argument("--output", required=True)
@@ -2785,18 +2785,91 @@ def main() -> int:
         warnings.append("Nenhuma prancha foi classificada como planta")
     if not cv2 or not np:
         warnings.append("Resultado visual incompleto: instale PyMuPDF/OpenCV para o baseline completo")
-    payload = {
-        "document": info,
-        "pages": pages,
-        "findings": findings,
-        "activeItemIds": sorted(active_item_ids),
-        "warnings": list(dict.fromkeys(warnings)),
-        "provider": "baseline-vector-ocr-cv" if any(page.get("ocrUsed") for page in pages) else "baseline-vector-cv",
-    }
+    payload = worker_output_payload(
+        info,
+        pages,
+        findings,
+        active_item_ids,
+        list(dict.fromkeys(warnings)),
+        "baseline-vector-ocr-cv" if any(page.get("ocrUsed") for page in pages) else "baseline-vector-cv",
+    )
     Path(output_filename).parent.mkdir(parents=True, exist_ok=True)
     with open(output_filename, "w", encoding="utf-8") as stream:
         json.dump(payload, stream, ensure_ascii=False, indent=2)
     return 0
+
+
+def worker_output_payload(
+    document: dict[str, Any],
+    pages: list[dict[str, Any]],
+    findings: list[dict[str, Any]],
+    active_item_ids: set[str],
+    warnings: list[str],
+    provider: str,
+) -> dict[str, Any]:
+    return {
+        "schema_version": "planvision.worker-output.v1",
+        "document": document,
+        "pages": pages,
+        "findings": findings,
+        "activeItemIds": sorted(active_item_ids),
+        "warnings": warnings,
+        "provider": provider,
+    }
+
+
+def worker_error_payload(error: Exception) -> dict[str, Any]:
+    if isinstance(error, subprocess.TimeoutExpired):
+        code = "TIMEOUT"
+        message = "A leitura do PDF excedeu o tempo limite."
+    elif isinstance(error, ValueError) and "protegido por senha" in str(error).lower():
+        code = "PDF_ENCRYPTED"
+        message = "O PDF está protegido por senha e não pode ser analisado."
+    elif isinstance(error, ValueError) and "limite" in str(error).lower() and "página" in str(error).lower():
+        code = "PDF_TOO_MANY_PAGES"
+        message = "O PDF excede o limite de páginas permitido para análise."
+    elif isinstance(error, ValueError) and "sem páginas" in str(error).lower():
+        code = "PDF_UNREADABLE"
+        message = "Não foi possível ler o PDF. Confira se o arquivo não está corrompido."
+    elif isinstance(error, subprocess.CalledProcessError):
+        command = error.cmd[0] if isinstance(error.cmd, (list, tuple)) and error.cmd else str(error.cmd)
+        if Path(command).name == "pdfinfo":
+            code = "PDF_UNREADABLE"
+            message = "Não foi possível ler o PDF. Confira se o arquivo não está corrompido."
+        else:
+            code = "OCR_FAILED"
+            message = "Não foi possível extrair o conteúdo do PDF para análise."
+    elif isinstance(error, FileNotFoundError):
+        code = "OCR_FAILED"
+        message = "Um utilitário necessário para ler o PDF não está disponível no servidor."
+    else:
+        code = "INTERNAL"
+        message = "Ocorreu uma falha inesperada durante a leitura do PDF."
+    detail = " ".join(str(error).split())[:300]
+    return {
+        "schema_version": "planvision.worker-output.v1",
+        "error": {"code": code, "message": message, "detail": detail},
+    }
+
+
+def write_worker_error(output_filename: str, error: Exception) -> None:
+    payload = worker_error_payload(error)
+    destination = Path(output_filename).resolve()
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with open(destination, "w", encoding="utf-8") as stream:
+        json.dump(payload, stream, ensure_ascii=False, indent=2)
+
+
+def main() -> int:
+    output_parser = argparse.ArgumentParser(add_help=False)
+    output_parser.add_argument("--output")
+    output_args, _ = output_parser.parse_known_args()
+    try:
+        return _run_worker()
+    except Exception as error:
+        if output_args.output:
+            write_worker_error(output_args.output, error)
+        return 1
 
 
 if __name__ == "__main__":
