@@ -1,6 +1,8 @@
 import { Logger as TslogLogger } from "tslog";
 import { config } from "../config/index";
 import type { Storage } from "./storage";
+import { currentObservabilityContext } from "./observability-context";
+import { observeLoggedMetric } from "./observability-metrics";
 
 export type LoggerLike = {
   info: (...args: unknown[]) => void;
@@ -419,14 +421,19 @@ export class TslogAdapter implements LoggerLike {
 
   private write(level: LogLevel, args: unknown[]): void {
     const { event, context } = normalizeArgs(args);
+    const asyncContext = currentObservabilityContext();
     const record = sanitize({
       timestamp: new Date().toISOString(),
       level,
       service: this.service,
       event,
       ...this.baseContext,
+      ...(asyncContext?.requestId ? { requestId: asyncContext.requestId } : {}),
+      ...(asyncContext?.analysisId ? { analysisId: asyncContext.analysisId } : {}),
+      ...(asyncContext?.executionAttempt !== undefined ? { executionAttempt: asyncContext.executionAttempt } : {}),
       ...context
     }) as LogRecord;
+    observeLoggedMetric(event, record);
     const pretty = formatPrettyLog(event, record, level);
     if (this.format === "pretty") {
       if (shouldSuppressPrettyLog(event, record) || this.shouldSuppressRepeatedProgress(event, record)) return;
@@ -515,9 +522,16 @@ export class AnalysisTraceLogger implements LoggerLike {
 
   private capture(level: LogLevel, args: unknown[]): void {
     const { event, context } = normalizeArgs(args);
-    const record = createTraceEvent(level, event, this.analysisId, context);
+    const asyncContext = currentObservabilityContext();
+    const traceContext = {
+      ...(asyncContext?.requestId ? { requestId: asyncContext.requestId } : {}),
+      ...(asyncContext?.analysisId ? { analysisId: asyncContext.analysisId } : {}),
+      ...(asyncContext?.executionAttempt !== undefined ? { executionAttempt: asyncContext.executionAttempt } : {}),
+      ...context
+    };
+    const record = createTraceEvent(level, event, this.analysisId, traceContext);
     this.events.push(record);
-    this.delegate[level](event, { ...context, analysisId: this.analysisId });
+    this.delegate[level](event, { ...traceContext, analysisId: this.analysisId });
   }
 }
 

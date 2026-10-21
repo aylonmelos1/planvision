@@ -9,7 +9,7 @@ describe("configuração validada pelo esquema", () => {
     expect(Object.keys(config)).toEqual([
       "port", "host", "publicOrigin", "trustProxy", "clientIpHeader", "databaseUrl", "postgresAdminDatabase", "redisUrl", "queueMaxAttempts", "queueBackoffMs", "storageRoot", "catalogPath", "it4PdfPath",
       "maxUploadBytes", "maxPages", "analysisTimeoutMs", "previewDpi", "visionDpi", "vectorLegendMatchEnabled",
-      "pythonBinary", "logging", "singleUserPassword", "adminPassword", "adminUsername", "adminEmail", "emailAuth",
+      "pythonBinary", "logging", "observability", "aiUsagePricing", "singleUserPassword", "adminPassword", "adminUsername", "adminEmail", "emailAuth",
       "settingsEncryptionKey", "visionProvider", "muse", "gemini", "jev", "runEmbeddedWorker"
     ]);
     expect(Object.keys(config.logging || {})).toEqual(["format", "level"]);
@@ -50,6 +50,10 @@ describe("configuração validada pelo esquema", () => {
     expect(environment.REDIS_URL).toBeUndefined();
     expect(environment.PUBLIC_ORIGIN).toBeUndefined();
     expect(environment.CLIENT_IP_HEADER).toBeUndefined();
+    expect(environment.SENTRY_TRACES_SAMPLE_RATE).toBe(0);
+    expect(environment.METRICS_WEB_PORT).toBe(9464);
+    expect(environment.METRICS_WORKER_PORT).toBe(9465);
+    expect(environment.AI_USAGE_PRICING).toBeUndefined();
   });
 
   it("normaliza a origem pública e o cabeçalho de IP e restringe PUBLIC_ORIGIN a uma origem HTTP(S)", () => {
@@ -195,6 +199,17 @@ describe("configuração validada pelo esquema", () => {
     expect(validateRuntimeSettingValue("AUTH_EMAIL_API_URL", "http://localhost:4010/emails", "development")).toBe("http://localhost:4010/emails");
     expect(() => validateRuntimeSettingValue("JEV_ENDPOINT", "http://localhost:4020/v2/process", "production")).toThrow("HTTPS em produção");
     expect(() => validateRuntimeSettingValue("AUTH_EMAIL_API_URL", "http://localhost:4010/emails", "production")).toThrow("HTTPS em produção");
+  });
+
+  it("valida preços opcionais por provedor e modelo sem exigir preço durante o boot", () => {
+    expect(parseEnvironmentConfiguration({}).AI_USAGE_PRICING).toBeUndefined();
+    expect(validateRuntimeSettingValue("AI_USAGE_PRICING", JSON.stringify({
+      "jev:jev-latest": { inputUsdPerMillion: 0.2, outputUsdPerMillion: 0.8 }
+    }))).toContain("jev:jev-latest");
+    expect(() => validateRuntimeSettingValue("AI_USAGE_PRICING", "{invalido")).toThrow("JSON válido");
+    expect(() => validateRuntimeSettingValue("AI_USAGE_PRICING", JSON.stringify({
+      "jev:jev-latest": { inputUsdPerMillion: -1, outputUsdPerMillion: 0.8 }
+    }))).toThrow("preços numéricos não negativos");
   });
 
   it("valida a chave mestra sem repetir seu valor no erro", () => {

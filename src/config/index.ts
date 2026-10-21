@@ -126,6 +126,15 @@ const serverEnvironment = {
   )
 };
 
+const observabilityEnvironment = {
+  SENTRY_DSN: url(),
+  SENTRY_ENVIRONMENT: optionalText,
+  SENTRY_TRACES_SAMPLE_RATE: decimal(0, 0, 1),
+  METRICS_TOKEN: optionalSecret,
+  METRICS_WEB_PORT: integer(9464, 1, 65_535),
+  METRICS_WORKER_PORT: integer(9465, 1, 65_535)
+};
+
 const databaseEnvironment = {
   DATABASE_URL: url(undefined, ["postgres:", "postgresql:"]),
   POSTGRES_ADMIN_DATABASE: text("postgres")
@@ -175,6 +184,7 @@ const analysisEnvironment = {
   PREVIEW_DPI: integer(108),
   VISION_DPI: integer(180),
   VECTOR_LEGEND_MATCH_ENABLED: boolean(false),
+  AI_USAGE_PRICING: z.preprocess(emptyToUndefined, z.string().trim().max(2_000).optional()),
   VISION_PROVIDER: z.preprocess(
     (value) => typeof value === "string" ? value.trim().toLowerCase() || undefined : value,
     z.enum(["muse", "gemini"], { error: "valores aceitos: muse, gemini" }).default("muse")
@@ -219,6 +229,7 @@ const workerEnvironment = { RUN_EMBEDDED_WORKER: boolean(true) };
 
 const configurationEnvironmentSchema = z.object({
   ...serverEnvironment,
+  ...observabilityEnvironment,
   ...databaseEnvironment,
   ...redisEnvironment,
   ...queueEnvironment,
@@ -303,6 +314,15 @@ export type AppConfig = {
     format: "json" | "pretty";
     level: "SILLY" | "TRACE" | "DEBUG" | "INFO" | "WARN" | "ERROR" | "FATAL";
   };
+  observability?: {
+    sentryDsn?: string;
+    sentryEnvironment: string;
+    sentryTracesSampleRate: number;
+    metricsToken?: string;
+    metricsWebPort: number;
+    metricsWorkerPort: number;
+  };
+  aiUsagePricing?: string;
   singleUserPassword?: string;
   adminPassword?: string;
   adminUsername: string;
@@ -389,6 +409,15 @@ export const config: AppConfig = {
   vectorLegendMatchEnabled: environment.VECTOR_LEGEND_MATCH_ENABLED,
   pythonBinary: environment.PYTHON_BINARY,
   logging: { format: environment.LOG_FORMAT, level: environment.LOG_LEVEL },
+  observability: {
+    sentryDsn: environment.SENTRY_DSN,
+    sentryEnvironment: environment.SENTRY_ENVIRONMENT || environment.NODE_ENV || "development",
+    sentryTracesSampleRate: environment.SENTRY_TRACES_SAMPLE_RATE,
+    metricsToken: environment.METRICS_TOKEN,
+    metricsWebPort: environment.METRICS_WEB_PORT,
+    metricsWorkerPort: environment.METRICS_WORKER_PORT
+  },
+  aiUsagePricing: environment.AI_USAGE_PRICING,
   singleUserPassword: environment.SINGLE_USER_PASSWORD,
   adminPassword: environment.ADMIN_PASSWORD,
   adminUsername: environment.PLANVISION_ADMIN_USERNAME,

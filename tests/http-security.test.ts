@@ -99,6 +99,7 @@ describe("segurança HTTP", () => {
       expect(body).toMatchObject({ error: { code: "INTERNAL_ERROR", message: "Ocorreu um erro interno. Tente novamente mais tarde." } });
       expect(body.error.correlationId).toMatch(/^[0-9a-f-]{36}$/i);
       expect(response.headers.get("x-correlation-id")).toBe(body.error.correlationId);
+      expect(response.headers.get("x-request-id")).toBe(body.error.correlationId);
       expect(JSON.stringify(body)).not.toContain(databaseError.message);
       expect(errorLog).toHaveBeenCalledWith("http_request_failed", expect.objectContaining({
         correlationId: body.error.correlationId,

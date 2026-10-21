@@ -21,6 +21,22 @@ O workflow exige três secrets no ambiente GitHub `production`:
 
 A porta SSH é opcional: crie a variável `VPS_PORT` no ambiente `production`; sem ela, o workflow usa `22`. A chave pública da VPS já está fixada em [`deploy/production_known_hosts`](../deploy/production_known_hosts). O workflow valida a chave privada e a identidade do servidor antes de abrir a conexão.
 
+## Métricas Prometheus
+
+Os endpoints `/metrics` não fazem parte do servidor HTTP público. Cada processo PM2 expõe um listener separado vinculado a `127.0.0.1`: web em `METRICS_WEB_PORT` (padrão `9464`) e worker em `METRICS_WORKER_PORT` (padrão `9465`). O Prometheus deve rodar na mesma VPS e raspar os dois listeners:
+
+```yaml
+scrape_configs:
+  - job_name: planvision-web
+    static_configs:
+      - targets: [127.0.0.1:9464]
+  - job_name: planvision-worker
+    static_configs:
+      - targets: [127.0.0.1:9465]
+```
+
+Se `METRICS_TOKEN` estiver definido, inclua `authorization: { type: Bearer, credentials_file: /caminho/seguro/metrics-token }` em ambos os jobs; o arquivo deve conter apenas o token. O listener exige loopback e, quando configurado, também o token. O processo web expõe contagem e duração HTTP e estados de análise observados pela API. O worker expõe profundidade da fila, duração das análises e da inspeção Python, chamadas/latência/tokens de IA e estados finais que ele observa. Os dois registries são locais a cada processo e não são agregados entre si.
+
 ## Verificações do CI
 
 Pull requests para `master` e pushes para `master` ou `development` executam lint, typecheck (`tsc --noEmit`), build, testes Node com PostgreSQL 16, verificam o serviço Redis 7 e executam testes Python. O job Python usa a versão de `.python-version`, instala Poppler, Tesseract em português e bibliotecas do OpenCV, e instala `python_worker/requirements.txt` com hashes. A suíte Node recebe `PLANVISION_TEST_DATABASE_URL` e `REDIS_URL`; não há teste de fila que hoje seja pulado por falta de Redis.

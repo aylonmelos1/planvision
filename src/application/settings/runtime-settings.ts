@@ -10,6 +10,7 @@ export type RuntimeSettingDefinition = {
 };
 
 export const runtimeSettingDefinitions: RuntimeSettingDefinition[] = [
+  { key: "AI_USAGE_PRICING", envName: "AI_USAGE_PRICING", group: "analysis", label: "Preços de IA (USD por milhão de tokens)", description: "JSON opcional por chave provedor:model, com inputUsdPerMillion e outputUsdPerMillion. Sem tabela válida, o custo fica como não configurado.", kind: "text" },
   { key: "ANALYSIS_TIMEOUT_MS", envName: "ANALYSIS_TIMEOUT_MS", group: "analysis", label: "Tempo limite da análise (ms)", description: "Tempo máximo de processamento de uma planta.", kind: "integer", min: 60_000, max: 1_800_000, step: 30_000 },
   { key: "MAX_PAGES", envName: "MAX_PAGES", group: "analysis", label: "Máximo de páginas do PDF", description: "Limite de páginas processadas por documento.", kind: "integer", min: 1, max: 300, step: 1 },
   { key: "MAX_UPLOAD_BYTES", envName: "MAX_UPLOAD_BYTES", group: "analysis", label: "Tamanho máximo do PDF (bytes)", description: "Limite do arquivo enviado para análise.", kind: "integer", min: 1_048_576, max: 1_073_741_824, step: 1_048_576 },
@@ -79,6 +80,20 @@ export function validateRuntimeSettingValue(key: string, value: unknown, nodeEnv
   const text = value.trim();
   if (definition.kind === "secret" && !text) throw new PlanvisionError("INVALID_RUNTIME_SETTING", `${definition.label}: informe uma chave`, 400);
   if (definition.kind === "select" && !definition.allowCustom && !definition.options?.includes(text)) throw new PlanvisionError("INVALID_RUNTIME_SETTING", `${definition.label}: opção inválida`, 400);
+  if (key === "AI_USAGE_PRICING" && text) {
+    let table: unknown;
+    try { table = JSON.parse(text); } catch { throw new PlanvisionError("INVALID_RUNTIME_SETTING", `${definition.label}: informe um JSON válido`, 400); }
+    if (!table || typeof table !== "object" || Array.isArray(table)) throw new PlanvisionError("INVALID_RUNTIME_SETTING", `${definition.label}: esperado um objeto JSON`, 400);
+    for (const [priceKey, value] of Object.entries(table as Record<string, unknown>)) {
+      if (!/^(jev|muse|gemini):.{1,100}$/.test(priceKey) || !value || typeof value !== "object" || Array.isArray(value)) {
+        throw new PlanvisionError("INVALID_RUNTIME_SETTING", `${definition.label}: chave ou preço inválido`, 400);
+      }
+      const price = value as Record<string, unknown>;
+      if ([price.inputUsdPerMillion, price.outputUsdPerMillion].some((amount) => typeof amount !== "number" || !Number.isFinite(amount) || amount < 0)) {
+        throw new PlanvisionError("INVALID_RUNTIME_SETTING", `${definition.label}: informe preços numéricos não negativos para entrada e saída`, 400);
+      }
+    }
+  }
   if (key === "JEV_ENDPOINT" || key === "MUSE_BASE_URL" || key === "AUTH_EMAIL_API_URL") {
     let url: URL;
     try { url = new URL(text); } catch { throw new PlanvisionError("INVALID_RUNTIME_SETTING", `${definition.label}: URL inválida`, 400); }
@@ -95,6 +110,7 @@ export function validateRuntimeSettingValue(key: string, value: unknown, nodeEnv
 
 function configValue(config: AppConfig, key: string): string | number | boolean | undefined {
   switch (key) {
+    case "AI_USAGE_PRICING": return config.aiUsagePricing;
     case "ANALYSIS_TIMEOUT_MS": return config.analysisTimeoutMs;
     case "MAX_PAGES": return config.maxPages;
     case "MAX_UPLOAD_BYTES": return config.maxUploadBytes;
@@ -145,6 +161,7 @@ function withValue(config: AppConfig, key: string, value: string | number | bool
   };
   const emailAuth = next.emailAuth!;
   switch (key) {
+    case "AI_USAGE_PRICING": next.aiUsagePricing = value as string; return next;
     case "ANALYSIS_TIMEOUT_MS": next.analysisTimeoutMs = value as number; return next;
     case "MAX_PAGES": next.maxPages = value as number; return next;
     case "MAX_UPLOAD_BYTES": next.maxUploadBytes = value as number; return next;

@@ -6,6 +6,9 @@ import { currentReviewWarnings } from "../../application/review-warnings";
 import { toHumanReviewedOccurrenceExample, toHumanReviewedRejectionExample } from "../../domain/review-learning";
 import {
   AddFindingInput,
+  AnalysisAiUsageInput,
+  AnalysisAiUsagePeriodSummary,
+  AnalysisAiUsageRecord,
   AnalysisDossierEvent,
   AnalysisDossierEventType,
   AnalysisDossierReflection,
@@ -89,6 +92,7 @@ function dossierSnapshot(snapshot: ReviewSnapshot): ReviewSnapshot {
 
 export class MemoryRepository implements AnalysisRepository {
   private readonly analyses = new Map<string, MemoryAnalysis>();
+  private readonly aiUsage = new Map<string, AnalysisAiUsageRecord[]>();
   private readonly pendingAnalysisStorageCleanup = new Set<string>();
   private readonly catalog: Catalog;
   private historySequence = 0;
@@ -103,6 +107,88 @@ export class MemoryRepository implements AnalysisRepository {
 
   async saveRuntimeSettings(_settings: RuntimeSettingRecord[], _resetKeys: string[] = []): Promise<void> {
     throw new PlanvisionError("DATABASE_REQUIRED", "As configurações administrativas persistentes precisam de DATABASE_URL e PostgreSQL", 503);
+  }
+
+  async recordAnalysisAiUsage(analysisId: string, usage: AnalysisAiUsageInput): Promise<void> {
+    this.requireState(analysisId);
+    const records = this.aiUsage.get(analysisId) || [];
+    records.push({ ...usage, id: records.length + 1, analysisId, createdAt: now() });
+    this.aiUsage.set(analysisId, records);
+  }
+
+  async listAnalysisAiUsage(analysisId: string): Promise<AnalysisAiUsageRecord[]> {
+    this.requireState(analysisId);
+    return (this.aiUsage.get(analysisId) || []).map((record) => ({ ...record }));
+  }
+
+  async listAnalysisAiUsageBetween(from: string, to: string): Promise<AnalysisAiUsageRecord[]> {
+    const fromTime = Date.parse(from);
+    const toTime = Date.parse(to);
+    return [...this.aiUsage.values()].flat()
+      .filter((record) => Date.parse(record.createdAt) >= fromTime && Date.parse(record.createdAt) < toTime)
+      .map((record) => ({ ...record }));
+  }
+
+  async summarizeAnalysisAiUsageBetween(from: string, to: string): Promise<AnalysisAiUsagePeriodSummary> {
+    const fromTime = Date.parse(from);
+    const toTime = Date.parse(to);
+    const records = [...this.aiUsage.values()].flat()
+      .filter((record) => Date.parse(record.createdAt) >= fromTime && Date.parse(record.createdAt) < toTime);
+    const analysisIds = new Set(records.map((record) => record.analysisId));
+    const groups = new Map<string, {
+      group: AnalysisAiUsagePeriodSummary["groups"][number];
+      analysisIds: Set<string>;
+      inputUnknown: boolean;
+      outputUnknown: boolean;
+      costUnknown: boolean;
+    }>();
+    for (const record of records) {
+      const key = JSON.stringify([record.provider, record.model, record.success, record.fromCache, record.costStatus]);
+      let entry = groups.get(key);
+      if (!entry) {
+        entry = {
+          group: {
+            provider: record.provider,
+            model: record.model,
+            status: record.success ? "success" : "failure",
+            fromCache: record.fromCache,
+            costStatus: record.costStatus,
+            calls: 0,
+            analyses: 0,
+            inputTokens: 0,
+            outputTokens: 0,
+            unknownTokenCalls: 0,
+            latencyMs: 0,
+            estimatedCostUsd: 0
+          },
+          analysisIds: new Set(),
+          inputUnknown: false,
+          outputUnknown: false,
+          costUnknown: false
+        };
+        groups.set(key, entry);
+      }
+      entry.group.calls += 1;
+      entry.analysisIds.add(record.analysisId);
+      entry.group.latencyMs += record.latencyMs;
+      if (record.inputTokens === null) entry.inputUnknown = true;
+      else if (entry.group.inputTokens !== null) entry.group.inputTokens += record.inputTokens;
+      if (record.outputTokens === null) entry.outputUnknown = true;
+      else if (entry.group.outputTokens !== null) entry.group.outputTokens += record.outputTokens;
+      if (record.inputTokens === null || record.outputTokens === null) entry.group.unknownTokenCalls += 1;
+      if (record.estimatedCostUsd === null) entry.costUnknown = true;
+      else if (entry.group.estimatedCostUsd !== null) entry.group.estimatedCostUsd += record.estimatedCostUsd;
+    }
+    return {
+      analyses: analysisIds.size,
+      groups: [...groups.values()].map(({ group, analysisIds: ids, inputUnknown, outputUnknown, costUnknown }) => ({
+        ...group,
+        analyses: ids.size,
+        inputTokens: inputUnknown ? null : group.inputTokens,
+        outputTokens: outputUnknown ? null : group.outputTokens,
+        estimatedCostUsd: costUnknown ? null : group.estimatedCostUsd
+      }))
+    };
   }
 
   async getCurrentCatalog(): Promise<Catalog> { return this.catalog; }
@@ -228,6 +314,7 @@ export class MemoryRepository implements AnalysisRepository {
       throw new PlanvisionError("ANALYSIS_IN_PROGRESS", "Uma análise em andamento não pode ser excluída", 409);
     }
     this.analyses.delete(id);
+    this.aiUsage.delete(id);
     this.pendingAnalysisStorageCleanup.add(id);
   }
 
