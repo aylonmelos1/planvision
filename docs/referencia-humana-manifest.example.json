@@ -1,0 +1,12 @@
+{
+  "schemaVersion": "planvision.evaluation-manifest.v1",
+  "iouThreshold": 0.5,
+  "runs": [
+    {
+      "runId": "substituir-pelo-id-da-analise",
+      "track": "baseline-ou-candidate",
+      "referenceFile": "references/planta-exemplo.v1.json",
+      "dossierFile": "dossiers/id-da-analise.json"
+    }
+  ]
+}
