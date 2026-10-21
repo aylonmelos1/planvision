@@ -9,7 +9,11 @@ src/generated/prisma/
 .claude
 .codex
 .opencode
-docs/
+/docs/PLANTA_EXEMPLO.pdf
+/docs/it_04-2016_-_simbolos_graficos.pdf
+/docs/planta_completa/
+/docs/*.pdf
+/docs/output/
 data/jobs/
 data/runtime/
 data/cache/

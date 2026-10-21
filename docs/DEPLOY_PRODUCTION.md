@@ -1,38 +1,50 @@
 # Publicação em produção
 
-O PlanVision é executado na VPS pelo PM2. O arquivo [`ecosystem.config.cjs`](../ecosystem.config.cjs) declara o processo `PlanVision`; o workflow [`ci.yml`](../.github/workflows/ci.yml) usa esse arquivo para iniciar ou recarregar o processo existente depois de validar cada release.
+O PlanVision é executado na VPS pelo PM2 em dois processos: `planvision-web` serve a API e a interface; `planvision-worker` consome a fila BullMQ. O arquivo [`ecosystem.config.cjs`](../ecosystem.config.cjs) declara ambos e o workflow [`ci.yml`](../.github/workflows/ci.yml) publica apenas releases validadas de `master`.
 
-O deploy não cria containers nem bancos. Ele mantém o `.env` em `~/planvision/.env` e os arquivos persistentes em `~/planvision/data`, cria uma pasta de código independente por release e faz esses dois caminhos apontarem para os dados que já existem. PostgreSQL, Redis, proxy HTTPS, DNS, firewall e backups continuam sob a configuração atual da VPS.
+Cada release tem sua própria pasta de código e dependências. O deploy liga `~/planvision/.env` e `~/planvision/data` a esses diretórios, compartilhados pelos dois processos. PostgreSQL, Redis, proxy HTTPS, DNS e firewall continuam sob a configuração atual da VPS. Backup está fora do fluxo enquanto o sistema estiver em desenvolvimento.
 
 ## O que precisa existir na VPS
 
-- PM2 instalado na conta de `VPS_USER` e o processo atual chamado `PlanVision`.
-- NVM em `~/.nvm`, para instalar/selecionar a versão indicada em `.nvmrc` (`22.23.2`).
-- `~/planvision/.env` com a configuração de produção atual.
+- PM2 instalado na conta de `VPS_USER`.
+- NVM em `~/.nvm`, para instalar a versão Node de `.nvmrc` (`22.23.2`).
+- `~/planvision/.env` com `DATABASE_URL` e `REDIS_URL` de produção, além das demais configurações atuais.
 - `~/planvision/data` com os arquivos persistentes existentes.
 - Permissão para instalar pacotes do sistema (`sudo` ou conta root) na primeira execução de `install:all`.
 - Espaço em disco para releases, dependências Node e ambientes Python versionados. Releases e ambientes anteriores são mantidos para rollback.
 
-O workflow exige os três secrets do ambiente GitHub `production`:
+O workflow exige três secrets no ambiente GitHub `production`:
 
 - `VPS_HOST`: IP ou nome DNS da VPS.
 - `VPS_USER`: usuário SSH da VPS.
 - `VPS_SSH_KEY`: chave privada OpenSSH sem passphrase, autorizada para esse usuário.
 
-A porta é opcional: crie a variável `VPS_PORT` no ambiente `production`; sem ela, o workflow usa `22`. A chave pública do servidor já está fixada em [`deploy/production_known_hosts`](../deploy/production_known_hosts), então não é preciso criar um secret para `known_hosts`. O workflow valida a chave privada antes de abrir uma conexão e falha claramente se algum dado estiver ausente ou inválido.
+A porta SSH é opcional: crie a variável `VPS_PORT` no ambiente `production`; sem ela, o workflow usa `22`. A chave pública da VPS já está fixada em [`deploy/production_known_hosts`](../deploy/production_known_hosts). O workflow valida a chave privada e a identidade do servidor antes de abrir a conexão.
 
-## Etapas do workflow
+## Verificações do CI
 
-1. Pull requests e pushes para `master` ou `development` executam `npm ci`, auditoria de dependências, compilação, testes com PostgreSQL temporário e validação do ecosystem/deploy.
-2. Somente pushes para `master` ou execução manual no `master` publicam na VPS; pushes para `development` executam as verificações sem publicar.
-3. No deploy de `master`, o workflow arquiva o commit aprovado e transfere-o por SSH para `~/planvision/releases/<commit>-<run>-<tentativa>`.
-4. Na nova pasta, o servidor liga `data` e `.env` aos caminhos persistentes e executa `npm run install:all -- --production`. O script instala/seleciona o Node do `.nvmrc`, roda `npm ci`, compila o app, prepara Python 3.11 com o lock de `python_worker/requirements.txt` e instala Poppler, Tesseract em português e as bibliotecas do OpenCV. O ambiente Python é versionado em `~/planvision/python-envs` e fica ligado à release; o `ecosystem.config.cjs` passa seu interpretador absoluto ao processo PM2. Dependências de desenvolvimento do Node são removidas ao final.
-5. O script carrega o ecosystem com `pm2 startOrReload ... --env production --update-env`. O nome do processo é sempre `PlanVision`; nenhum outro processo PM2 é alterado.
-6. O deploy espera `/readyz`, salva a lista do PM2 e registra qual release está ativa. Em caso de falha, tenta recarregar a release anterior. Na primeira migração, pode retornar à instalação PM2 legada que já existia na pasta `~/planvision`.
+Pull requests para `master` e pushes para `master` ou `development` executam lint, typecheck (`tsc --noEmit`), build, testes Node com PostgreSQL 16, verificam o serviço Redis 7 e executam testes Python. O job Python usa a versão de `.python-version`, instala Poppler, Tesseract em português e bibliotecas do OpenCV, e instala `python_worker/requirements.txt` com hashes. A suíte Node recebe `PLANVISION_TEST_DATABASE_URL` e `REDIS_URL`; não há teste de fila que hoje seja pulado por falta de Redis.
 
-O processo atual usa o worker embutido (`RUN_EMBEDDED_WORKER=true` no `.env`), portanto continua sendo um processo PM2 único. O `kill_timeout` de 31 minutos permite que o encerramento aguarde uma análise ativa. Não altere esse modo para API e worker separados sem planejar a migração da fila e a operação dos processos.
+O lint usa ESLint flat config e `typescript-eslint` recomendado. As ocorrências atuais em regras recomendadas são avisos contados em [`eslint.config.mjs`](../eslint.config.mjs); o CI falha quando houver erros de lint. Os testes de integração PostgreSQL recebem um banco temporário dedicado. O deploy de produção só é iniciado após os jobs de verificação.
 
-Para rollback manual, use o diretório da release anterior e salve a lista PM2:
+## Deploy e smoke test
+
+1. Só pushes para `master` ou execução manual em `master` publicam; `development` e pull requests executam as verificações.
+2. O workflow arquiva o commit validado e transfere-o para `~/planvision/releases/<commit>-<run>-<tentativa>` por SSH.
+3. O script liga `.env` e `data` à release, instala Node e Python, sincroniza as dependências e compila a aplicação. O ambiente Python é versionado em `~/planvision/python-envs` e ligado à release.
+4. O PM2 inicia ou recarrega `planvision-web` com `RUN_EMBEDDED_WORKER=false` e `planvision-worker` com `node dist/src/runtime/worker.js`. O worker recebe `kill_timeout` de 31 minutos para permitir a drenagem de uma análise ativa.
+5. Depois de `/readyz`, [`deploy/smoke-test.sh`](../deploy/smoke-test.sh) verifica `/healthz` 200, `/readyz` 200, `/login` 200 com HTML, `GET /api/v1/analyses` sem sessão com 401 e `planvision-worker` online no PM2.
+6. Só após o smoke test o script salva a lista PM2 e atualiza `~/planvision/.current_release`. Qualquer falha ao iniciar, ficar pronto ou passar no smoke test inicia o rollback.
+
+### Primeira migração do processo único
+
+O primeiro deploy após esta mudança, partindo do app PM2 antigo `PlanVision`, identifica a release ativa pelo marcador anterior ou pelo diretório do processo e guarda uma configuração de fallback. Como o processo antigo e `planvision-web` usam a mesma porta, o deploy encerra o app legado antes de iniciar `planvision-web` e `planvision-worker`. A web fica indisponível durante essa troca; se uma análise estiver em andamento, a drenagem pode manter a janela sem web por até cerca de 31 minutos. Faça esse primeiro deploy em horário sem uso.
+
+Nos deploys seguintes, durante a drenagem, a web da nova release pode estar ativa enquanto o worker antigo ainda termina a análise em andamento. Assim, pode haver temporariamente uma web nova atendida por um worker da versão anterior; o worker novo só assume após a saída do processo antigo.
+
+Se o início ou smoke test da nova release falhar, o deploy remove `planvision-web` e `planvision-worker` e recarrega a configuração anterior. Quando a release anterior também era de processo único, o fallback mantém `RUN_EMBEDDED_WORKER=true` e valida o app `PlanVision` online junto com as rotas HTTP. Para releases já separadas, o rollback restaura e verifica os dois processos.
+
+Em rollback manual para uma release separada:
 
 ```bash
 cd ~/planvision
@@ -40,8 +52,10 @@ pm2 startOrReload "releases/<release-id-anterior>/ecosystem.config.cjs" --env pr
 pm2 save
 ```
 
-Não remova nem substitua `~/planvision/.env` ou `~/planvision/data`. Os caminhos de banco e Redis no `.env` continuam sendo os que o serviço já usa. Migrações são executadas pelo próprio servidor ao iniciar; avalie compatibilidade do schema antes de fazer rollback de código após uma migração.
+Não remova nem substitua `~/planvision/.env` ou `~/planvision/data`. PostgreSQL e Redis continuam usando os caminhos definidos no `.env`. Migrações são executadas pelo servidor ao iniciar; avalie compatibilidade do schema antes de reverter código após uma migração.
 
-O `/readyz` confirma que API, banco e fila estão acessíveis; ele não comprova por si só a qualidade da leitura da planta. Após a primeira instalação, faça uma análise canário com um PDF conhecido e confira as ocorrências antes de considerar o fluxo de análise validado em produção. O `install:all` requer Ubuntu/Debian e permissão para instalar pacotes de sistema quando eles ainda não existem.
+O `/readyz` confirma que API, banco e fila estão acessíveis; não comprova a qualidade da leitura da planta. Após a implantação, confira uma análise canário com PDF conhecido e revise as ocorrências. `install:all` requer Ubuntu/Debian e permissão para instalar pacotes quando ainda estiverem ausentes.
 
-O staging local segue em containers e pode ser iniciado com [`compose.staging.yml`](../compose.staging.yml) e [`deploy/staging.env.example`](../deploy/staging.env.example). Isso não representa a topologia de produção.
+## Staging
+
+O staging local usa containers e pode ser iniciado com [`compose.staging.yml`](../compose.staging.yml) e [`deploy/staging.env.example`](../deploy/staging.env.example). Ele já mantém API e worker em serviços separados.
