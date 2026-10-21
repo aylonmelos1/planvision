@@ -1,6 +1,6 @@
 import { Pool } from "pg";
 import { loadCatalog } from "../infrastructure/catalog";
-import { config, runtimeEnvironment } from "../config/index";
+import { assertProductionRequirements, config, runtimeEnvironment } from "../config/index";
 import { MemoryRepository } from "../infrastructure/persistence/memory-repository";
 import { PostgresRepository } from "../infrastructure/persistence/postgres-repository";
 import { ensurePostgresDatabase } from "../infrastructure/persistence/postgres-database";
@@ -12,7 +12,7 @@ import { createLogger } from "../infrastructure/logger";
 import { loadRuntimeConfig } from "../application/settings/runtime-settings";
 import { AccessControlService } from "../application/access-control";
 import { PostgresAccessControlRepository } from "../infrastructure/persistence/postgres-access-control";
-import { assertRuntimeIdentityRequirements, assertRuntimeProviderRequirements } from "./runtime-requirements";
+import { assertRuntimeIdentityRequirements } from "./runtime-requirements";
 import { EmailAuthenticationService } from "../application/email-authentication";
 import { createEmailCodeSender } from "../infrastructure/email-code-sender";
 import { retryPendingAnalysisStorageCleanup } from "../application/analysis/analysis-storage-cleanup";
@@ -21,6 +21,7 @@ const emailDeliveryConfigured = (emailAuth: typeof config.emailAuth): boolean =>
   Boolean(emailAuth && createEmailCodeSender(emailAuth).isConfigured());
 
 async function main(): Promise<void> {
+  assertProductionRequirements("server", config);
   assertRuntimeIdentityRequirements({
     nodeEnvironment: runtimeEnvironment.nodeEnvironment,
     databaseConfigured: Boolean(config.databaseUrl),
@@ -74,12 +75,11 @@ async function main(): Promise<void> {
   }
 
   const getRuntimeConfig = async () => {
-    const activeConfig = await loadRuntimeConfig(config, repo, config.settingsEncryptionKey);
-    assertRuntimeProviderRequirements(activeConfig);
-    return activeConfig;
+    return loadRuntimeConfig(config, repo, config.settingsEncryptionKey);
   };
   await retryPendingAnalysisStorageCleanup({ repo, storage, logger });
   const activeRuntimeConfig = await getRuntimeConfig();
+  assertProductionRequirements("server", config, { effectiveConfig: activeRuntimeConfig });
   assertRuntimeIdentityRequirements({
     nodeEnvironment: runtimeEnvironment.nodeEnvironment,
     databaseConfigured: Boolean(config.databaseUrl),

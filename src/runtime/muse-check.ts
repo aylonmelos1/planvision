@@ -1,4 +1,4 @@
-import { config } from "../config/index";
+import { assertProductionRequirements, config } from "../config/index";
 import { museConfigurationError } from "../adapters/ai/muse";
 
 const NETWORK_TIMEOUT_MS = 15_000;
@@ -43,6 +43,7 @@ async function checkNetwork(): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  assertProductionRequirements("muse-check", config);
   const issue = config.muse.enabled ? museConfigurationError(config.muse) : undefined;
   process.stdout.write(JSON.stringify({
     enabled: config.muse.enabled,

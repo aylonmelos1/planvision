@@ -19,7 +19,7 @@ const optionalSecret = z.preprocess(
 );
 
 const password = z.preprocess(
-  (value) => value === "change-me" ? undefined : value,
+  (value) => value === "change-me" || (typeof value === "string" && value.trim() === "") ? undefined : value,
   z.string().optional()
 );
 
@@ -35,25 +35,21 @@ function text(defaultValue: string): z.ZodType<string> {
 
 function integer(defaultValue: number, minimum = 1, maximum = Number.MAX_SAFE_INTEGER): z.ZodType<number> {
   return z.preprocess(
-    (value) => value === undefined || value === "" ? defaultValue : value,
-    z.coerce.number({ error: "precisa ser um número" })
-      .refine(Number.isFinite, { error: "precisa ser um número finito" })
-      .refine((value) => value >= minimum, { error: `precisa ser no mínimo ${minimum}` })
-      .transform(Math.floor)
-      .refine((value) => value >= minimum, { error: `precisa ser no mínimo ${minimum}` })
-      .refine((value) => value <= maximum, { error: `precisa ser no máximo ${maximum}` })
+    (value) => value === undefined || (typeof value === "string" && value.trim() === "") ? defaultValue : value,
+    z.coerce.number({ error: "formato esperado: número inteiro" })
+      .refine((value) => Number.isSafeInteger(value) && value >= minimum && value <= maximum, {
+        error: `formato esperado: número inteiro entre ${minimum} e ${maximum}`
+      })
   );
 }
 
 function optionalInteger(minimum = 1, maximum = Number.MAX_SAFE_INTEGER): z.ZodType<number | undefined> {
   return z.preprocess(
     emptyToUndefined,
-    z.coerce.number({ error: "precisa ser um número" })
-      .refine(Number.isFinite, { error: "precisa ser um número finito" })
-      .refine((value) => value >= minimum, { error: `precisa ser no mínimo ${minimum}` })
-      .transform(Math.floor)
-      .refine((value) => value >= minimum, { error: `precisa ser no mínimo ${minimum}` })
-      .refine((value) => value <= maximum, { error: `precisa ser no máximo ${maximum}` })
+    z.coerce.number({ error: "formato esperado: número inteiro" })
+      .refine((value) => Number.isSafeInteger(value) && value >= minimum && value <= maximum, {
+        error: `formato esperado: número inteiro entre ${minimum} e ${maximum}`
+      })
       .optional()
   );
 }
@@ -61,10 +57,10 @@ function optionalInteger(minimum = 1, maximum = Number.MAX_SAFE_INTEGER): z.ZodT
 function decimal(defaultValue: number, minimum: number, maximum: number): z.ZodType<number> {
   return z.preprocess(
     (value) => value === undefined || value === "" ? defaultValue : value,
-    z.coerce.number({ error: "precisa ser um número" })
-      .refine(Number.isFinite, { error: "precisa ser um número finito" })
-      .refine((value) => value >= minimum, { error: `precisa ser no mínimo ${minimum}` })
-      .refine((value) => value <= maximum, { error: `precisa ser no máximo ${maximum}` })
+    z.coerce.number({ error: "formato esperado: número decimal" })
+      .refine((value) => Number.isFinite(value) && value >= minimum && value <= maximum, {
+        error: `formato esperado: número entre ${minimum} e ${maximum}`
+      })
   );
 }
 
@@ -76,7 +72,7 @@ function boolean(defaultValue: boolean): z.ZodType<boolean> {
     if (["1", "true", "yes", "on"].includes(normalized)) return true;
     if (["0", "false", "no", "off", ""].includes(normalized)) return false;
     return value;
-  }, z.boolean({ error: "precisa ser booleano (true/false)" }));
+  }, z.boolean({ error: "formato esperado: true, false, 1, 0, yes, no, on ou off" }));
 }
 
 function url(defaultValue?: string, protocols: string[] = ["http:", "https:"]): z.ZodType<string | undefined> {
@@ -86,7 +82,7 @@ function url(defaultValue?: string, protocols: string[] = ["http:", "https:"]): 
       if (value === undefined) return true;
       try { return protocols.includes(new URL(value).protocol); }
       catch { return false; }
-    }, { error: `precisa ser uma URL válida (${protocols.join(" ou ")})` })
+    }, { error: `formato esperado: URL com protocolo ${protocols.join(" ou ")}` })
   );
 }
 
@@ -125,7 +121,7 @@ const authEnvironment = {
 };
 
 const emailEnvironment = {
-  AUTH_EMAIL_API_URL: url("https://api.resend.com/emails", ["https:"]),
+  AUTH_EMAIL_API_URL: url("https://api.resend.com/emails"),
   AUTH_EMAIL_API_KEY: optionalSecret,
   AUTH_EMAIL_FROM: optionalText,
   SMTP_HOST: optionalText,
@@ -181,7 +177,7 @@ const jevEnvironment = {
   JEV_ENABLED: boolean(false),
   JEV_IMAGES_ENABLED: boolean(false),
   TYPESAFE_API_KEY: optionalSecret,
-  JEV_ENDPOINT: url("https://api.typesafe.ai/v1/systemone", ["https:"]),
+  JEV_ENDPOINT: url("https://api.typesafe.ai/v1/systemone"),
   JEV_MODEL: text("jev-latest"),
   JEV_BATCH_SIZE: integer(16),
   JEV_USE_REVIEWED_EXAMPLES: boolean(true),
@@ -220,64 +216,19 @@ function configurationError(problems: ConfigurationProblem[]): Error {
   return error;
 }
 
-function productionEnvironmentProblems(environment: NodeJS.ProcessEnv): ConfigurationProblem[] {
-  if (environment.NODE_ENV?.trim() !== "production") return [];
-
-  const problems: ConfigurationProblem[] = [];
-  const value = (key: string): string => environment[key]?.trim() || "";
-  const databaseConfigured = Boolean(value("DATABASE_URL"));
-  const enabled = (key: string, fallback: boolean): boolean => {
-    const raw = environment[key];
-    if (raw === undefined) return fallback;
-    return ["1", "true", "yes", "on"].includes(raw.trim().toLowerCase());
-  };
-  const museKey = value("MUSE_API_KEY");
-  const configuredMuseKey = Boolean(museKey && !museKey.toLowerCase().startsWith("cole-sua-chave"));
-
-  if (!databaseConfigured) problems.push({ key: "DATABASE_URL", reason: "é obrigatório em produção" });
-  if (!value("REDIS_URL")) problems.push({ key: "REDIS_URL", reason: "é obrigatório em produção para a fila de análises" });
-  if (!value("ADMIN_PASSWORD") || value("ADMIN_PASSWORD") === "change-me") {
-    problems.push({ key: "ADMIN_PASSWORD", reason: "é obrigatório em produção" });
-  } else if (value("ADMIN_PASSWORD").length < 12) {
-    problems.push({ key: "ADMIN_PASSWORD", reason: "precisa ter pelo menos 12 caracteres" });
-  }
-  if (!value("ADMIN_EMAIL")) problems.push({ key: "ADMIN_EMAIL", reason: "é obrigatório em produção" });
-
-  // Configurações persistidas podem fornecer os segredos após a conexão ao banco.
-  if (!databaseConfigured) {
-    if (Buffer.byteLength(value("AUTH_CHALLENGE_SECRET"), "utf8") < 32) {
-      problems.push({ key: "AUTH_CHALLENGE_SECRET", reason: "configure um segredo aleatório com pelo menos 32 bytes" });
-    }
-    const smtp = Boolean(value("SMTP_HOST") && value("SMTP_PORT") && value("SMTP_FROM_EMAIL") && (Boolean(value("SMTP_USER")) === Boolean(value("SMTP_PASS"))));
-    const emailApi = Boolean(value("AUTH_EMAIL_API_KEY") && value("AUTH_EMAIL_FROM"));
-    if (!smtp && !emailApi) {
-      problems.push({ key: "SMTP_HOST/SMTP_PORT/SMTP_FROM_EMAIL ou AUTH_EMAIL_API_KEY/AUTH_EMAIL_FROM", reason: "configure um transporte completo para os códigos de acesso" });
-    }
-    if (enabled("JEV_ENABLED", false) && !value("TYPESAFE_API_KEY")) {
-      problems.push({ key: "TYPESAFE_API_KEY", reason: "é necessária quando Jev está ativado" });
-    }
-    const provider = (value("VISION_PROVIDER") || "muse").toLowerCase();
-    if (enabled("MUSE_ENABLED", false) && !configuredMuseKey) {
-      problems.push({ key: "MUSE_API_KEY", reason: "é necessária quando Muse está ativado" });
-    }
-    if (provider === "gemini" && !value("GEMINI_API_KEY")) {
-      problems.push({ key: "GEMINI_API_KEY", reason: "é necessária quando Gemini é o provedor visual selecionado" });
-    }
-  }
-  return problems;
-}
-
 function parseConfigurationEnvironment(environment: NodeJS.ProcessEnv): { values: ConfigurationEnvironment; configuredKeys: Set<string> } {
   const parsed = configurationEnvironmentSchema.safeParse(environment);
   const problems: ConfigurationProblem[] = parsed.success
     ? []
     : parsed.error.issues.map((issue) => ({ key: issue.path.map(String).join(".") || "configuração", reason: issue.message }));
-  problems.push(...productionEnvironmentProblems(environment));
   if (problems.length > 0) throw configurationError(problems);
   if (!parsed.success) throw configurationError([{ key: "configuração", reason: "não pôde ser validada" }]);
   return {
     values: parsed.data,
-    configuredKeys: new Set(Object.keys(configurationEnvironmentSchema.shape).filter((key) => environment[key] !== undefined))
+    configuredKeys: new Set(Object.keys(configurationEnvironmentSchema.shape).filter((key) => {
+      const value = environment[key];
+      return value !== undefined && !(typeof value === "string" && value.trim() === "");
+    }))
   };
 }
 
@@ -365,6 +316,22 @@ export type AppConfig = {
   runEmbeddedWorker: boolean;
 };
 
+export type ProductionRequirementScope =
+  | "server"
+  | "worker"
+  | "migrate"
+  | "ensure-database"
+  | "recover-superadmin"
+  | "mcp"
+  | "muse-check"
+  | "analyze";
+
+export type ProductionRequirementOptions = {
+  /** Effective environment/database settings, supplied after the server connects to PostgreSQL. */
+  effectiveConfig?: AppConfig;
+  nodeEnvironment?: string;
+};
+
 export const config: AppConfig = {
   port: environment.PORT,
   host: environment.HOST,
@@ -429,3 +396,68 @@ export const config: AppConfig = {
   },
   runEmbeddedWorker: environment.RUN_EMBEDDED_WORKER
 };
+
+/** Validate only the production requirements needed by the selected process entry point. */
+export function assertProductionRequirements(
+  scope: ProductionRequirementScope,
+  appConfig: AppConfig,
+  options: ProductionRequirementOptions = {}
+): void {
+  if ((options.nodeEnvironment ?? runtimeEnvironment.nodeEnvironment) !== "production") return;
+
+  const problems: ConfigurationProblem[] = [];
+  const add = (key: string, reason: string): void => { problems.push({ key, reason }); };
+  const requiresDatabase = ["server", "worker", "migrate", "ensure-database", "recover-superadmin"].includes(scope);
+  const requiresRedis = scope === "server" || scope === "worker";
+
+  if (requiresDatabase && !appConfig.databaseUrl) add("DATABASE_URL", "é obrigatório para este processo em produção");
+  if (requiresRedis && !appConfig.redisUrl) add("REDIS_URL", "é obrigatório para a fila de análises em produção");
+  if (scope === "worker" && (!appConfig.storageRoot || !path.isAbsolute(appConfig.storageRoot))) {
+    add("STORAGE_ROOT", "precisa ser um caminho absoluto acessível ao worker");
+  }
+  if (scope === "server") {
+    if (!appConfig.adminPassword) add("ADMIN_PASSWORD", "é obrigatório em produção");
+    else if (appConfig.adminPassword.length < 12) add("ADMIN_PASSWORD", "precisa ter pelo menos 12 caracteres");
+    if (!appConfig.adminEmail) add("ADMIN_EMAIL", "é obrigatório em produção");
+
+    // Without PostgreSQL, no database-backed setting can supply credentials, so
+    // report all server requirements together from the environment config.
+    const effectiveConfig = options.effectiveConfig ?? (!appConfig.databaseUrl ? appConfig : undefined);
+    if (effectiveConfig) {
+      const emailAuth = effectiveConfig.emailAuth;
+      if (!emailAuth?.challengeSecret || Buffer.byteLength(emailAuth.challengeSecret, "utf8") < 32) {
+        add("AUTH_CHALLENGE_SECRET", "configure um segredo aleatório com pelo menos 32 bytes");
+      }
+      const smtpConfigured = Boolean(emailAuth?.smtpHost && emailAuth.smtpPort && emailAuth.smtpFromEmail
+        && (Boolean(emailAuth.smtpUser) === Boolean(emailAuth.smtpPass)));
+      const emailApiConfigured = Boolean(emailAuth?.apiKey && emailAuth.from);
+      if (!smtpConfigured && !emailApiConfigured) {
+        add("SMTP_HOST/SMTP_PORT/SMTP_FROM_EMAIL ou AUTH_EMAIL_API_KEY/AUTH_EMAIL_FROM", "configure um transporte completo para os códigos de acesso");
+      }
+      if (effectiveConfig.jev?.enabled && !effectiveConfig.jev.apiKey) {
+        add("TYPESAFE_API_KEY", "é necessária quando Jev está ativado; configure-a no ambiente ou nas configurações salvas");
+      }
+      if (effectiveConfig.muse.enabled && !effectiveConfig.muse.apiKey) {
+        add("MUSE_API_KEY", "é necessária quando Muse está ativado; configure-a no ambiente ou nas configurações salvas");
+      }
+      if (effectiveConfig.visionProvider === "gemini" && !effectiveConfig.gemini.apiKey) {
+        add("GEMINI_API_KEY", "é necessária quando Gemini é o provedor visual selecionado; configure-a no ambiente ou nas configurações salvas");
+      }
+      if (effectiveConfig.emailAuth?.apiUrl && !isHttpsUrl(effectiveConfig.emailAuth.apiUrl)) {
+        add("AUTH_EMAIL_API_URL", "precisa usar HTTPS em produção");
+      }
+      if (effectiveConfig.jev?.endpoint && !isHttpsUrl(effectiveConfig.jev.endpoint)) {
+        add("JEV_ENDPOINT", "precisa usar HTTPS em produção");
+      }
+    }
+  }
+  if (["worker", "mcp"].includes(scope) && options.effectiveConfig?.jev?.endpoint && !isHttpsUrl(options.effectiveConfig.jev.endpoint)) {
+    add("JEV_ENDPOINT", "precisa usar HTTPS em produção");
+  }
+  if (problems.length > 0) throw configurationError(problems);
+}
+
+function isHttpsUrl(value: string): boolean {
+  try { return new URL(value).protocol === "https:"; }
+  catch { return false; }
+}

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { config, parseEnvironmentConfiguration } from "../src/config";
+import { assertProductionRequirements, config, parseEnvironmentConfiguration } from "../src/config";
+import { validateRuntimeSettingValue } from "../src/application/settings/runtime-settings";
 
 describe("configuração validada pelo esquema", () => {
   it("mantém padrões e a forma pública da configuração", () => {
@@ -46,42 +47,106 @@ describe("configuração validada pelo esquema", () => {
     expect(environment.REDIS_URL).toBeUndefined();
   });
 
-  it("agrega problemas de produção numa mensagem sem revelar valores", () => {
+  it("agrega erros de formato numa mensagem sem revelar valores e informa o formato esperado", () => {
     let message = "";
     try {
       parseEnvironmentConfiguration({
         NODE_ENV: "production",
         PORT: "segredo-de-teste",
-        VISION_PROVIDER: "gemini",
-        JEV_ENABLED: "true"
+        DATABASE_URL: "redis://banco-invalido",
+        REDIS_URL: "http://redis-invalido",
+        SMTP_SECURE: "talvez"
       });
     } catch (error) {
       message = error instanceof Error ? error.message : String(error);
     }
 
     expect(message).toContain("Configuração inválida:");
-    for (const key of ["PORT", "DATABASE_URL", "REDIS_URL", "ADMIN_PASSWORD", "ADMIN_EMAIL", "AUTH_CHALLENGE_SECRET", "SMTP_HOST", "TYPESAFE_API_KEY", "GEMINI_API_KEY"]) {
+    for (const key of ["PORT", "DATABASE_URL", "REDIS_URL", "SMTP_SECURE"]) {
       expect(message).toContain(key);
     }
+    expect(message).toContain("número inteiro");
+    expect(message).toContain("postgres:");
+    expect(message).toContain("redis:");
+    expect(message).toContain("true, false, 1, 0, yes, no, on ou off");
     expect(message).not.toContain("segredo-de-teste");
-    expect(message.split("\n").filter((line) => line.startsWith("- ")).length).toBeGreaterThan(5);
+    expect(message.split("\n").filter((line) => line.startsWith("- ")).length).toBe(4);
   });
 
-  it("exige Redis em produção e preserva configuração local sem banco", () => {
-    const production = {
+  it("deixa requisitos de produção para o entry point e aceita provedores sem chave durante a leitura do ambiente", () => {
+    expect(() => parseEnvironmentConfiguration({
       NODE_ENV: "production",
-      DATABASE_URL: "postgres://planvision:local@localhost:5432/planvision",
-      ADMIN_PASSWORD: "senha-forte-com-mais-de-12",
-      ADMIN_EMAIL: "admin@example.test",
-      AUTH_CHALLENGE_SECRET: "a".repeat(32),
-      SMTP_HOST: "smtp.example.test",
-      SMTP_PORT: "587",
-      SMTP_FROM_EMAIL: "planvision@example.test"
-    };
-
-    expect(() => parseEnvironmentConfiguration(production)).toThrow("REDIS_URL");
-    expect(() => parseEnvironmentConfiguration({ ...production, REDIS_URL: "redis://localhost:6379" })).not.toThrow();
+      JEV_ENABLED: "true",
+      VISION_PROVIDER: "gemini"
+    })).not.toThrow();
     expect(() => parseEnvironmentConfiguration({ NODE_ENV: "development" })).not.toThrow();
+  });
+
+  it("converte strings opcionais vazias em undefined e aceita HTTP para mocks locais", () => {
+    const environment = parseEnvironmentConfiguration({
+      SINGLE_USER_PASSWORD: "",
+      ADMIN_PASSWORD: "   ",
+      SMTP_PASS: " ",
+      AUTH_EMAIL_API_URL: "http://localhost:4010/emails",
+      JEV_ENDPOINT: "http://localhost:4020/v2/process"
+    });
+
+    expect(environment.SINGLE_USER_PASSWORD).toBeUndefined();
+    expect(environment.ADMIN_PASSWORD).toBeUndefined();
+    expect(environment.SMTP_PASS).toBeUndefined();
+    expect(environment.AUTH_EMAIL_API_URL).toBe("http://localhost:4010/emails");
+    expect(environment.JEV_ENDPOINT).toBe("http://localhost:4020/v2/process");
+  });
+
+  it("exige banco, Redis e credenciais administrativas só no escopo do servidor", () => {
+    const missing = { ...config, databaseUrl: undefined, redisUrl: undefined, adminPassword: undefined, adminEmail: undefined };
+    const missingServerConfig = {
+      ...missing,
+      emailAuth: {
+        ...config.emailAuth!, challengeSecret: undefined, apiKey: undefined, from: undefined,
+        smtpHost: undefined, smtpPort: undefined, smtpUser: undefined, smtpPass: undefined, smtpFromEmail: undefined
+      },
+      jev: { ...config.jev!, enabled: true, apiKey: undefined },
+      muse: { ...config.muse, enabled: true, apiKey: undefined },
+      gemini: { ...config.gemini, apiKey: undefined },
+      visionProvider: "gemini" as const
+    };
+    let serverMessage = "";
+    try { assertProductionRequirements("server", missingServerConfig, { nodeEnvironment: "production" }); }
+    catch (error) { serverMessage = error instanceof Error ? error.message : String(error); }
+    for (const key of ["DATABASE_URL", "REDIS_URL", "ADMIN_PASSWORD", "ADMIN_EMAIL", "AUTH_CHALLENGE_SECRET", "SMTP_HOST", "TYPESAFE_API_KEY", "MUSE_API_KEY", "GEMINI_API_KEY"]) {
+      expect(serverMessage).toContain(key);
+    }
+
+    let migrateMessage = "";
+    try { assertProductionRequirements("migrate", missing, { nodeEnvironment: "production" }); }
+    catch (error) { migrateMessage = error instanceof Error ? error.message : String(error); }
+    expect(migrateMessage).toContain("DATABASE_URL");
+    expect(migrateMessage).not.toContain("REDIS_URL");
+    expect(migrateMessage).not.toContain("ADMIN_PASSWORD");
+    expect(migrateMessage).not.toContain("SMTP");
+
+    const databaseConfigured = { ...missing, databaseUrl: "postgres://planvision:local@localhost:5432/planvision" };
+    expect(() => assertProductionRequirements("recover-superadmin", databaseConfigured, { nodeEnvironment: "production" })).not.toThrow();
+    expect(() => assertProductionRequirements("ensure-database", databaseConfigured, { nodeEnvironment: "production" })).not.toThrow();
+    expect(() => assertProductionRequirements("worker", databaseConfigured, { nodeEnvironment: "production" })).toThrow("REDIS_URL");
+  });
+
+  it("exige HTTPS no servidor de produção após carregar as configurações persistidas", () => {
+    const effectiveConfig = {
+      ...config,
+      jev: { ...config.jev!, enabled: false, endpoint: "http://localhost:4020/v2/process" },
+      emailAuth: { ...config.emailAuth!, apiUrl: "http://localhost:4010/emails" }
+    };
+    expect(() => assertProductionRequirements("server", config, { nodeEnvironment: "production", effectiveConfig })).toThrow("JEV_ENDPOINT");
+    expect(() => assertProductionRequirements("server", config, { nodeEnvironment: "development", effectiveConfig })).not.toThrow();
+  });
+
+  it("aceita URLs HTTP em configurações locais e exige HTTPS em produção", () => {
+    expect(validateRuntimeSettingValue("JEV_ENDPOINT", "http://localhost:4020/v2/process", "development")).toBe("http://localhost:4020/v2/process");
+    expect(validateRuntimeSettingValue("AUTH_EMAIL_API_URL", "http://localhost:4010/emails", "development")).toBe("http://localhost:4010/emails");
+    expect(() => validateRuntimeSettingValue("JEV_ENDPOINT", "http://localhost:4020/v2/process", "production")).toThrow("HTTPS em produção");
+    expect(() => validateRuntimeSettingValue("AUTH_EMAIL_API_URL", "http://localhost:4010/emails", "production")).toThrow("HTTPS em produção");
   });
 
   it("valida a chave mestra sem repetir seu valor no erro", () => {
@@ -95,21 +160,23 @@ describe("configuração validada pelo esquema", () => {
     expect(message).not.toContain("valor-secreto-invalido");
   });
 
-  it("adianta a ausência de chave do provedor quando não há banco para fornecer configuração", () => {
-    const common = {
-      NODE_ENV: "production",
-      REDIS_URL: "redis://localhost:6379",
-      ADMIN_PASSWORD: "senha-forte-com-mais-de-12",
-      ADMIN_EMAIL: "admin@example.test",
-      AUTH_CHALLENGE_SECRET: "a".repeat(32),
-      SMTP_HOST: "smtp.example.test",
-      SMTP_PORT: "587",
-      SMTP_FROM_EMAIL: "planvision@example.test"
+  it("exige as chaves dos provedores no boot do servidor após mesclar configurações persistidas", () => {
+    const base = {
+      ...config,
+      databaseUrl: "postgres://planvision:local@localhost:5432/planvision",
+      redisUrl: "redis://localhost:6379",
+      adminPassword: "senha-forte-com-mais-de-12",
+      adminEmail: "admin@example.test"
     };
-
-    expect(() => parseEnvironmentConfiguration({ ...common, JEV_ENABLED: "true" })).toThrow("TYPESAFE_API_KEY");
-    expect(() => parseEnvironmentConfiguration({ ...common, MUSE_ENABLED: "true" })).toThrow("MUSE_API_KEY");
-    expect(() => parseEnvironmentConfiguration({ ...common, VISION_PROVIDER: "gemini" })).toThrow("GEMINI_API_KEY");
-    expect(() => parseEnvironmentConfiguration({ ...common, MUSE_ENABLED: "true", VISION_PROVIDER: "gemini" })).toThrow("MUSE_API_KEY");
+    const activeConfig = {
+      ...base,
+      jev: { ...base.jev!, enabled: true, apiKey: undefined },
+      muse: { ...base.muse, enabled: true, apiKey: undefined },
+      gemini: { ...base.gemini, apiKey: undefined },
+      visionProvider: "gemini" as const
+    };
+    expect(() => assertProductionRequirements("server", base, { nodeEnvironment: "production", effectiveConfig: activeConfig })).toThrow("TYPESAFE_API_KEY");
+    expect(() => assertProductionRequirements("server", base, { nodeEnvironment: "production", effectiveConfig: activeConfig })).toThrow("MUSE_API_KEY");
+    expect(() => assertProductionRequirements("server", base, { nodeEnvironment: "production", effectiveConfig: activeConfig })).toThrow("GEMINI_API_KEY");
   });
 });

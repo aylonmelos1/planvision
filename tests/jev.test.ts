@@ -146,6 +146,8 @@ describe("Jev com uma segunda avaliação limitada", () => {
       expect(validateRuntimeSettingValue("JEV_IMAGES_ENABLED", true)).toBe(true);
       expect(() => validateRuntimeSettingValue("JEV_IMAGES_ENABLED", "true")).toThrow();
       expect(jevConfigurationError({ ...settings, imagesEnabled: true, model: "jev-1.12.0" })).toContain("Jev 1.13 ou posterior");
+      expect(jevConfigurationError({ ...settings, endpoint: "http://localhost:4020/v2/process" })).toBeUndefined();
+      expect(jevConfigurationError({ ...settings, endpoint: "http://localhost:4020/v2/process" }, true)).toContain("HTTPS em produção");
     } finally {
       globalThis.fetch = originalFetch;
       await rm(directory, { recursive: true, force: true });

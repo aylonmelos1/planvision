@@ -1,6 +1,6 @@
 import { Pool } from "pg";
 import { loadCatalog } from "../infrastructure/catalog";
-import { config } from "../config/index";
+import { assertProductionRequirements, config } from "../config/index";
 import { ensurePostgresDatabase } from "../infrastructure/persistence/postgres-database";
 import { PostgresRepository } from "../infrastructure/persistence/postgres-repository";
 import { createDispatcher } from "../infrastructure/queue";
@@ -9,6 +9,7 @@ import { createLogger } from "../infrastructure/logger";
 import { loadRuntimeConfig } from "../application/settings/runtime-settings";
 
 async function main(): Promise<void> {
+  assertProductionRequirements("worker", config);
   if (!config.databaseUrl || !config.redisUrl) throw new Error("O worker separado precisa de DATABASE_URL e REDIS_URL");
   const logger = createLogger("planvision-worker");
   const catalog = await loadCatalog(config.catalogPath);
@@ -18,7 +19,8 @@ async function main(): Promise<void> {
   const postgres = new PostgresRepository(new Pool({ connectionString: config.databaseUrl }), catalog);
   await postgres.initialize();
   const getRuntimeConfig = () => loadRuntimeConfig(config, postgres, config.settingsEncryptionKey);
-  await getRuntimeConfig();
+  const activeConfig = await getRuntimeConfig();
+  assertProductionRequirements("worker", config, { effectiveConfig: activeConfig });
   const dispatcher = await createDispatcher(postgres, storage, catalog, { ...config, runEmbeddedWorker: true }, logger, getRuntimeConfig);
   logger.info("worker_ready");
   let closePromise: Promise<void> | undefined;
