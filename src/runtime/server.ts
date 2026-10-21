@@ -12,7 +12,7 @@ import { createLogger } from "../infrastructure/logger";
 import { loadRuntimeConfig } from "../application/settings/runtime-settings";
 import { AccessControlService } from "../application/access-control";
 import { PostgresAccessControlRepository } from "../infrastructure/persistence/postgres-access-control";
-import { assertRuntimeIdentityRequirements } from "./runtime-requirements";
+import { assertRuntimeIdentityRequirements, warnOnBroadClientIpProxyTrust } from "./runtime-requirements";
 import { EmailAuthenticationService } from "../application/email-authentication";
 import { createEmailCodeSender } from "../infrastructure/email-code-sender";
 import { retryPendingAnalysisStorageCleanup } from "../application/analysis/analysis-storage-cleanup";
@@ -35,6 +35,7 @@ async function main(): Promise<void> {
     singleUserPasswordConfigured: Boolean(config.singleUserPassword)
   });
   const logger = createLogger("planvision");
+  warnOnBroadClientIpProxyTrust(config, logger);
   const catalog: Catalog = await loadCatalog(config.catalogPath);
   const storage = new Storage(config.storageRoot);
   await storage.init();

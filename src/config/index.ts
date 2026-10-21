@@ -89,6 +89,30 @@ function url(defaultValue?: string, protocols: string[] = ["http:", "https:"]): 
 const serverEnvironment = {
   PORT: integer(3000, 1, 65_535),
   HOST: text("127.0.0.1"),
+  PUBLIC_ORIGIN: z.preprocess(emptyToUndefined, z.string().trim().url().optional()
+    .refine((value) => {
+      if (value === undefined) return true;
+      try {
+        const parsed = new URL(value);
+        return ["http:", "https:"].includes(parsed.protocol)
+          && !parsed.username && !parsed.password
+          && parsed.pathname === "/" && !parsed.search && !parsed.hash;
+      } catch { return false; }
+    }, { error: "precisa ser uma origem HTTP ou HTTPS sem caminho" })
+    .transform((value) => value ? new URL(value).origin : undefined)),
+  TRUST_PROXY: z.preprocess((value) => {
+    if (typeof value !== "string") return value;
+    const normalized = value.trim().toLowerCase();
+    if (!normalized) return "loopback";
+    if (normalized === "true") return true;
+    if (normalized === "false") return false;
+    if (/^\d+$/.test(normalized)) return Number(normalized);
+    return value.trim();
+  }, z.union([z.boolean(), z.number().int().min(0), z.string().min(1)]).default("loopback")),
+  CLIENT_IP_HEADER: z.preprocess(
+    (value) => typeof value === "string" ? value.trim().toLowerCase() || undefined : value,
+    z.string().optional()
+  ),
   NODE_ENV: optionalText,
   PLANVISION_VERSION: optionalText,
   PLANVISION_BUILD_ID: optionalText,
@@ -251,6 +275,9 @@ export function environmentSettingConfigured(key: string): boolean {
 export type AppConfig = {
   port: number;
   host: string;
+  publicOrigin?: string;
+  trustProxy?: boolean | number | string;
+  clientIpHeader?: string;
   databaseUrl?: string;
   postgresAdminDatabase: string;
   redisUrl?: string;
@@ -335,6 +362,9 @@ export type ProductionRequirementOptions = {
 export const config: AppConfig = {
   port: environment.PORT,
   host: environment.HOST,
+  publicOrigin: environment.PUBLIC_ORIGIN,
+  trustProxy: environment.TRUST_PROXY ?? "loopback",
+  clientIpHeader: environment.CLIENT_IP_HEADER,
   databaseUrl: environment.DATABASE_URL,
   postgresAdminDatabase: environment.POSTGRES_ADMIN_DATABASE,
   redisUrl: environment.REDIS_URL,
@@ -416,6 +446,9 @@ export function assertProductionRequirements(
     add("STORAGE_ROOT", "precisa ser um caminho absoluto acessível ao worker");
   }
   if (scope === "server") {
+    if (!appConfig.publicOrigin || !isHttpsUrl(appConfig.publicOrigin)) {
+      add("PUBLIC_ORIGIN", "precisa usar HTTPS em produção");
+    }
     if (!appConfig.adminPassword) add("ADMIN_PASSWORD", "é obrigatório em produção");
     else if (appConfig.adminPassword.length < 12) add("ADMIN_PASSWORD", "precisa ter pelo menos 12 caracteres");
     if (!appConfig.adminEmail) add("ADMIN_EMAIL", "é obrigatório em produção");

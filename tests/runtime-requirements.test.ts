@@ -1,11 +1,27 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { config } from "../src/config";
-import { assertRuntimeIdentityRequirements, assertRuntimeProviderRequirements } from "../src/runtime/runtime-requirements";
+import { assertRuntimeIdentityRequirements, assertRuntimeProviderRequirements, warnOnBroadClientIpProxyTrust } from "../src/runtime/runtime-requirements";
 import { loadRuntimeConfig } from "../src/application/settings/runtime-settings";
 import { AnalysisRepository, RuntimeSettingRecord } from "../src/domain/types";
 import { encryptSettingSecret } from "../src/infrastructure/settings-crypto";
 
 describe("requisitos de identidade do runtime", () => {
+  it("avisa quando CLIENT_IP_HEADER é confiado por um proxy que não está restrito a loopback", () => {
+    const logger = { warn: vi.fn() };
+    warnOnBroadClientIpProxyTrust({ clientIpHeader: "cf-connecting-ip", trustProxy: true }, logger);
+    expect(logger.warn).toHaveBeenCalledWith("client_ip_header_proxy_trust_broad", expect.objectContaining({
+      trustProxySetting: true,
+      warning: expect.stringContaining("falsificar")
+    }));
+
+    const restrictedLogger = { warn: vi.fn() };
+    for (const trustProxy of ["loopback", "127.0.0.0/8", "::1/128", false, 0] as const) {
+      warnOnBroadClientIpProxyTrust({ clientIpHeader: "cf-connecting-ip", trustProxy }, restrictedLogger);
+    }
+    warnOnBroadClientIpProxyTrust({ trustProxy: true }, restrictedLogger);
+    expect(restrictedLogger.warn).not.toHaveBeenCalled();
+  });
+
   it("preserva o modo local fora de produção", () => {
     expect(() => assertRuntimeIdentityRequirements({
       nodeEnvironment: "development",
