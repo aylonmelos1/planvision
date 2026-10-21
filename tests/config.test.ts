@@ -7,7 +7,7 @@ describe("configuração validada pelo esquema", () => {
     const environment = parseEnvironmentConfiguration({});
 
     expect(Object.keys(config)).toEqual([
-      "port", "host", "databaseUrl", "postgresAdminDatabase", "redisUrl", "queueMaxAttempts", "queueBackoffMs", "storageRoot", "catalogPath", "it4PdfPath",
+      "port", "host", "publicOrigin", "trustProxy", "clientIpHeader", "databaseUrl", "postgresAdminDatabase", "redisUrl", "queueMaxAttempts", "queueBackoffMs", "storageRoot", "catalogPath", "it4PdfPath",
       "maxUploadBytes", "maxPages", "analysisTimeoutMs", "previewDpi", "visionDpi", "vectorLegendMatchEnabled",
       "pythonBinary", "logging", "singleUserPassword", "adminPassword", "adminUsername", "adminEmail", "emailAuth",
       "settingsEncryptionKey", "visionProvider", "muse", "gemini", "jev", "runEmbeddedWorker"
@@ -26,6 +26,7 @@ describe("configuração validada pelo esquema", () => {
     expect(environment).toMatchObject({
       PORT: 3000,
       HOST: "127.0.0.1",
+      TRUST_PROXY: "loopback",
       POSTGRES_ADMIN_DATABASE: "postgres",
       QUEUE_MAX_ATTEMPTS: 3,
       QUEUE_BACKOFF_MS: 5_000,
@@ -47,6 +48,21 @@ describe("configuração validada pelo esquema", () => {
     });
     expect(environment.DATABASE_URL).toBeUndefined();
     expect(environment.REDIS_URL).toBeUndefined();
+    expect(environment.PUBLIC_ORIGIN).toBeUndefined();
+    expect(environment.CLIENT_IP_HEADER).toBeUndefined();
+  });
+
+  it("normaliza a origem pública e o cabeçalho de IP e restringe PUBLIC_ORIGIN a uma origem HTTP(S)", () => {
+    const environment = parseEnvironmentConfiguration({
+      PUBLIC_ORIGIN: "https://app.example.test/",
+      TRUST_PROXY: "loopback",
+      CLIENT_IP_HEADER: " CF-Connecting-IP "
+    });
+    expect(environment.PUBLIC_ORIGIN).toBe("https://app.example.test");
+    expect(environment.TRUST_PROXY).toBe("loopback");
+    expect(environment.CLIENT_IP_HEADER).toBe("cf-connecting-ip");
+    expect(() => parseEnvironmentConfiguration({ PUBLIC_ORIGIN: "https://app.example.test/admin" })).toThrow("origem HTTP ou HTTPS sem caminho");
+    expect(parseEnvironmentConfiguration({ TRUST_PROXY: "false" }).TRUST_PROXY).toBe(false);
   });
 
   it("agrega erros de formato numa mensagem sem revelar valores e informa o formato esperado", () => {
@@ -148,8 +164,30 @@ describe("configuração validada pelo esquema", () => {
       jev: { ...config.jev!, enabled: false, endpoint: "http://localhost:4020/v2/process" },
       emailAuth: { ...config.emailAuth!, apiUrl: "http://localhost:4010/emails" }
     };
-    expect(() => assertProductionRequirements("server", config, { nodeEnvironment: "production", effectiveConfig })).toThrow("JEV_ENDPOINT");
-    expect(() => assertProductionRequirements("server", config, { nodeEnvironment: "development", effectiveConfig })).not.toThrow();
+    const serverConfig = { ...config, publicOrigin: "https://planvision.example.test" };
+    expect(() => assertProductionRequirements("server", serverConfig, { nodeEnvironment: "production", effectiveConfig })).toThrow("JEV_ENDPOINT");
+    expect(() => assertProductionRequirements("server", serverConfig, { nodeEnvironment: "development", effectiveConfig })).not.toThrow();
+  });
+
+  it("exige PUBLIC_ORIGIN HTTPS para o servidor em produção", () => {
+    const base = {
+      ...config,
+      databaseUrl: "postgres://planvision:local@localhost:5432/planvision",
+      redisUrl: "redis://localhost:6379",
+      adminPassword: "senha-forte-com-mais-de-12",
+      adminEmail: "admin@example.test"
+    };
+    const effectiveConfig = {
+      ...base,
+      emailAuth: {
+        ...base.emailAuth!, challengeSecret: "s".repeat(32),
+        smtpHost: "smtp.example.test", smtpPort: 587, smtpFromEmail: "noreply@example.test"
+      }
+    };
+
+    expect(() => assertProductionRequirements("server", { ...base, publicOrigin: undefined }, { nodeEnvironment: "production", effectiveConfig })).toThrow("PUBLIC_ORIGIN");
+    expect(() => assertProductionRequirements("server", { ...base, publicOrigin: "http://planvision.example.test" }, { nodeEnvironment: "production", effectiveConfig })).toThrow("PUBLIC_ORIGIN");
+    expect(() => assertProductionRequirements("server", { ...base, publicOrigin: "https://planvision.example.test" }, { nodeEnvironment: "production", effectiveConfig })).not.toThrow();
   });
 
   it("aceita URLs HTTP em configurações locais e exige HTTPS em produção", () => {
@@ -175,6 +213,7 @@ describe("configuração validada pelo esquema", () => {
       ...config,
       databaseUrl: "postgres://planvision:local@localhost:5432/planvision",
       redisUrl: "redis://localhost:6379",
+      publicOrigin: "https://planvision.example.test",
       adminPassword: "senha-forte-com-mais-de-12",
       adminEmail: "admin@example.test"
     };

@@ -1,6 +1,8 @@
 import path from "node:path";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { isIP } from "node:net";
 import express, { NextFunction, Request, Response } from "express";
+import helmet from "helmet";
 import multer, { MulterError } from "multer";
 import sharp from "sharp";
 import { z } from "zod";
@@ -189,13 +191,15 @@ function cookieFromHeader(header: string | undefined, name: string): string | un
   return header?.split(";").map((entry) => entry.trim()).find((entry) => entry.startsWith(`${name}=`))?.slice(name.length + 1);
 }
 
-function hasSameOrigin(req: Request): boolean {
+function hasSameOrigin(req: Request, publicOrigin?: string): boolean {
   const origin = req.get("origin");
   const host = req.get("host");
-  if (!origin || !host) return false;
+  if (!origin || (!publicOrigin && !host)) return false;
   try {
     const parsed = new URL(origin);
-    return (parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.host.toLowerCase() === host.toLowerCase();
+    if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || parsed.pathname !== "/" || parsed.search || parsed.hash) return false;
+    if (publicOrigin) return parsed.origin.toLowerCase() === publicOrigin.toLowerCase();
+    return parsed.host.toLowerCase() === host!.toLowerCase();
   } catch {
     return false;
   }
@@ -234,7 +238,7 @@ function preventCaching(res: Response): void {
 function requireAdminSession(dependencies: ServerDependencies) {
   return (req: Request, res: Response, next: NextFunction): void => {
     if (!dependencies.adminPassword) {
-      res.status(503).json({ error: { code: "ADMIN_AUTH_NOT_CONFIGURED", message: "ADMIN_PASSWORD está ausente ou ainda usa o valor de exemplo. Defina uma senha própria no .env e reinicie o PlanVision." } });
+      sendUnavailable(res, "ADMIN_AUTH_NOT_CONFIGURED", "ADMIN_PASSWORD está ausente ou ainda usa o valor de exemplo. Defina uma senha própria no .env e reinicie o PlanVision.");
       return;
     }
     if (!validAdminCookie(req.headers.cookie, dependencies.adminPassword)) {
@@ -256,22 +260,51 @@ function publicCatalogItem<T extends Catalog["items"][number]>(item: T): Omit<T,
   };
 }
 
-function sendError(res: Response, error: unknown): void {
-  if (error instanceof PlanvisionError) {
+type SendErrorOptions = {
+  status?: number;
+  code?: string;
+  message?: string;
+  response?: Record<string, unknown>;
+};
+
+function sendError(res: Response, error: unknown, options: SendErrorOptions = {}): void {
+  if (options.status === undefined && error instanceof PlanvisionError && error.status < 500) {
     res.status(error.status).json({ error: { code: error.code, message: error.message, ...(error.details || {}) } });
     return;
   }
-  if (error instanceof z.ZodError) {
+  if (options.status === undefined && error instanceof z.ZodError) {
     res.status(400).json({ error: { code: "INVALID_INPUT", message: error.issues[0]?.message || "Confira os campos informados" } });
     return;
   }
-  if (error instanceof MulterError) {
+  if (options.status === undefined && error instanceof MulterError) {
     const message = error.code === "LIMIT_FILE_SIZE" ? "O arquivo ultrapassa o limite de tamanho permitido" : "Não foi possível receber esse arquivo";
     res.status(400).json({ error: { code: error.code, message } });
     return;
   }
-  const message = error instanceof Error ? error.message : "Erro interno";
-  res.status(500).json({ error: { code: "INTERNAL_ERROR", message } });
+  const status = options.status ?? (error instanceof PlanvisionError && error.status >= 500 ? error.status : 500);
+  const correlationId = typeof res.locals.correlationId === "string" ? res.locals.correlationId : randomUUID();
+  const code = options.code ?? (error instanceof PlanvisionError ? error.code : "INTERNAL_ERROR");
+  const knownOperational503 = status === 503 && error instanceof PlanvisionError
+    && ["ADMIN_AUTH_NOT_CONFIGURED", "AUTHENTICATION_NOT_CONFIGURED", "ACCESS_CONTROL_UNAVAILABLE"].includes(error.code);
+  const message = knownOperational503
+    ? safeOperationalMessage(error)
+    : status >= 500
+      ? status === 503
+        ? "Serviço temporariamente indisponível. Tente novamente mais tarde."
+        : "Ocorreu um erro interno. Tente novamente mais tarde."
+      : options.message ?? "Ocorreu um erro interno. Tente novamente mais tarde.";
+  res.setHeader("X-Correlation-ID", correlationId);
+  const logger = res.app.get("server error logger") as LoggerLike | undefined;
+  const errorDetails = error instanceof Error ? error.stack || `${error.name}: ${error.message}` : String(error);
+  logger?.error("http_request_failed", {
+    correlationId,
+    clientIp: res.locals.clientIp,
+    error,
+    errorType: error instanceof Error ? error.name : typeof error,
+    errorStack: errorDetails.split("\n")
+  });
+  // Ponto de integração do pacote C para encaminhar o erro ao Sentry.
+  res.status(status).json({ ...(options.response || {}), error: { code, message, correlationId } });
 }
 
 function sendAuthenticationError(res: Response, error: unknown): void {
@@ -279,7 +312,21 @@ function sendAuthenticationError(res: Response, error: unknown): void {
     sendError(res, error);
     return;
   }
-  res.status(500).json({ error: { code: "AUTHENTICATION_FAILED", message: "Não foi possível concluir a operação de acesso" } });
+  sendError(res, error, { code: "AUTHENTICATION_FAILED", message: "Não foi possível concluir a operação de acesso" });
+}
+
+function sendUnavailable(res: Response, code: string, detail: string): void {
+  sendError(res, new PlanvisionError(code, detail, 503));
+}
+
+function clientIp(req: Request): string {
+  const socketIp = req.socket.remoteAddress;
+  const trustProxy = req.app.get("trust proxy fn") as ((address: string, hop: number) => boolean) | undefined;
+  const trustedPeer = Boolean(socketIp && trustProxy?.(socketIp, 0));
+  const headerName = req.app.get("client ip header") as string | undefined;
+  const headerIp = headerName ? req.get(headerName)?.trim() : undefined;
+  if (trustedPeer && headerIp && isIP(headerIp)) return headerIp;
+  return req.ip || socketIp || "unknown";
 }
 
 function safeOperationalMessage(error: unknown): string {
@@ -352,6 +399,38 @@ const findingHistoryLabels = {
 
 export function createApp(dependencies: ServerDependencies): express.Express {
   const app = express();
+  const runtimeConfig = dependencies.runtimeConfig;
+  const publicOrigin = runtimeConfig?.publicOrigin;
+  const secureCookies = publicOrigin ? new URL(publicOrigin).protocol === "https:" : false;
+  app.set("trust proxy", runtimeConfig?.trustProxy ?? "loopback");
+  app.set("client ip header", runtimeConfig?.clientIpHeader);
+  app.set("server error logger", dependencies.logger);
+  app.use(helmet({
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        baseUri: ["'self'"],
+        connectSrc: ["'self'"],
+        fontSrc: ["'self'", "data:"],
+        formAction: ["'self'"],
+        frameAncestors: ["'none'"],
+        imgSrc: ["'self'", "data:", "blob:"],
+        objectSrc: ["'none'"],
+        scriptSrc: ["'self'"],
+        scriptSrcAttr: ["'none'"],
+        styleSrc: ["'self'"],
+        styleSrcAttr: ["'unsafe-inline'"],
+        upgradeInsecureRequests: publicOrigin?.startsWith("https://") ? [] : null
+      }
+    },
+    referrerPolicy: { policy: "same-origin" },
+    xFrameOptions: { action: "deny" },
+    strictTransportSecurity: publicOrigin?.startsWith("https://") ? { maxAge: 31_536_000 } : false
+  }));
+  app.use((req, res, next) => {
+    res.locals.clientIp = clientIp(req);
+    next();
+  });
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: dependencies.maxUploadBytes || 200 * 1024 * 1024 } });
   const symbolUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 2 * 1024 * 1024, files: 6, fields: 12, fieldSize: 8_000 } });
   const symbolDraftUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 2 * 1024 * 1024, files: 6 } });
@@ -459,7 +538,7 @@ export function createApp(dependencies: ServerDependencies): express.Express {
         }
         res.sendFile(protectedPages[req.path]);
       })
-      .catch(() => res.status(500).send("Não foi possível validar a sessão"));
+      .catch((error) => sendError(res, error));
   });
   // Guard the whole app subtree before static serving, including index.html
   // aliases and any assets added under public/app in future.
@@ -481,7 +560,7 @@ export function createApp(dependencies: ServerDependencies): express.Express {
         }
         next();
       })
-      .catch(() => res.status(500).send("Não foi possível validar a sessão"));
+      .catch((error) => sendError(res, error));
   });
   app.use(express.static(publicDir));
 
@@ -498,18 +577,22 @@ export function createApp(dependencies: ServerDependencies): express.Express {
     try {
       await dependencies.checkReadiness?.();
       res.json({ ready: true, service: "planvision" });
-    } catch {
-      res.status(503).json({ ready: false, service: "planvision" });
+    } catch (error) {
+      sendError(res, error, {
+        status: 503,
+        code: "SERVICE_NOT_READY",
+        response: { ready: false, service: "planvision" }
+      });
     }
   });
 
   const sessionToken = (req: Request): string | undefined => cookieFromHeader(req.headers.cookie, ACCESS_SESSION_COOKIE);
-  const authClientKey = (req: Request): string => req.ip || req.socket.remoteAddress || "unknown";
+  const authClientKey = (req: Request): string => clientIp(req);
   const principalFrom = (res: Response): Principal | undefined => res.locals.principal as Principal | undefined;
   const authenticatedActor = async (req: Request): Promise<Principal> => {
     if (!dependencies.accessControl) throw new PlanvisionError("ACCESS_CONTROL_UNAVAILABLE", "A gestão de acesso exige banco de dados configurado", 503);
     const isSafeMethod = ["GET", "HEAD", "OPTIONS"].includes(req.method);
-    if (!isSafeMethod && sessionToken(req) && !hasSameOrigin(req)) {
+    if (!isSafeMethod && sessionToken(req) && !hasSameOrigin(req, publicOrigin)) {
       throw new PlanvisionError("CSRF_ORIGIN_REJECTED", "A origem da solicitação não corresponde à sessão autenticada", 403);
     }
     const session = await dependencies.accessControl.resolveSession(sessionToken(req));
@@ -529,7 +612,7 @@ export function createApp(dependencies: ServerDependencies): express.Express {
 
   const emailAuthUnavailable = (res: Response): EmailAuthenticationService | undefined => {
     if (!dependencies.emailAuthentication) {
-      res.status(503).json({ error: { code: "AUTHENTICATION_NOT_CONFIGURED", message: "A autenticação de conta não está configurada neste processo" } });
+      sendUnavailable(res, "AUTHENTICATION_NOT_CONFIGURED", "A autenticação de conta não está configurada neste processo");
       return undefined;
     }
     return dependencies.emailAuthentication;
@@ -574,7 +657,7 @@ export function createApp(dependencies: ServerDependencies): express.Express {
       const input = authLoginBodySchema.parse(req.body);
       const result = await emailAuth.beginLogin(input.username, input.password, authClientKey(req));
       if ("token" in result) {
-        res.cookie(ACCESS_SESSION_COOKIE, result.token, accessCookieOptions(process.env.NODE_ENV === "production"));
+        res.cookie(ACCESS_SESSION_COOKIE, result.token, accessCookieOptions(secureCookies));
         res.json({ authenticated: true, principal: result.session.principal, expiresAt: result.session.expiresAt });
         return;
       }
@@ -587,14 +670,14 @@ export function createApp(dependencies: ServerDependencies): express.Express {
     try {
       const input = authLoginVerifySchema.parse(req.body);
       const result = await emailAuth.verifyLogin(input.challengeId, input.code, authClientKey(req));
-      res.cookie(ACCESS_SESSION_COOKIE, result.token, accessCookieOptions(process.env.NODE_ENV === "production"));
+      res.cookie(ACCESS_SESSION_COOKIE, result.token, accessCookieOptions(secureCookies));
       res.json({ authenticated: true, principal: result.session.principal, expiresAt: result.session.expiresAt });
     } catch (error) { sendAuthenticationError(res, error); }
   });
 
   app.get("/api/v1/auth/totp/status", async (req, res) => {
     if (!dependencies.accessControl) {
-      res.status(503).json({ error: { code: "ACCESS_CONTROL_UNAVAILABLE", message: "A gestão de acesso exige banco de dados configurado" } });
+      sendUnavailable(res, "ACCESS_CONTROL_UNAVAILABLE", "A gestão de acesso exige banco de dados configurado");
       return;
     }
     try {
@@ -724,7 +807,7 @@ export function createApp(dependencies: ServerDependencies): express.Express {
   app.use("/api", (req, res, next) => {
     if (["GET", "HEAD", "OPTIONS"].includes(req.method)) { next(); return; }
     const hasCookieSession = Boolean(cookieFromHeader(req.headers.cookie, ACCESS_SESSION_COOKIE) || cookieFromHeader(req.headers.cookie, ADMIN_SESSION_COOKIE));
-    if (!hasCookieSession || hasSameOrigin(req)) { next(); return; }
+    if (!hasCookieSession || hasSameOrigin(req, publicOrigin)) { next(); return; }
     res.status(403).json({ error: { code: "CSRF_ORIGIN_REJECTED", message: "A origem da solicitação não corresponde à sessão autenticada" } });
   });
 
@@ -771,7 +854,7 @@ export function createApp(dependencies: ServerDependencies): express.Express {
   const currentSessionHandler = async (req: Request, res: Response): Promise<void> => {
     preventCaching(res);
     if (!dependencies.accessControl) {
-      res.status(503).json({ error: { code: "AUTHENTICATION_NOT_CONFIGURED", message: "A autenticação de conta não está configurada neste processo" } });
+      sendUnavailable(res, "AUTHENTICATION_NOT_CONFIGURED", "A autenticação de conta não está configurada neste processo");
       return;
     }
     const session = await dependencies.accessControl.resolveSession(sessionToken(req));
@@ -781,9 +864,9 @@ export function createApp(dependencies: ServerDependencies): express.Express {
   const logoutHandler = async (req: Request, res: Response): Promise<void> => {
     if (dependencies.accessControl) {
       await dependencies.accessControl.logout(sessionToken(req));
-      res.clearCookie(ACCESS_SESSION_COOKIE, accessCookieOptions(process.env.NODE_ENV === "production"));
+      res.clearCookie(ACCESS_SESSION_COOKIE, accessCookieOptions(secureCookies));
     } else {
-      res.clearCookie(ADMIN_SESSION_COOKIE, adminCookieOptions(process.env.NODE_ENV === "production"));
+      res.clearCookie(ADMIN_SESSION_COOKIE, adminCookieOptions(secureCookies));
     }
     res.json({ authenticated: false });
   };
@@ -797,7 +880,7 @@ export function createApp(dependencies: ServerDependencies): express.Express {
   app.delete("/api/v1/admin/session", (req, res) => { void logoutHandler(req, res).catch((error) => sendError(res, error)); });
 
   app.get("/api/v1/auth/profile", (_req, res) => {
-    if (!dependencies.accessControl) { res.status(503).json({ error: { code: "ACCESS_CONTROL_UNAVAILABLE", message: "O perfil de usuário exige autenticação por conta" } }); return; }
+    if (!dependencies.accessControl) { sendUnavailable(res, "ACCESS_CONTROL_UNAVAILABLE", "O perfil de usuário exige autenticação por conta"); return; }
     const actor = principalFrom(res);
     if (!actor) { res.status(401).json({ error: { code: "AUTH_REQUIRED", message: "Entre no PlanVision para continuar" } }); return; }
     res.json({ profile: actor });

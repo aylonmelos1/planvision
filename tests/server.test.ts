@@ -180,7 +180,8 @@ describe("API HTTP", () => {
     } as unknown as AccessControlService;
     const app = createApp({
       repo: new MemoryRepository(catalog), storage, catalog, accessControl, emailAuthentication,
-      enqueue: async () => undefined, logger: { info: () => undefined, warn: () => undefined, error: () => undefined }
+      enqueue: async () => undefined, runtimeConfig: { ...config, publicOrigin: "https://planvision.example.test" },
+      logger: { info: () => undefined, warn: () => undefined, error: () => undefined }
     });
     const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => { const instance = app.listen(0, () => resolve(instance)); });
     const address = server.address(); if (!address || typeof address === "string") throw new Error("server address unavailable");
@@ -200,6 +201,7 @@ describe("API HTTP", () => {
       expect(verified.status).toBe(200);
       expect(await verified.json()).toMatchObject({ authenticated: true, principal: { id: "otp-user" } });
       expect(verified.headers.get("set-cookie")).toMatch(/planvision_session=otp-session-token;.*Path=\/;.*HttpOnly;.*SameSite=Strict/i);
+      expect(verified.headers.get("set-cookie")).toMatch(/;\s*Secure(?:;|$)/i);
       expect(emailAuthentication.verifyLogin).toHaveBeenCalledWith("11111111-1111-4111-8111-111111111111", "012345", expect.any(String));
       const protectedPage = await fetch(`${base}/app`, { headers: { cookie: "planvision_session=otp-session-token" } });
       expect(protectedPage.status).toBe(200);
@@ -224,6 +226,7 @@ describe("API HTTP", () => {
     } as unknown as AccessControlService;
     const app = createApp({
       repo: new MemoryRepository(catalog), storage, catalog, accessControl, enqueue: async () => undefined,
+      runtimeConfig: { ...config, publicOrigin: "https://planvision.example.test" },
       logger: { info: () => undefined, warn: () => undefined, error: () => undefined }
     });
     const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => { const instance = app.listen(0, () => resolve(instance)); });
@@ -239,8 +242,14 @@ describe("API HTTP", () => {
       expect(missingOrigin.status).toBe(403);
       expect(accessControl.logout).not.toHaveBeenCalled();
 
-      const sameOrigin = await fetch(`${base}/api/v1/auth/session`, { method: "DELETE", headers: { ...headers, origin: base } });
-      expect(sameOrigin.status).toBe(200);
+      const requestOrigin = await fetch(`${base}/api/v1/auth/session`, {
+        method: "DELETE", headers: { ...headers, origin: "https://planvision.example.test" }
+      });
+      expect(requestOrigin.status).toBe(200);
+      expect(accessControl.logout).toHaveBeenCalledTimes(1);
+
+      const internalHost = await fetch(`${base}/api/v1/auth/session`, { method: "DELETE", headers: { ...headers, origin: base } });
+      expect(internalHost.status).toBe(403);
       expect(accessControl.logout).toHaveBeenCalledTimes(1);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));

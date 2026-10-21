@@ -14,6 +14,26 @@ export type RuntimeIdentityRequirements = {
   effectiveEmailConfigurationResolved: boolean;
 };
 
+type ClientIpProxyTrust = Pick<AppConfig, "clientIpHeader" | "trustProxy">;
+type RuntimeWarningLogger = { warn: (...args: unknown[]) => void };
+
+/** Warn when a client-supplied IP header is trusted through a proxy range wider than loopback. */
+export function warnOnBroadClientIpProxyTrust(proxyConfig: ClientIpProxyTrust, logger: RuntimeWarningLogger): void {
+  const { clientIpHeader, trustProxy } = proxyConfig;
+  if (!clientIpHeader || isLoopbackRestrictedTrustProxy(trustProxy)) return;
+  logger.warn("client_ip_header_proxy_trust_broad", {
+    trustProxySetting: trustProxy,
+    warning: "CLIENT_IP_HEADER confia no cabeçalho de IP dos proxies permitidos por TRUST_PROXY. Se conexões externas alcançarem o servidor, clientes poderão falsificar esse valor e contornar limites por IP."
+  });
+}
+
+function isLoopbackRestrictedTrustProxy(value: AppConfig["trustProxy"]): boolean {
+  if (value === false || value === 0) return true;
+  if (typeof value !== "string") return false;
+  const loopbackEntries = new Set(["loopback", "127.0.0.1", "127.0.0.1/32", "127.0.0.0/8", "::1", "::1/128"]);
+  return value.split(",").every((entry) => loopbackEntries.has(entry.trim().toLowerCase()));
+}
+
 /** Prevent weak bootstrap credentials and externally exposed, unauthenticated memory mode. */
 export function assertRuntimeIdentityRequirements(requirements: RuntimeIdentityRequirements): void {
   const problems: { key: string; reason: string }[] = [];
