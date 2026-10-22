@@ -114,6 +114,9 @@ const analysisListQuerySchema = z.object({
   search: z.string().trim().max(160).optional(),
   status: z.enum(["queued", "inspecting", "detecting", "validating", "ready_for_review", "approved", "failed"]).optional()
 }).refine((value) => !value.cursorId || value.offset === 0, "Use cursor ou offset, não os dois");
+const sheetNameSchema = z.object({
+  name: z.string().trim().min(1).max(120).refine((value) => !/[\u0000-\u001f\u007f-\u009f]/.test(value), "O nome não pode ter caracteres de controle")
+}).strict();
 const analysisNameSchema = z.object({ name: z.string().trim().min(1).max(160) }).strict();
 const createAccessUserSchema = z.object({
   username: z.string().trim().min(2).max(80),
@@ -1583,12 +1586,33 @@ export function createApp(dependencies: ServerDependencies): express.Express {
         rotation: sheet.rotation,
         sheetType: sheet.sheetType,
         name: sheet.name,
+        originalName: sheet.originalName ?? sheet.name,
+        renamed: Boolean(sheet.renamed),
         text: sheet.text,
         ocrUsed: sheet.ocrUsed,
         countRegion: sheet.countRegion,
         excludedRegions: sheet.excludedRegions,
         previewUrl: `/api/v1/analyses/${req.params.id}/sheets/${sheet.id}/preview`
       })) });
+    } catch (error) { sendError(res, error); }
+  });
+
+  app.patch("/api/v1/analyses/:id/sheets/:sheetId", async (req, res) => {
+    try {
+      const id = routeParam(req.params.id);
+      const sheetId = routeParam(req.params.sheetId);
+      const { name } = sheetNameSchema.parse(req.body);
+      const analysis = await dependencies.repo.getAnalysis(id);
+      if (!analysis) throw new PlanvisionError("ANALYSIS_NOT_FOUND", "Análise não encontrada", 404);
+      const sheets = await dependencies.repo.listSheets(id);
+      if (!sheets.some((candidate) => candidate.id === sheetId)) throw new PlanvisionError("SHEET_NOT_FOUND", "Prancha não encontrada", 404);
+      const actor = principalFrom(res);
+      const sheet = await dependencies.repo.renameSheet(id, sheetId, name, actor?.id);
+      dependencies.logger.info("analysis_sheet_renamed", { analysisId: id, sheetId, actorUserId: actor?.id });
+      res.json({ sheet: {
+        id: sheet.id, pageNumber: sheet.pageNumber, sheetType: sheet.sheetType,
+        name: sheet.name, originalName: sheet.originalName ?? sheet.name, renamed: Boolean(sheet.renamed)
+      } });
     } catch (error) { sendError(res, error); }
   });
 

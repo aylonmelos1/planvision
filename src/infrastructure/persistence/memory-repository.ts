@@ -462,6 +462,8 @@ export class MemoryRepository implements AnalysisRepository {
         rotation: page.rotation,
         sheetType: page.sheetType,
         name: page.name,
+        originalName: page.name,
+        renamed: false,
         text: page.text,
         previewPath: page.previewPath,
         countRegion: page.countRegion,
@@ -532,6 +534,23 @@ export class MemoryRepository implements AnalysisRepository {
 
   async listSheets(id: string): Promise<Sheet[]> {
     return this.requireState(id).sheets.map((sheet) => ({ ...sheet, excludedRegions: [...sheet.excludedRegions] }));
+  }
+
+  async renameSheet(id: string, sheetId: string, name: string, actorUserId?: string): Promise<Sheet> {
+    const state = this.requireState(id);
+    const sheet = state.sheets.find((candidate) => candidate.id === sheetId);
+    if (!sheet) throw new PlanvisionError("SHEET_NOT_FOUND", "Prancha não encontrada", 404);
+    const previousName = sheet.name;
+    const original = sheet.originalName ?? sheet.name;
+    sheet.originalName = original;
+    sheet.name = name;
+    sheet.renamed = name !== original;
+    if (!sheet.renamed) sheet.name = original;
+    state.record.updatedAt = now();
+    this.appendDossierEvent(state, "analysis_metadata_updated", {
+      field: "sheet_name", sheetId, pageNumber: sheet.pageNumber, previousValue: previousName, value: name
+    }, actorUserId);
+    return { ...sheet, excludedRegions: [...sheet.excludedRegions] };
   }
 
   async listFindings(id: string, filters?: { sheetId?: string; itemId?: string; reviewStatus?: ReviewStatus }): Promise<Finding[]> {

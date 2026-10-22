@@ -363,12 +363,16 @@ input[type="text"]:focus, select:focus { border-color: #53b9ad; box-shadow: 0 0 
 .panel-help { margin: 9px 0 17px; color: var(--muted); font-size: 11px; line-height: 1.48; }
 .review-breakdown { margin: -8px 0 12px; padding: 8px 9px; border: 1px solid #ccebe6; border-radius: 8px; background: #f1fbf9; color: var(--ink-soft); font-size: 10px; line-height: 1.45; }
 .sheet-list { display: grid; gap: 8px; max-height: none; overflow: visible; padding-right: 3px; }
-.sheet-button { width: 100%; min-height: 65px; padding: 8px; display: grid; grid-template-columns: 56px 1fr; gap: 9px; align-items: center; border: 1px solid var(--line-soft); border-radius: 11px; background: #fbfcfe; color: var(--ink); text-align: left; }
+.sheet-button { cursor: pointer; width: 100%; min-height: 65px; padding: 8px; display: grid; grid-template-columns: 56px 1fr; gap: 9px; align-items: center; border: 1px solid var(--line-soft); border-radius: 11px; background: #fbfcfe; color: var(--ink); text-align: left; }
 .sheet-button:hover { border-color: #9bd4cd; background: #f5fbfa; }
 .sheet-button.active { border-color: #5dbab0; background: var(--teal-pale); box-shadow: inset 3px 0 0 var(--teal); }
 .sheet-thumb { width: 56px; height: 43px; overflow: hidden; border: 1px solid var(--line); border-radius: 5px; background: #f7f9fb; }
 .sheet-thumb img { width: 100%; height: 100%; object-fit: contain; }
-.sheet-button strong, .sheet-button small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sheet-button strong, .sheet-button:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+.sheet-name.is-renamable { cursor: text; }
+.sheet-name-input { width: 100%; min-width: 0; padding: 2px 5px; border: 1px solid var(--teal); border-radius: 5px; background: #fff; color: var(--ink); font: inherit; font-size: 11px; font-weight: 700; }
+.sheet-name-input:disabled { opacity: .6; cursor: progress; }
+.sheet-button small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sheet-button strong { font-size: 11px; }
 .sheet-button small { margin-top: 5px; color: var(--muted); font-size: 10px; }
 .sheet-empty { padding: 20px 10px; color: var(--muted); font-size: 11px; line-height: 1.5; text-align: center; }
