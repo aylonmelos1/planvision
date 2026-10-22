@@ -1,17 +1,24 @@
 import { createHash } from "node:crypto";
-import { createReadStream, createWriteStream } from "node:fs";
-import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { createReadStream, createWriteStream, realpathSync } from "node:fs";
+import { appendFile, mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 
 export class Storage {
-  public constructor(private readonly root: string) {}
+  private root: string;
+
+  public constructor(root: string) {
+    this.root = root;
+  }
 
   rootDirectory(): string {
     return this.root;
   }
 
   async init(): Promise<void> {
+    // A raiz vira o caminho real (sem symlinks), para que nada gravado dependa da pasta da release.
+    await mkdir(this.root, { recursive: true });
+    this.root = await realpath(this.root);
     await mkdir(path.join(this.root, "jobs"), { recursive: true });
     await mkdir(path.join(this.root, "runtime"), { recursive: true });
     await mkdir(this.uploadTempDirectory(), { recursive: true });
@@ -139,11 +146,29 @@ export class Storage {
   }
 
   safeDownloadPath(filename: string): string {
-    const resolvedRoot = path.resolve(this.root);
-    const resolved = path.resolve(filename);
-    if (resolved !== resolvedRoot && !resolved.startsWith(`${resolvedRoot}${path.sep}`)) {
+    const canonicalRoot = canonicalPath(this.root);
+    const canonical = canonicalPath(filename);
+    if (canonical !== canonicalRoot && !canonical.startsWith(`${canonicalRoot}${path.sep}`)) {
       throw new Error("Artifact path escapes storage root");
     }
-    return resolved;
+    return canonical;
+  }
+}
+
+/** realpath síncrono; se o arquivo não existe, resolve o pai existente mais fundo e reanexa o resto. */
+function canonicalPath(target: string): string {
+  const resolved = path.resolve(target);
+  const rest: string[] = [];
+  let current = resolved;
+  for (;;) {
+    try {
+      return path.join(realpathSync(current), ...rest);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      const parent = path.dirname(current);
+      if ((code !== "ENOENT" && code !== "ENOTDIR") || parent === current) return resolved;
+      rest.unshift(path.basename(current));
+      current = parent;
+    }
   }
 }
