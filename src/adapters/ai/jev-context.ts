@@ -294,7 +294,7 @@ export type JevLegendRowState = {
  * to the rows that follow them.
  */
 export function buildJevLegendState(
-  page: Pick<PipelinePage, "pageNumber" | "sheetType" | "name" | "projectLegendItems">,
+  page: Pick<PipelinePage, "pageNumber" | "sheetType" | "name" | "projectLegendItems"> & { originalName?: string },
   rows: Array<LegendRow & { position: number }>,
   catalogItems: CatalogItem[]
 ): { state: Record<string, unknown>; rows: JevLegendRowState[]; options: JevLegendOption[] } {
@@ -331,7 +331,7 @@ export function buildJevLegendState(
       page: {
         pageNumber: page.pageNumber,
         sheetType: page.sheetType,
-        sheetName: page.name?.slice(0, 200)
+        sheetName: (page.originalName ?? page.name)?.slice(0, 200)
       },
       imagePayloadIncluded: false,
       decisionGuidelines: [

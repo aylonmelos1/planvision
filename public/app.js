@@ -1293,7 +1293,7 @@
     const finish = async (save) => {
       if (finished) return; finished = true;
       const next = input.value.trim();
-      if (!save || !next || next === original) { state.sheetRename = null; renderSheets(); return; }
+      if (!save || !next || next === original) { state.sheetRename = null; if (input.isConnected) input.replaceWith(nameElement); return; }
       input.disabled = true;
       try {
         const result = await request(`/api/v1/analyses/${state.analysisId}/sheets/${encodeURIComponent(sheetId)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: next }) });
@@ -1301,11 +1301,14 @@
         const target = state.sheets.find((candidate) => candidate.id === sheetId);
         if (target) { target.name = updated.name || next; target.originalName = updated.originalName || target.originalName; target.renamed = Boolean(updated.renamed); }
         state.sheetRename = null;
-        renderSheets();
-        if (state.currentSheetId === sheetId) byId("current-sheet-name").textContent = target?.name || next;
+        const finalName = target?.name || next;
+        nameElement.textContent = finalName;
+        nameElement.title = `${finalName} (clique duas vezes para renomear)`;
+        if (input.isConnected) input.replaceWith(nameElement);
+        if (state.currentSheetId === sheetId) byId("current-sheet-name").textContent = finalName;
       } catch (error) {
         state.sheetRename = null;
-        renderSheets();
+        if (input.isConnected) input.replaceWith(nameElement);
         showToast(error.message || "Não foi possível renomear a prancha.");
       }
     };

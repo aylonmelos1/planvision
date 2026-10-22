@@ -11,8 +11,11 @@ type ReportInput = {
   provider: string;
 };
 
+const mdCell = (value: string | number): string => String(value).replace(/[\\|`<>[\]*_]/g, "\\$&").replace(/\r?\n/g, " ");
+
 const csvCell = (value: string | number | undefined): string => {
-  const text = value === undefined ? "" : String(value);
+  let text = value === undefined ? "" : String(value);
+  if (typeof value === "string" && /^[=+\-@\t\r]/.test(text)) text = `'${text}`;
   return /[;"\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 };
 
@@ -129,9 +132,9 @@ export function buildMarkdown(input: ReportInput): string {
     const total = item.measurementType === "point" ? String(itemFindings.length) : "—";
     const bySheet = planSheets.map((sheet) => {
       const quantity = currentFindings(input.findings, itemId, sheet.id).length;
-      return `${sheet.name || `Prancha ${sheet.pageNumber}`}: ${item.measurementType === "point" ? quantity : "revisar"}`;
+      return `${mdCell(sheet.name || `Prancha ${sheet.pageNumber}`)}: ${item.measurementType === "point" ? quantity : "revisar"}`;
     }).join("; ") || "—";
-    lines.push(`| ${item.name} | ${item.category} | ${item.unit} | ${item.measurementType === "point" ? "unidades" : "linear/área"} | ${total} | ${bySheet} | ${confidenceFor(itemFindings)} | ${input.analysis.status === "approved" ? "Aprovado" : "Revisar"} |`);
+    lines.push(`| ${mdCell(item.name)} | ${mdCell(item.category)} | ${mdCell(item.unit)} | ${item.measurementType === "point" ? "unidades" : "linear/área"} | ${total} | ${bySheet} | ${confidenceFor(itemFindings)} | ${input.analysis.status === "approved" ? "Aprovado" : "Revisar"} |`);
   }
 
   lines.push("", "## Alertas e limitações", "");
