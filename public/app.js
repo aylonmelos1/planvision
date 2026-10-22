@@ -5,6 +5,7 @@
     analysisId: null,
     analysis: null,
     principal: null,
+    sheetRename: null,
     sheets: [],
     findings: [],
     candidates: [],
@@ -1240,13 +1241,86 @@
     byId("warning-list").innerHTML = warnings.map((warning) => `<li>${escapeHtml(warning)}</li>`).join("");
   }
 
+  function canRenameSheets() {
+    if (!state.principal) return true;
+    return Boolean(principalHas("analyses.review_own") || principalHas("analyses.review_team") || principalHas("analyses.review_all"));
+  }
+
   function renderSheets() {
     byId("sheet-count").textContent = String(state.sheets.length);
     const list = byId("sheet-list");
+    if (state.sheetRename) return;
     if (!state.sheets.length) { list.innerHTML = `<div class="sheet-empty">Nenhuma prancha foi preparada ainda.</div>`; return; }
-    list.innerHTML = state.sheets.map((sheet) => `<button class="sheet-button ${sheet.id === state.currentSheetId ? "active" : ""}" data-sheet-id="${escapeAttr(sheet.id)}" type="button"><span class="sheet-thumb"><img data-thumb="${escapeAttr(sheet.previewUrl)}" alt=""></span><span><strong>${escapeHtml(sheet.name || `Prancha ${sheet.pageNumber}`)}</strong><small>Página ${sheet.pageNumber} · ${sheet.sheetType === "plan" ? "planta" : sheet.sheetType}</small></span></button>`).join("");
-    list.querySelectorAll(".sheet-button").forEach((button) => button.addEventListener("click", () => selectSheet(button.dataset.sheetId)));
+    const editable = canRenameSheets();
+    list.innerHTML = state.sheets.map((sheet) => {
+      const label = sheet.name || `Prancha ${sheet.pageNumber}`;
+      return `<div class="sheet-button ${sheet.id === state.currentSheetId ? "active" : ""}" data-sheet-id="${escapeAttr(sheet.id)}" role="button" tabindex="0"><span class="sheet-thumb"><img data-thumb="${escapeAttr(sheet.previewUrl)}" alt=""></span><span><strong class="sheet-name${editable ? " is-renamable" : ""}" title="${escapeAttr(editable ? `${label} (clique duas vezes para renomear)` : label)}">${escapeHtml(label)}</strong><small>Página ${sheet.pageNumber} · ${sheet.sheetType === "plan" ? "planta" : sheet.sheetType}</small></span></div>`;
+    }).join("");
     list.querySelectorAll("img[data-thumb]").forEach((image) => loadImage(image, image.dataset.thumb));
+  }
+
+  function bindSheetList() {
+    const list = byId("sheet-list");
+    list.addEventListener("click", (event) => {
+      if (event.target.closest(".sheet-name-input")) return;
+      const card = event.target.closest(".sheet-button");
+      if (card && card.dataset.sheetId !== state.currentSheetId) selectSheet(card.dataset.sheetId);
+    });
+    list.addEventListener("keydown", (event) => {
+      if (event.target.closest(".sheet-name-input")) return;
+      const card = event.target.closest(".sheet-button");
+      if (card && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); if (card.dataset.sheetId !== state.currentSheetId) selectSheet(card.dataset.sheetId); }
+    });
+    list.addEventListener("dblclick", (event) => {
+      const name = event.target.closest(".sheet-name.is-renamable");
+      const card = name && name.closest(".sheet-button");
+      if (!card || !canRenameSheets() || state.sheetRename) return;
+      event.preventDefault();
+      startSheetRename(card.dataset.sheetId, name);
+    });
+  }
+
+  function startSheetRename(sheetId, nameElement) {
+    const sheet = state.sheets.find((candidate) => candidate.id === sheetId);
+    if (!sheet) return;
+    const original = sheet.name || `Prancha ${sheet.pageNumber}`;
+    const input = document.createElement("input");
+    input.type = "text"; input.className = "sheet-name-input"; input.maxLength = 120; input.value = original;
+    input.setAttribute("aria-label", "Nome da prancha"); input.title = original;
+    state.sheetRename = { sheetId };
+    nameElement.replaceWith(input);
+    let finished = false;
+    const finish = async (save) => {
+      if (finished) return; finished = true;
+      const next = input.value.trim();
+      if (!save || !next || next === original) { state.sheetRename = null; if (input.isConnected) input.replaceWith(nameElement); return; }
+      input.disabled = true;
+      try {
+        const result = await request(`/api/v1/analyses/${state.analysisId}/sheets/${encodeURIComponent(sheetId)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: next }) });
+        const updated = result.sheet || {};
+        const target = state.sheets.find((candidate) => candidate.id === sheetId);
+        if (target) { target.name = updated.name || next; target.originalName = updated.originalName || target.originalName; target.renamed = Boolean(updated.renamed); }
+        state.sheetRename = null;
+        const finalName = target?.name || next;
+        nameElement.textContent = finalName;
+        nameElement.title = `${finalName} (clique duas vezes para renomear)`;
+        if (input.isConnected) input.replaceWith(nameElement);
+        if (state.currentSheetId === sheetId) byId("current-sheet-name").textContent = finalName;
+      } catch (error) {
+        state.sheetRename = null;
+        if (input.isConnected) input.replaceWith(nameElement);
+        showToast(error.message || "Não foi possível renomear a prancha.");
+      }
+    };
+    input.addEventListener("keydown", (event) => {
+      event.stopPropagation();
+      if (event.key === "Enter") { event.preventDefault(); void finish(true); }
+      else if (event.key === "Escape") { event.preventDefault(); void finish(false); }
+    });
+    input.addEventListener("blur", () => { void finish(true); });
+    input.addEventListener("click", (event) => event.stopPropagation());
+    input.addEventListener("dblclick", (event) => event.stopPropagation());
+    input.focus(); input.select();
   }
 
   async function loadImage(image, url) {
@@ -1264,7 +1338,13 @@
 
   function selectSheet(sheetId) {
     state.currentSheetId = sheetId; state.selectedFindingId = null; state.selectedCandidateId = null; state.moveFindingId = null; state.addItemId = null; state.addNewSymbolDraft = null; state.resizeFindingId = null; state.resizeCandidateId = null; state.resizeDraft = null; state.resizeSession = null; clearViewerMode();
-    renderSheets(); renderViewer(); renderFindings();
+    updateActiveSheetCard(); renderViewer(); renderFindings();
+  }
+
+  function updateActiveSheetCard() {
+    const cards = [...byId("sheet-list").querySelectorAll(".sheet-button")];
+    if (cards.length !== state.sheets.length) { renderSheets(); return; }
+    cards.forEach((card) => card.classList.toggle("active", card.dataset.sheetId === state.currentSheetId));
   }
 
   function currentSheet() { return state.sheets.find((sheet) => sheet.id === state.currentSheetId); }
@@ -3181,6 +3261,7 @@
   });
   document.querySelectorAll("[data-sidebar-open]").forEach((button) => button.addEventListener("click", () => setSidebar(button.dataset.sidebarOpen, false)));
   initializeSidebarState();
+  bindSheetList();
   updateWorkspaceResizers = setupWorkspaceResizers();
   renderHistory();
 

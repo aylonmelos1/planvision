@@ -220,7 +220,7 @@ export function buildAnalysisMemorial(analysis: AnalysisRecord, events: Analysis
     return `- ${eventTime(event.createdAt)} · tentativa ${retryNumber} · falha anterior ${previousCode} · última etapa ${stage} (${progress}%)${event.actorUserId ? ` · solicitada por ${event.actorUserId}` : ""}`;
   }).join("\n") || "- Nenhum reprocessamento registrado.";
   const metadataChangeLines = events.filter((event) => event.eventType === "analysis_metadata_updated").map((event) =>
-    `- ${eventTime(event.createdAt)} · nome: “${text(event.payload.previousValue)}” → “${text(event.payload.value)}”${event.actorUserId ? ` · usuário ${event.actorUserId}` : ""}`
+    `- ${eventTime(event.createdAt)} · ${event.payload.field === "sheet_name" ? `nome da prancha ${text(event.payload.pageNumber)}` : "nome"}: “${text(event.payload.previousValue)}” → “${text(event.payload.value)}”${event.actorUserId ? ` · usuário ${event.actorUserId}` : ""}`
   ).join("\n") || "- Nenhuma edição de informações registrada.";
   const costLabel = aiUsage?.costStatus === "estimated" ? `${(aiUsage.estimatedCostUsd || 0).toFixed(6)} USD estimados`
     : aiUsage?.costStatus === "cache_zero" ? "0 USD (somente cache)"

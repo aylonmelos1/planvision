@@ -65,7 +65,9 @@ function rowToSheet(row: Record<string, unknown>): Sheet {
     heightPt: Number(row.height_pt),
     rotation: Number(row.rotation),
     sheetType: row.sheet_type as Sheet["sheetType"],
-    name: String(row.name || ""),
+    name: String(row.display_name || row.name || ""),
+    originalName: String(row.name || ""),
+    renamed: Boolean(row.display_name),
     text: String(row.text || ""),
     previewPath: row.preview_path ? String(row.preview_path) : undefined,
     countRegion: json<Sheet["countRegion"]>(row.count_region, undefined),
@@ -242,7 +244,8 @@ export class PostgresRepository implements AnalysisRepository {
       "016_totp_authentication.sql": ["access_totp_recovery_codes"],
       "015_analysis_execution_attempt.sql": ["analyses"],
       "019_analysis_storage_cleanup.sql": ["analysis_storage_cleanup"],
-      "020_analysis_ai_usage.sql": ["analysis_ai_usage_analysis_created_idx"]
+      "020_analysis_ai_usage.sql": ["analysis_ai_usage_analysis_created_idx"],
+      "021_sheet_display_name.sql": ["analysis_pages"]
     };
     const migrationClient = await this.pool.connect();
     try {
@@ -1119,6 +1122,31 @@ export class PostgresRepository implements AnalysisRepository {
   async listSheets(id: string): Promise<Sheet[]> {
     const result = await this.pool.query("SELECT * FROM analysis_pages WHERE analysis_id=$1 ORDER BY page_number", [id]);
     return result.rows.map((row: Record<string, unknown>) => rowToSheet(row));
+  }
+
+  async renameSheet(id: string, sheetId: string, name: string, actorUserId?: string): Promise<Sheet> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const existing = await client.query("SELECT * FROM analysis_pages WHERE analysis_id=$1 AND id=$2 FOR UPDATE", [id, sheetId]);
+      if (existing.rowCount === 0) throw new PlanvisionError("SHEET_NOT_FOUND", "Prancha não encontrada", 404);
+      const before = rowToSheet(existing.rows[0]);
+      const original = String(existing.rows[0].name || "");
+      const displayName = name === original ? null : name;
+      await client.query("UPDATE analysis_pages SET display_name=$3 WHERE analysis_id=$1 AND id=$2", [id, sheetId, displayName]);
+      await client.query("UPDATE analyses SET updated_at=now() WHERE id=$1", [id]);
+      await this.appendDossierEvent(client, id, "analysis_metadata_updated", {
+        field: "sheet_name", sheetId, pageNumber: before.pageNumber, previousValue: before.name, value: name
+      }, actorUserId);
+      await client.query("COMMIT");
+      const updated = await this.pool.query("SELECT * FROM analysis_pages WHERE analysis_id=$1 AND id=$2", [id, sheetId]);
+      return rowToSheet(updated.rows[0]);
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   async listFindings(id: string, filters?: { sheetId?: string; itemId?: string; reviewStatus?: ReviewStatus }): Promise<Finding[]> {

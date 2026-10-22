@@ -58,4 +58,16 @@ describe("relatórios", () => {
     expect(buildCsv(input)).toContain("Quantidade baseada nas ocorrências aceitas/corrigidas");
     expect(buildMarkdown(input)).toContain("O resultado foi aprovado pelo responsável");
   });
+
+  it("protege o CSV contra fórmulas e escapa o Markdown em nomes de prancha", async () => {
+    const id = randomUUID(); const repository = new MemoryRepository(catalog);
+    await repository.createAnalysis({ id, name: "Injeção", originalFilename: "planta.pdf", inputSha256: "hash", catalogVersion: catalog.version });
+    await repository.savePipelineOutput(id, output);
+    const sheets = (await repository.listSheets(id)).map((sheet) => ({ ...sheet, sheetType: "plan" as const, name: "=HYPERLINK(\"x\")|<b>[a](u)*_`\\" }));
+    const input = { analysis: (await repository.getAnalysis(id))!, activeItemIds: await repository.getActiveItemIds(id), sheets, findings: await repository.listFindings(id), catalog, provider: "test" };
+    expect(buildCsv(input)).toContain("\"'=HYPERLINK(\"\"x\"\")|<b>[a](u)*_`\\\"");
+    const markdown = buildMarkdown(input);
+    expect(markdown).toContain("=HYPERLINK(\"x\")\\|\\<b\\>\\[a\\](u)\\*\\_\\`\\\\:");
+    expect(markdown).not.toContain("<b>");
+  });
 });

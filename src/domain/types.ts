@@ -319,7 +319,12 @@ export type Sheet = {
   heightPt: number;
   rotation: number;
   sheetType: SheetType;
+  /** Nome exibido: o definido pelo usuário ou, na falta dele, o detectado. */
   name: string;
+  /** Nome detectado na análise, preservado após renomeações. */
+  originalName?: string;
+  /** Verdadeiro quando o nome foi definido pelo usuário. */
+  renamed?: boolean;
   text: string;
   previewPath?: string;
   ocrUsed?: boolean;
@@ -890,6 +895,7 @@ export interface AnalysisRepository {
   savePipelineOutput(id: string, output: PipelineOutput, executionAttempt?: number): Promise<void>;
   getActiveItemIds(id: string): Promise<string[]>;
   listSheets(id: string): Promise<Sheet[]>;
+  renameSheet(id: string, sheetId: string, name: string, actorUserId?: string): Promise<Sheet>;
   listFindings(id: string, filters?: { sheetId?: string; itemId?: string; reviewStatus?: ReviewStatus }): Promise<Finding[]>;
   listCandidates(id: string, filters?: { sheetId?: string; status?: CandidateStatus }): Promise<AnalysisCandidate[]>;
   getFinding(id: string, findingId: string): Promise<Finding | undefined>;
