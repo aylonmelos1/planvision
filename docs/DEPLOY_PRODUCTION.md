@@ -21,6 +21,14 @@ O workflow exige três secrets no ambiente GitHub `production`:
 
 A porta SSH é opcional: crie a variável `VPS_PORT` no ambiente `production`; sem ela, o workflow usa `22`. A chave pública da VPS já está fixada em [`deploy/production_known_hosts`](../deploy/production_known_hosts). O workflow valida a chave privada e a identidade do servidor antes de abrir a conexão.
 
+## STORAGE_ROOT absoluto
+
+Em produção, defina `STORAGE_ROOT` com caminho absoluto (`/root/planvision/data`). Cada release roda em
+`/root/planvision/releases/<id>/` e `data` ali é um symlink para `/root/planvision/data`. Com `./data`, a raiz
+seria resolvida dentro da release e os caminhos salvos no banco (prévias, recortes, artefatos) ficariam presos a
+uma release que pode ser trocada ou removida. O código também resolve a raiz com `realpath` ao iniciar e aceita
+caminhos antigos que passam pelo symlink, mas o caminho absoluto evita a dependência.
+
 ## Métricas Prometheus
 
 Os endpoints `/metrics` não fazem parte do servidor HTTP público. Cada processo PM2 expõe um listener separado vinculado a `127.0.0.1`: web em `METRICS_WEB_PORT` (padrão `9464`) e worker em `METRICS_WORKER_PORT` (padrão `9465`). O Prometheus deve rodar na mesma VPS e raspar os dois listeners:
